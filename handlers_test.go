@@ -328,6 +328,84 @@ func TestResticHandler(t *testing.T) {
 	}
 }
 
+// TestAppendOnlyLockEdgeCases covers lock handling edge cases in append-only mode:
+// duplicate creation, deleting a non-existent lock, bad content upload, and
+// deletion of regular (non-lock) objects.
+func TestAppendOnlyLockEdgeCases(t *testing.T) {
+	mux, data, fileID, _, cleanup := createTestHandler(t, &Server{
+		AppendOnly:   true,
+		NoAuth:       true,
+		Debug:        true,
+		PanicOnError: true,
+	})
+	defer cleanup()
+
+	// create the repo
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "POST", "/?create=true", nil),
+		[]wantFunc{wantCode(http.StatusOK)})
+
+	// --- Bad content upload for a lock ---
+	// Content whose SHA-256 does not match the URL ID must be rejected (400).
+	// This must be tested before the lock file exists, because saveBlob checks
+	// for file existence (403) before verifying the hash (400).
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "POST", "/locks/"+fileID, strings.NewReader("totally wrong content")),
+		[]wantFunc{wantCode(http.StatusBadRequest)})
+
+	// --- Duplicate lock creation ---
+	// First upload must succeed.
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "POST", "/locks/"+fileID, strings.NewReader(data)),
+		[]wantFunc{wantCode(http.StatusOK)})
+	// Second upload of the same lock must be rejected (403).
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "POST", "/locks/"+fileID, strings.NewReader(data)),
+		[]wantFunc{wantCode(http.StatusForbidden)})
+	// The original content must be intact.
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "GET", "/locks/"+fileID, nil),
+		[]wantFunc{wantCode(http.StatusOK), wantBody(data)})
+
+	// Clean up the lock so we can test deletion of a missing lock.
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "DELETE", "/locks/"+fileID, nil),
+		[]wantFunc{wantCode(http.StatusOK)})
+
+	// --- Deleting a non-existent lock (idempotent) ---
+	// Deleting a lock that does not exist must not error (200).
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "DELETE", "/locks/"+fileID, nil),
+		[]wantFunc{wantCode(http.StatusOK)})
+
+	// --- Deleting regular objects must be forbidden ---
+	// Upload a data blob so we have something to try deleting.
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "POST", "/data/"+fileID, strings.NewReader(data)),
+		[]wantFunc{wantCode(http.StatusOK)})
+
+	for _, objType := range []string{"data", "snapshots", "index", "keys"} {
+		t.Run("delete-"+objType, func(t *testing.T) {
+			checkRequest(t, mux.ServeHTTP,
+				newRequest(t, "DELETE", "/"+objType+"/"+fileID, nil),
+				[]wantFunc{wantCode(http.StatusForbidden)})
+		})
+	}
+
+	// Data blob must still be present after the forbidden delete attempts.
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "GET", "/data/"+fileID, nil),
+		[]wantFunc{wantCode(http.StatusOK), wantBody(data)})
+
+	// --- Deleting the config must also be forbidden ---
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "POST", "/config", strings.NewReader("cfg")),
+		[]wantFunc{wantCode(http.StatusOK)})
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "DELETE", "/config", nil),
+		[]wantFunc{wantCode(http.StatusForbidden)})
+}
+
 // TestResticErrorHandler runs tests on the restic handler error handling.
 func TestResticErrorHandler(t *testing.T) {
 	mux, _, _, tempdir, cleanup := createTestHandler(t, &Server{
