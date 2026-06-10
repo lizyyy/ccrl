@@ -40,7 +40,7 @@ func (h *SummariesHandler) RegisterRoutes(router chi.Router) {
 	})
 }
 
-// TODO: Support parameters: project, branches, timeout, writes_only
+// TODO: Support parameters: project, branches, timeout
 // See https://wakatime.com/developers#summaries.
 // Timezone can be specified via an offset suffix (e.g. +02:00) in date strings.
 // Requires https://github.com/muety/wakapi/issues/108.
@@ -60,6 +60,7 @@ func (h *SummariesHandler) RegisterRoutes(router chi.Router) {
 // @Param operating_system query string false "OS to filter by"
 // @Param machine query string false "Machine to filter by"
 // @Param label query string false "Project label to filter by"
+// @Param writes_only query bool false "Only include coding activity (filters to coding category only)"
 // @Security ApiKeyAuth
 // @Success 200 {object} v1.SummariesViewModel
 // @Router /compat/wakatime/v1/users/{user}/summaries [get]
@@ -140,10 +141,15 @@ func (h *SummariesHandler) loadUserSummaries(r *http.Request, user *models.User)
 	// filtering
 	filters := helpers.ParseSummaryFilters(r)
 
+	writesOnly := params.Get("writes_only") == "true" || params.Get("writes_only") == "1"
+
 	for i, interval := range intervals {
 		summary, err := h.summarySrvc.Aliased(interval[0], interval[1], user, h.summarySrvc.Retrieve, filters, nil, end.After(time.Now()))
 		if err != nil {
 			return nil, err, http.StatusInternalServerError
+		}
+		if writesOnly {
+			summary.WritesOnly()
 		}
 		// wakatime returns requested instead of actual summary range
 		summary.FromTime = models.CustomTime(interval[0])

@@ -208,6 +208,51 @@ func (s *Summary) KeepOnly(types map[uint8]bool) *Summary {
 	return s
 }
 
+// WritesOnly filters the summary to only include coding (write) activity.
+// It keeps only the "coding" category and proportionally scales all other
+// breakdown types so that TotalTime() reflects only coding time.
+// This is used for the WakaTime-compatible writes_only query parameter.
+func (s *Summary) WritesOnly() *Summary {
+	if len(s.Categories) == 0 {
+		return s
+	}
+
+	codingTotal := s.TotalTimeByKey(SummaryCategory, "coding")
+	totalTime := s.TotalTime()
+
+	if totalTime == 0 || codingTotal == 0 {
+		s.Categories = SummaryItems{}
+		return s
+	}
+
+	// Keep only the "coding" category
+	s.ApplyFilter(FilterElement{
+		Entity: SummaryCategory,
+		Filter: OrFilter{"coding"},
+	})
+
+	// Scale all other types proportionally so TotalTime() remains consistent
+	// regardless of which type findFirstPresentType() picks.
+	ratio := float64(codingTotal) / float64(totalTime)
+	scaleItems := func(items SummaryItems) SummaryItems {
+		for _, item := range items {
+			item.Total = time.Duration(float64(item.Total) * ratio)
+		}
+		return items
+	}
+
+	s.Projects = scaleItems(s.Projects)
+	s.Languages = scaleItems(s.Languages)
+	s.Editors = scaleItems(s.Editors)
+	s.OperatingSystems = scaleItems(s.OperatingSystems)
+	s.Machines = scaleItems(s.Machines)
+	s.Branches = scaleItems(s.Branches)
+	s.Entities = scaleItems(s.Entities)
+	s.Labels = scaleItems(s.Labels)
+
+	return s
+}
+
 // ApplyFilter drops all summary elements of the given type that don't match the given query.
 // Please note: this only makes sense if you're eventually interested in nothing but the total time of that specific type,
 // because the summary will be inconsistent after this operation (e.g. when filtering by project, languages, editors, etc. won't match up anymore).

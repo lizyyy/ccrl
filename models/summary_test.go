@@ -286,6 +286,91 @@ func TestSummary_ApplyFilter(t *testing.T) {
 	assert.Equal(t, 20*time.Minute, sut.TotalTimeBy(SummaryProject))
 }
 
+func TestSummary_WritesOnly(t *testing.T) {
+	codingDuration := 10 * time.Minute
+	browsingDuration := 5 * time.Minute
+
+	newSummary := func() *Summary {
+		return &Summary{
+			Projects: []*SummaryItem{
+				{Type: SummaryProject, Key: "wakapi", Total: (codingDuration + browsingDuration) / time.Second},
+			},
+			Languages: []*SummaryItem{
+				{Type: SummaryLanguage, Key: "Go", Total: (codingDuration + browsingDuration) / time.Second},
+			},
+			Editors: []*SummaryItem{
+				{Type: SummaryEditor, Key: "VSCode", Total: (codingDuration + browsingDuration) / time.Second},
+			},
+			OperatingSystems: []*SummaryItem{
+				{Type: SummaryOS, Key: "Linux", Total: (codingDuration + browsingDuration) / time.Second},
+			},
+			Machines: []*SummaryItem{
+				{Type: SummaryMachine, Key: "desktop", Total: (codingDuration + browsingDuration) / time.Second},
+			},
+			Categories: []*SummaryItem{
+				{Type: SummaryCategory, Key: "coding", Total: codingDuration / time.Second},
+				{Type: SummaryCategory, Key: "browsing", Total: browsingDuration / time.Second},
+			},
+		}
+	}
+
+	t.Run("should keep only coding category", func(t *testing.T) {
+		sut := newSummary()
+		sut.WritesOnly()
+
+		assert.Len(t, sut.Categories, 1)
+		assert.Equal(t, "coding", sut.Categories[0].Key)
+	})
+
+	t.Run("should scale other types proportionally", func(t *testing.T) {
+		sut := newSummary()
+		sut.WritesOnly()
+
+		// coding is 10/15 = 2/3 of total
+		expectedProjectTime := time.Duration(float64((codingDuration+browsingDuration)/time.Second) * (float64(codingDuration) / float64(codingDuration+browsingDuration)))
+		assert.Equal(t, expectedProjectTime, sut.Projects[0].Total)
+		assert.Equal(t, expectedProjectTime, sut.Languages[0].Total)
+		assert.Equal(t, expectedProjectTime, sut.Editors[0].Total)
+		assert.Equal(t, expectedProjectTime, sut.OperatingSystems[0].Total)
+		assert.Equal(t, expectedProjectTime, sut.Machines[0].Total)
+	})
+
+	t.Run("TotalTime should reflect coding time", func(t *testing.T) {
+		sut := newSummary()
+		sut.WritesOnly()
+
+		// TotalTime should be approximately codingDuration (may have rounding)
+		totalTime := sut.TotalTime()
+		assert.InDelta(t, codingDuration, totalTime, float64(time.Second))
+	})
+
+	t.Run("should not modify summary with no categories", func(t *testing.T) {
+		sut := &Summary{
+			Projects: []*SummaryItem{
+				{Type: SummaryProject, Key: "wakapi", Total: 10 * time.Minute / time.Second},
+			},
+		}
+		sut.WritesOnly()
+
+		assert.Len(t, sut.Projects, 1)
+		assert.Equal(t, 10*time.Minute/time.Second, sut.Projects[0].Total)
+	})
+
+	t.Run("should handle summary with no coding category", func(t *testing.T) {
+		sut := &Summary{
+			Projects: []*SummaryItem{
+				{Type: SummaryProject, Key: "wakapi", Total: 10 * time.Minute / time.Second},
+			},
+			Categories: []*SummaryItem{
+				{Type: SummaryCategory, Key: "browsing", Total: 10 * time.Minute / time.Second},
+			},
+		}
+		sut.WritesOnly()
+
+		assert.Empty(t, sut.Categories)
+	})
+}
+
 func TestSummaryParams_IsProjectDetails(t *testing.T) {
 	t.Run("empty filters", func(t *testing.T) {
 		sut := &SummaryParams{
