@@ -274,6 +274,128 @@ func TestResticAppendOnlyHandler(t *testing.T) {
 	}
 }
 
+// TestAppendOnlyLockEdgeCases tests boundary conditions for lock handling
+// in append-only mode: duplicate creation, deleting nonexistent locks,
+// bad content uploads, and deletion protection for non-lock object types.
+func TestAppendOnlyLockEdgeCases(t *testing.T) {
+	mux, _, _, _, cleanup := createTestHandler(t, &Server{
+		AppendOnly:   true,
+		NoAuth:       true,
+		Debug:        true,
+		PanicOnError: true,
+	})
+	defer cleanup()
+
+	// create the repo
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "POST", "/?create=true", nil),
+		[]wantFunc{wantCode(http.StatusOK)})
+
+	// helper to generate test data with a matching SHA256 ID
+	makeData := func(content string) (string, string) {
+		h := sha256.Sum256([]byte(content))
+		return content, hex.EncodeToString(h[:])
+	}
+
+	t.Run("delete_nonexistent_lock", func(t *testing.T) {
+		_, id := makeData("lock that was never created")
+		// deleting a lock that never existed must succeed (idempotent)
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "DELETE", "/locks/"+id, nil),
+			[]wantFunc{wantCode(http.StatusOK)})
+	})
+
+	t.Run("duplicate_lock_create", func(t *testing.T) {
+		data, id := makeData("duplicate lock test data")
+		// first create succeeds
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "POST", "/locks/"+id, strings.NewReader(data)),
+			[]wantFunc{wantCode(http.StatusOK)})
+		// second create of the same lock must be rejected
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "POST", "/locks/"+id, strings.NewReader(data)),
+			[]wantFunc{wantCode(http.StatusForbidden)})
+	})
+
+	t.Run("lock_recreate_after_delete", func(t *testing.T) {
+		data, id := makeData("lock recreate lifecycle test")
+		// create
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "POST", "/locks/"+id, strings.NewReader(data)),
+			[]wantFunc{wantCode(http.StatusOK)})
+		// delete
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "DELETE", "/locks/"+id, nil),
+			[]wantFunc{wantCode(http.StatusOK)})
+		// verify gone
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "GET", "/locks/"+id, nil),
+			[]wantFunc{wantCode(http.StatusNotFound)})
+		// recreate with same ID must succeed
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "POST", "/locks/"+id, strings.NewReader(data)),
+			[]wantFunc{wantCode(http.StatusOK)})
+		// verify recreated content
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "GET", "/locks/"+id, nil),
+			[]wantFunc{
+				wantCode(http.StatusOK),
+				wantBody(data),
+			})
+	})
+
+	t.Run("duplicate_lock_delete", func(t *testing.T) {
+		data, id := makeData("duplicate delete lock test")
+		// create
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "POST", "/locks/"+id, strings.NewReader(data)),
+			[]wantFunc{wantCode(http.StatusOK)})
+		// first delete
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "DELETE", "/locks/"+id, nil),
+			[]wantFunc{wantCode(http.StatusOK)})
+		// second delete must also succeed (idempotent)
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "DELETE", "/locks/"+id, nil),
+			[]wantFunc{wantCode(http.StatusOK)})
+	})
+
+	t.Run("bad_content_lock_upload", func(t *testing.T) {
+		_, id := makeData("correct content for bad upload test")
+		// upload content whose hash does not match the URL id
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "POST", "/locks/"+id, strings.NewReader("wrong content")),
+			[]wantFunc{wantCode(http.StatusBadRequest)})
+		// verify the lock was NOT created
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "GET", "/locks/"+id, nil),
+			[]wantFunc{wantCode(http.StatusNotFound)})
+	})
+
+	t.Run("delete_non_lock_objects_forbidden", func(t *testing.T) {
+		for _, objType := range []string{"snapshots", "index", "keys"} {
+			t.Run(objType, func(t *testing.T) {
+				data, id := makeData(objType + " delete protection test")
+				// create the object
+				checkRequest(t, mux.ServeHTTP,
+					newRequest(t, "POST", "/"+objType+"/"+id, strings.NewReader(data)),
+					[]wantFunc{wantCode(http.StatusOK)})
+				// delete must be forbidden in append-only mode
+				checkRequest(t, mux.ServeHTTP,
+					newRequest(t, "DELETE", "/"+objType+"/"+id, nil),
+					[]wantFunc{wantCode(http.StatusForbidden)})
+				// verify the object still exists
+				checkRequest(t, mux.ServeHTTP,
+					newRequest(t, "GET", "/"+objType+"/"+id, nil),
+					[]wantFunc{
+						wantCode(http.StatusOK),
+						wantBody(data),
+					})
+			})
+		}
+	})
+}
+
 // createOverwriteDeleteSeq returns a sequence which will create a new file at
 // path, and then deletes it twice.
 func createIdempotentDeleteSeq(t testing.TB, path string, data string) []TestRequest {
