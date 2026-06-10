@@ -121,16 +121,19 @@ bug here: https://github.com/muety/wakapi
 
 To continue with installation, please choose from one of the following values:
 
-- win_amd64
-- darwin_amd64
 - linux_amd64
+- linux_arm64
+- darwin_amd64
+- darwin_arm64
+- win_amd64
+- win_arm64
 
 Export your selection as the GETWAKAPI_PLATFORM environment variable, and then
 re-run this script.
 
 For example:
 
-  $ curl https://getmic.ro | GETWAKAPI_PLATFORM=linux_amd64 sh
+  $ curl https://wakapi.dev/get | GETWAKAPI_PLATFORM=linux_amd64 sh
 
 EOM
   exit 1
@@ -144,10 +147,10 @@ if command -v grep >/dev/null 2>&1 ; then
   if ! echo "v$TAG" | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' >/dev/null 2>&1 ; then
       cat 1>&2 << 'EOM'
 /=====================================\\
-|         INVALID TAG RECIEVED         |
+|         INVALID TAG RECEIVED         |
 \\=====================================/
 
-Uh oh! We recieved an invalid tag and cannot be sure that the tag will not break
+Uh oh! We received an invalid tag and cannot be sure that the tag will not break
  this script.
 
 Please open an issue on GitHub at https://github.com/muety/wakapi with
@@ -163,6 +166,11 @@ extension='zip'
 
 echo "Latest Version: $TAG"
 echo "Downloading https://github.com/muety/wakapi/releases/download/$TAG/wakapi_$platform.$extension"
+
+if [ "${GETWAKAPI_DRYRUN:-0}" != "0" ]; then
+  echo "Dry run complete. Skipping download."
+  exit 0
+fi
 
 eval "$http 'https://github.com/muety/wakapi/releases/download/$TAG/wakapi_$platform.$extension'" > "wakapi.$extension"
 
