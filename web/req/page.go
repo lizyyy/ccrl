@@ -15,6 +15,8 @@
 package req
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"strconv"
 
 	"github.com/labstack/echo/v5"
@@ -110,3 +112,28 @@ const DefaultMaxPageLimit = 100
 
 const EpisodeDefaultLimit = 100
 const EpisodeMaxLimit = 1000
+
+type BrowseCursor struct {
+	Offset int `json:"o"`
+	Limit  int `json:"l"`
+}
+
+func EncodeCursor(c BrowseCursor) string {
+	b, _ := json.Marshal(c)
+	return base64.URLEncoding.EncodeToString(b)
+}
+
+func DecodeCursor(s string) (BrowseCursor, error) {
+	b, err := base64.URLEncoding.DecodeString(s)
+	if err != nil {
+		return BrowseCursor{}, res.BadRequest("invalid cursor")
+	}
+	var c BrowseCursor
+	if err := json.Unmarshal(b, &c); err != nil {
+		return BrowseCursor{}, res.BadRequest("invalid cursor")
+	}
+	if c.Offset < 0 || c.Limit <= 0 {
+		return BrowseCursor{}, res.BadRequest("invalid cursor")
+	}
+	return c, nil
+}

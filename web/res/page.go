@@ -31,3 +31,11 @@ type PagedG[T any] struct {
 	Limit  int   `json:"limit"`
 	Offset int   `json:"offset"`
 }
+
+type CursorPaged struct {
+	Data       any    `json:"data"`
+	Total      int64  `json:"total"`
+	Limit      int    `json:"limit"`
+	Cursor     string `json:"cursor"`
+	NextCursor string `json:"next_cursor,omitempty"`
+}
