@@ -590,3 +590,88 @@ func TestAbortedRequest(t *testing.T) {
 		},
 	)
 }
+
+// TestMaxSizeContentLength tests that bad Content-Length headers are handled
+// correctly when --max-size is enabled: no leftover temp files, no quota
+// pollution, and correct HTTP status codes.
+func TestMaxSizeContentLength(t *testing.T) {
+	const maxSize = 1024 * 1024 // 1MB
+	mux, data, fileID, tempdir, cleanup := createTestHandler(t, &Server{
+		NoAuth:       true,
+		Debug:        true,
+		PanicOnError: true,
+		MaxRepoSize:  maxSize,
+	})
+	defer cleanup()
+
+	// create the repo
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "POST", "/?create=true", nil),
+		[]wantFunc{wantCode(http.StatusOK)})
+
+	// checkNoTempFiles verifies no .rest-server-temp files remain on disk.
+	checkNoTempFiles := func(t *testing.T) {
+		t.Helper()
+		var temps []string
+		_ = filepath.WalkDir(tempdir, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if !d.IsDir() && strings.Contains(d.Name(), ".rest-server-temp") {
+				temps = append(temps, p)
+			}
+			return nil
+		})
+		if len(temps) > 0 {
+			t.Errorf("found leftover temp files: %v", temps)
+		}
+	}
+
+	// unparseable Content-Length → 400 Bad Request
+	t.Run("unparseable-content-length", func(t *testing.T) {
+		req := newRequest(t, "POST", "/data/"+fileID, strings.NewReader(data))
+		req.Header.Set("Content-Length", "not-a-number")
+		checkRequest(t, mux.ServeHTTP, req, []wantFunc{wantCode(http.StatusBadRequest)})
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "GET", "/data/"+fileID, nil),
+			[]wantFunc{wantCode(http.StatusNotFound)})
+		checkNoTempFiles(t)
+	})
+
+	// negative Content-Length → 400 Bad Request
+	t.Run("negative-content-length", func(t *testing.T) {
+		req := newRequest(t, "POST", "/data/"+fileID, strings.NewReader(data))
+		req.Header.Set("Content-Length", "-1")
+		checkRequest(t, mux.ServeHTTP, req, []wantFunc{wantCode(http.StatusBadRequest)})
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "GET", "/data/"+fileID, nil),
+			[]wantFunc{wantCode(http.StatusNotFound)})
+		checkNoTempFiles(t)
+	})
+
+	// Content-Length exceeds max-size → 507 Insufficient Storage
+	t.Run("exceeds-max-size", func(t *testing.T) {
+		req := newRequest(t, "POST", "/data/"+fileID, strings.NewReader(data))
+		req.Header.Set("Content-Length", fmt.Sprintf("%d", maxSize+1))
+		checkRequest(t, mux.ServeHTTP, req, []wantFunc{wantCode(http.StatusInsufficientStorage)})
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "GET", "/data/"+fileID, nil),
+			[]wantFunc{wantCode(http.StatusNotFound)})
+		checkNoTempFiles(t)
+	})
+
+	// normal upload with valid Content-Length succeeds after prior failures,
+	// proving that quota was not polluted by the rejected requests.
+	t.Run("normal-upload", func(t *testing.T) {
+		req := newRequest(t, "POST", "/data/"+fileID, strings.NewReader(data))
+		req.Header.Set("Content-Length", fmt.Sprintf("%d", len(data)))
+		checkRequest(t, mux.ServeHTTP, req, []wantFunc{wantCode(http.StatusOK)})
+		checkRequest(t, mux.ServeHTTP,
+			newRequest(t, "GET", "/data/"+fileID, nil),
+			[]wantFunc{
+				wantCode(http.StatusOK),
+				wantBody(data),
+			})
+		checkNoTempFiles(t)
+	})
+}

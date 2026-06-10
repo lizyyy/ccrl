@@ -70,7 +70,12 @@ func (m *Manager) WrapWriter(req *http.Request, w io.Writer) (io.Writer, int, er
 	if contentLenStr := req.Header.Get("Content-Length"); contentLenStr != "" {
 		contentLen, err := strconv.ParseInt(contentLenStr, 10, 64)
 		if err != nil {
-			return nil, http.StatusLengthRequired, err
+			return nil, http.StatusBadRequest,
+				fmt.Errorf("invalid Content-Length %q: %w", contentLenStr, err)
+		}
+		if contentLen < 0 {
+			return nil, http.StatusBadRequest,
+				fmt.Errorf("invalid negative Content-Length: %d", contentLen)
 		}
 		if currentSize+contentLen > m.maxRepoSize {
 			err := fmt.Errorf("incoming blob (%d bytes) would exceed maximum size of repository (%d bytes)",
