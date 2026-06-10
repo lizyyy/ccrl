@@ -162,3 +162,69 @@ func (suite *FiltersTestSuite) TestFilters_WithProjectLabels() {
 	assert.Contains(suite.T(), sut2.Project, "anchr")
 	assert.Contains(suite.T(), sut2.Label, "oss")
 }
+
+func (suite *FiltersTestSuite) TestFilters_MatchHeartbeat_EntityFilter() {
+	heartbeats := []*Heartbeat{
+		{Project: "wakapi", Entity: "/home/bob/dev/wakapi.go", Branch: "master"},
+		{Project: "wakapi", Entity: "/home/bob/dev/config.go", Branch: "dev"},
+	}
+
+	sut := NewFiltersWith(SummaryEntity, "/home/bob/dev/wakapi.go")
+	assert.True(suite.T(), sut.MatchHeartbeat(heartbeats[0]))
+	assert.False(suite.T(), sut.MatchHeartbeat(heartbeats[1]))
+}
+
+func (suite *FiltersTestSuite) TestFilters_MatchHeartbeat_BranchFilter() {
+	heartbeats := []*Heartbeat{
+		{Project: "wakapi", Branch: "master"},
+		{Project: "wakapi", Branch: "dev"},
+	}
+
+	sut := NewFiltersWith(SummaryBranch, "master")
+	assert.True(suite.T(), sut.MatchHeartbeat(heartbeats[0]))
+	assert.False(suite.T(), sut.MatchHeartbeat(heartbeats[1]))
+}
+
+func (suite *FiltersTestSuite) TestFilters_MatchHeartbeat_CategoryFilter() {
+	heartbeats := []*Heartbeat{
+		{Project: "wakapi", Category: "coding"},
+		{Project: "wakapi", Category: "browsing"},
+	}
+
+	sut := NewFiltersWith(SummaryCategory, "coding")
+	assert.True(suite.T(), sut.MatchHeartbeat(heartbeats[0]))
+	assert.False(suite.T(), sut.MatchHeartbeat(heartbeats[1]))
+}
+
+func (suite *FiltersTestSuite) TestFilters_MatchDuration_EntityFilter() {
+	durations := []*Duration{
+		{Project: "wakapi", Entity: "/home/bob/dev/wakapi.go", Branch: "master"},
+		{Project: "wakapi", Entity: "/home/bob/dev/config.go", Branch: "dev"},
+	}
+
+	sut := NewFiltersWith(SummaryEntity, "/home/bob/dev/wakapi.go")
+	assert.True(suite.T(), sut.MatchDuration(durations[0]))
+	assert.False(suite.T(), sut.MatchDuration(durations[1]))
+}
+
+func (suite *FiltersTestSuite) TestFilters_MatchDuration_BranchFilter() {
+	durations := []*Duration{
+		{Project: "wakapi", Branch: "master"},
+		{Project: "wakapi", Branch: "dev"},
+	}
+
+	sut := NewFiltersWith(SummaryBranch, "master")
+	assert.True(suite.T(), sut.MatchDuration(durations[0]))
+	assert.False(suite.T(), sut.MatchDuration(durations[1]))
+}
+
+func (suite *FiltersTestSuite) TestFilters_MatchDuration_CategoryFilter() {
+	durations := []*Duration{
+		{Project: "wakapi", Category: "coding"},
+		{Project: "wakapi", Category: "browsing"},
+	}
+
+	sut := NewFiltersWith(SummaryCategory, "coding")
+	assert.True(suite.T(), sut.MatchDuration(durations[0]))
+	assert.False(suite.T(), sut.MatchDuration(durations[1]))
+}

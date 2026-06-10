@@ -224,6 +224,22 @@ func (suite *DurationServiceTestSuite) TestDurationService_Get_Filtered() {
 	}
 }
 
+func (suite *DurationServiceTestSuite) TestDurationService_Get_FilteredByEntity() {
+	sut := NewDurationService(suite.DurationRepository, suite.HeartbeatService, suite.UserService, suite.LanguageMappingService)
+
+	from, to := suite.TestStartTime.Add(-1*time.Hour), suite.TestStartTime.Add(1*time.Hour)
+	suite.HeartbeatService.On("StreamAllWithinRaw", from, to, suite.TestUser).Return(streamSlice(filterHeartbeats(from, to, suite.TestHeartbeats)), nil)
+
+	// project filter required so IsProjectDetails()=true and durations are split by entity
+	filters := models.NewFiltersWith(models.SummaryProject, TestProject1).With(models.SummaryEntity, TestEntity1)
+	durations, err := sut.Get(from, to, suite.TestUser, filters, nil, true)
+	assert.Nil(suite.T(), err)
+	assert.True(suite.T(), len(durations) > 0)
+	for _, d := range durations {
+		assert.Equal(suite.T(), TestEntity1, d.Entity)
+	}
+}
+
 func (suite *DurationServiceTestSuite) TestDurationService_Get_ProjectDetails() {
 	// https:// github.com/muety/wakapi/issues/876
 	sut := NewDurationService(suite.DurationRepository, suite.HeartbeatService, suite.UserService, suite.LanguageMappingService)
