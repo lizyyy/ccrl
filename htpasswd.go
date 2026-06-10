@@ -145,6 +145,7 @@ func (h *HtpasswdFile) Reload() error {
 	cr.Comma = ':'
 	cr.Comment = '#'
 	cr.TrimLeadingSpace = true
+	cr.FieldsPerRecord = -1 // allow variable number of fields per record
 
 	records, err := cr.ReadAll()
 	if err != nil {
@@ -153,6 +154,10 @@ func (h *HtpasswdFile) Reload() error {
 	}
 	users := make(map[string]string)
 	for _, record := range records {
+		// skip empty lines and lines without a password field
+		if len(record) < 2 || record[0] == "" || record[1] == "" {
+			continue
+		}
 		if !validUsernameRegexp.MatchString(record[0]) {
 			log.Printf("Ignoring invalid username %q in htpasswd, consists of characters other than letters, numbers, '_', '-', '.' and '@'", record[0])
 			continue
