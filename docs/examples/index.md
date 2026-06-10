@@ -105,4 +105,5 @@ We provide the following examples projects:
 - [VitePress](/examples/vitepress): prompt for update.
 - [îles](/examples/iles): prompt for update.
 - [Astro](/examples/astro): coming soon (WIP).
+- [PWA Assets Generator](https://github.com/antfu/vite-plugin-pwa/tree/main/examples/assets-generator): demonstrates automatic icon generation from a single source image using inline and config-file modes. See the [PWA Assets Generator guide](/guide/pwa-assets-generator) for details.
 

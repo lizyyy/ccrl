@@ -80,6 +80,10 @@ export default defineConfig({
 
 ## Icons / Images
 
+::: tip Automatic icon generation
+Instead of creating icons manually, you can use the [PWA Assets Generator](/guide/pwa-assets-generator) to automatically generate all required icons (favicons, apple touch icons, maskable icons, and manifest icons) from a single source image. The plugin can also inject the required `<head>` links and override `manifest.icons` for you.
+:::
+
 For `manifest` icons entry, you will need to create `pwa-192x192.png`, and `pwa-512x512.png` icons. The icons specified above are the minimum required to meet PWA, that is, icons with `192x192` and `512x512` resolutions (last one duplicated for `purpose: 'any maskable'` if you want to add it, it is not required).
 
 We suggest you to create a svg or png icon (if it is a png icon, with the maximum resolution possible) for your application and use it to generate a favicon package in [Favicon Generator](https://realfavicongenerator.net/).
