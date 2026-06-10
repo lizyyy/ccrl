@@ -429,7 +429,8 @@ func (c *appConfig) IsImportHostWhitelisted(host string) bool {
 func (c *securityConfig) ParseTrustReverseProxyIPs() {
 	c.trustReverseProxyIpsParsed = make([]net.IPNet, 0)
 
-	for _, ip := range strings.Split(c.TrustReverseProxyIps, ",") {
+	for _, raw := range strings.Split(c.TrustReverseProxyIps, ",") {
+		ip := strings.TrimSpace(raw)
 		// the config value is empty by default
 		if ip == "" {
 			continue
@@ -443,7 +444,7 @@ func (c *securityConfig) ParseTrustReverseProxyIPs() {
 		}
 
 		// try parse as single ip
-		parsedIp := net.ParseIP(strings.TrimSpace(ip))
+		parsedIp := net.ParseIP(ip)
 		if parsedIp != nil {
 			ipBits := net.IPv4len * 8
 			if parsedIp.To4() == nil {

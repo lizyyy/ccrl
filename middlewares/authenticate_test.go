@@ -283,6 +283,205 @@ func TestAuthenticateMiddleware_tryGetUserByTrustedHeader_Signup(t *testing.T) {
 	}
 }
 
+func TestParseRemoteIP(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{"ipv4 with port", "192.168.0.1:8080", "192.168.0.1"},
+		{"ipv4 without port", "192.168.0.1", "192.168.0.1"},
+		{"ipv6 with port and brackets", "[::1]:8080", "::1"},
+		{"ipv6 without port without brackets", "::1", "::1"},
+		{"ipv6 without port with brackets", "[::1]", "::1"},
+		{"ipv6 full with port", "[2001:db8::1]:443", "2001:db8::1"},
+		{"ipv6 full without port", "2001:db8::1", "2001:db8::1"},
+		{"empty string", "", ""},
+		{"garbage", "not-an-ip", ""},
+		{"port only", ":8080", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ip := parseRemoteIP(tt.input)
+			if tt.expected == "" {
+				assert.Nil(t, ip)
+			} else {
+				assert.NotNil(t, ip)
+				assert.Equal(t, tt.expected, ip.String())
+			}
+		})
+	}
+}
+
+func TestAuthenticateMiddleware_tryGetUserByTrustedHeader_RemoteAddrFormats(t *testing.T) {
+	cfg := config.Empty()
+	cfg.Security.TrustedHeaderAuth = true
+	cfg.Security.TrustedHeaderAuthKey = "Remote-User"
+	cfg.Security.TrustReverseProxyIps = "127.0.0.1,::1,192.168.0.1"
+	cfg.Security.ParseTrustReverseProxyIPs()
+	config.Set(cfg)
+
+	testUser := &models.User{ID: "user01"}
+
+	// all formats should succeed — same trusted IP, different RemoteAddr encodings
+	testAddrs := []string{
+		"127.0.0.1:54654",   // IPv4 with port
+		"127.0.0.1",         // IPv4 without port
+		"[::1]:54654",       // IPv6 with port
+		"::1",               // bare IPv6
+		"[::1]",             // bracketed IPv6 without port
+		"192.168.0.1:80",    // another IPv4 with port
+		"192.168.0.1",       // another IPv4 without port
+	}
+
+	for _, addr := range testAddrs {
+		t.Run(addr, func(t *testing.T) {
+			mockRequest := &http.Request{
+				Header:     http.Header{"Remote-User": []string{testUser.ID}},
+				RemoteAddr: addr,
+			}
+
+			userServiceMock := new(mocks.UserServiceMock)
+			userServiceMock.On("GetUserById", testUser.ID).Return(testUser, nil)
+
+			sut := NewAuthenticateMiddleware(userServiceMock)
+
+			result, err := sut.tryGetUserByTrustedHeader(mockRequest, false)
+			assert.Nil(t, err, "addr=%s should be trusted", addr)
+			assert.Equal(t, testUser, result, "addr=%s", addr)
+		})
+	}
+}
+
+func TestAuthenticateMiddleware_tryGetUserByTrustedHeader_MalformedRemoteAddr(t *testing.T) {
+	cfg := config.Empty()
+	cfg.Security.TrustedHeaderAuth = true
+	cfg.Security.TrustedHeaderAuthKey = "Remote-User"
+	cfg.Security.TrustReverseProxyIps = "127.0.0.1,::1"
+	cfg.Security.ParseTrustReverseProxyIPs()
+	config.Set(cfg)
+
+	testUser := &models.User{ID: "user01"}
+
+	// all of these should be safely rejected without panic
+	badAddrs := []string{
+		"",
+		"garbage",
+		":8080",
+		"[invalid]:80",
+		"999.999.999.999:80",
+	}
+
+	for _, addr := range badAddrs {
+		t.Run(addr, func(t *testing.T) {
+			mockRequest := &http.Request{
+				Header:     http.Header{"Remote-User": []string{testUser.ID}},
+				RemoteAddr: addr,
+			}
+
+			userServiceMock := new(mocks.UserServiceMock)
+
+			sut := NewAuthenticateMiddleware(userServiceMock)
+
+			result, err := sut.tryGetUserByTrustedHeader(mockRequest, false)
+			assert.Error(t, err, "addr=%q should be rejected", addr)
+			assert.Nil(t, result, "addr=%q", addr)
+		})
+	}
+}
+
+func TestAuthenticateMiddleware_tryGetUserByTrustedHeader_XForwardedForIgnored(t *testing.T) {
+	cfg := config.Empty()
+	cfg.Security.TrustedHeaderAuth = true
+	cfg.Security.TrustedHeaderAuthKey = "Remote-User"
+	cfg.Security.TrustReverseProxyIps = "10.0.0.1"
+	cfg.Security.ParseTrustReverseProxyIPs()
+	config.Set(cfg)
+
+	testUser := &models.User{ID: "user01"}
+
+	// RemoteAddr is untrusted, but X-Forwarded-For claims a trusted IP — must be rejected
+	mockRequest := &http.Request{
+		Header: http.Header{
+			"Remote-User":     []string{testUser.ID},
+			"X-Forwarded-For": []string{"10.0.0.1"},
+			"X-Real-Ip":       []string{"10.0.0.1"},
+		},
+		RemoteAddr: "192.168.99.99:12345",
+	}
+
+	userServiceMock := new(mocks.UserServiceMock)
+
+	sut := NewAuthenticateMiddleware(userServiceMock)
+
+	result, err := sut.tryGetUserByTrustedHeader(mockRequest, false)
+	assert.Error(t, err)
+	assert.Nil(t, result)
+	assert.Contains(t, err.Error(), "reverse proxy not trusted")
+}
+
+func TestAuthenticateMiddleware_tryGetUserByTrustedHeader_CIDRMatch(t *testing.T) {
+	cfg := config.Empty()
+	cfg.Security.TrustedHeaderAuth = true
+	cfg.Security.TrustedHeaderAuthKey = "Remote-User"
+	cfg.Security.TrustReverseProxyIps = "10.0.0.0/8, fd00::/8"
+	cfg.Security.ParseTrustReverseProxyIPs()
+	config.Set(cfg)
+
+	testUser := &models.User{ID: "user01"}
+
+	// IPs within CIDR ranges — should succeed
+	trustedAddrs := []string{
+		"10.0.0.1:80",
+		"10.255.255.255",
+		"[fd00::1]:443",
+		"fd00::ffff",
+	}
+
+	for _, addr := range trustedAddrs {
+		t.Run("trusted_"+addr, func(t *testing.T) {
+			mockRequest := &http.Request{
+				Header:     http.Header{"Remote-User": []string{testUser.ID}},
+				RemoteAddr: addr,
+			}
+
+			userServiceMock := new(mocks.UserServiceMock)
+			userServiceMock.On("GetUserById", testUser.ID).Return(testUser, nil)
+
+			sut := NewAuthenticateMiddleware(userServiceMock)
+
+			result, err := sut.tryGetUserByTrustedHeader(mockRequest, false)
+			assert.Nil(t, err, "addr=%s should be trusted", addr)
+			assert.Equal(t, testUser, result, "addr=%s", addr)
+		})
+	}
+
+	// IPs outside CIDR ranges — should fail
+	untrustedAddrs := []string{
+		"11.0.0.1:80",
+		"192.168.1.1",
+		"[fe80::1]:443",
+	}
+
+	for _, addr := range untrustedAddrs {
+		t.Run("untrusted_"+addr, func(t *testing.T) {
+			mockRequest := &http.Request{
+				Header:     http.Header{"Remote-User": []string{testUser.ID}},
+				RemoteAddr: addr,
+			}
+
+			userServiceMock := new(mocks.UserServiceMock)
+
+			sut := NewAuthenticateMiddleware(userServiceMock)
+
+			result, err := sut.tryGetUserByTrustedHeader(mockRequest, false)
+			assert.Error(t, err, "addr=%s should not be trusted", addr)
+			assert.Nil(t, result, "addr=%s", addr)
+		})
+	}
+}
+
 func TestAuthenticateMiddleware_tryHandleOidc_NoToken(t *testing.T) {
 	config.Set(config.Empty())
 

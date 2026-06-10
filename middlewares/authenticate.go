@@ -176,8 +176,9 @@ func (m *AuthenticateMiddleware) tryGetUserByTrustedHeader(r *http.Request, crea
 	if remoteUser == "" {
 		return nil, errors.New("trusted header field empty")
 	}
-	if addr, err := net.ResolveTCPAddr("tcp", r.RemoteAddr); err != nil || !slice.ContainBy[net.IPNet](m.config.Security.TrustReverseProxyIPs(), func(ipNet net.IPNet) bool {
-		return ipNet.Contains(addr.IP) // if err != nil, addr is nil
+	ip := parseRemoteIP(r.RemoteAddr)
+	if ip == nil || !slice.ContainBy[net.IPNet](m.config.Security.TrustReverseProxyIPs(), func(ipNet net.IPNet) bool {
+		return ipNet.Contains(ip)
 	}) {
 		return nil, errors.New("reverse proxy not trusted")
 	}
@@ -202,6 +203,16 @@ func (m *AuthenticateMiddleware) tryGetUserByTrustedHeader(r *http.Request, crea
 		return nil, err
 	}
 	return m.userSrvc.GetUserById(remoteUser)
+}
+
+// parseRemoteIP extracts the IP from a RemoteAddr string.
+// It handles "host:port", bare IPv4, bare IPv6, and bracketed IPv6 without doing DNS lookups.
+func parseRemoteIP(remoteAddr string) net.IP {
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		return net.ParseIP(host)
+	}
+	// no port or malformed host:port — try as a bare IP
+	return net.ParseIP(strings.TrimRight(strings.TrimLeft(remoteAddr, "["), "]"))
 }
 
 func (m *AuthenticateMiddleware) tryGetUserByCookie(r *http.Request) (*models.User, error) {
