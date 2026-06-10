@@ -49,15 +49,35 @@ func (w *WakatimeImporter) checkUrl(user *models.User) error {
 
 	wakatimeUrlParsed, err := url.Parse(wakatimeUrl)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to parse wakatime url: %v", err)
 	}
 
 	if err := routeutils.ValidateWakatimeUrl(wakatimeUrl); err != nil {
 		return err
 	}
 
-	if !config.Get().App.IsImportHostWhitelisted(wakatimeUrlParsed.Hostname()) {
-		return fmt.Errorf("import from host '%s' is not allowed", wakatimeUrlParsed.Hostname())
+	hostname := wakatimeUrlParsed.Hostname()
+	if !config.Get().App.IsImportHostWhitelisted(hostname) {
+		whitelist := config.Get().App.ImportHostsWhitelist
+
+		patternDescriptions := make([]string, 0, len(whitelist))
+		for _, p := range whitelist {
+			if strings.ContainsAny(p, "*?") {
+				patternDescriptions = append(patternDescriptions, fmt.Sprintf("%q (wildcard)", p))
+			} else {
+				patternDescriptions = append(patternDescriptions, fmt.Sprintf("%q (exact)", p))
+			}
+		}
+
+		portNote := ""
+		if wakatimeUrlParsed.Port() != "" {
+			portNote = fmt.Sprintf(" (note: port %s was stripped before matching; only the hostname is compared)", wakatimeUrlParsed.Port())
+		}
+
+		return fmt.Errorf(
+			"import from host %q is not allowed by import_hosts_whitelist: hostname %q did not match any of the configured patterns [%s]%s",
+			hostname, hostname, strings.Join(patternDescriptions, ", "), portNote,
+		)
 	}
 	return nil
 }
