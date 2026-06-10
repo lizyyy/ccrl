@@ -590,3 +590,98 @@ func TestAbortedRequest(t *testing.T) {
 		},
 	)
 }
+
+// countTempFiles returns the number of leftover temporary files in the repo.
+func countTempFiles(t *testing.T, repoPath string) int {
+	t.Helper()
+	var count int
+	err := filepath.Walk(repoPath, func(_ string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() && strings.Contains(info.Name(), "rest-server-temp") {
+			count++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("error walking repo path: %v", err)
+	}
+	return count
+}
+
+// TestContentLengthHandling verifies that bad Content-Length headers are
+// rejected cleanly: no leftover temp files and no quota pollution.
+// It covers unparseable, negative, over-limit, and normal uploads.
+func TestContentLengthHandling(t *testing.T) {
+	conf := &Server{
+		NoAuth:       true,
+		Debug:        true,
+		PanicOnError: true,
+		MaxRepoSize:  1024, // 1 KiB quota
+	}
+	mux, data, fileID, tempdir, cleanup := createTestHandler(t, conf)
+	defer cleanup()
+
+	// create the repo
+	checkRequest(t, mux.ServeHTTP,
+		newRequest(t, "POST", "/?create=true", nil),
+		[]wantFunc{wantCode(http.StatusOK)})
+
+	spaceBefore := conf.quotaManager.SpaceUsed()
+
+	tests := []struct {
+		name          string
+		contentLength string
+		wantCode      int
+	}{
+		{
+			name:          "unparseable Content-Length",
+			contentLength: "not-a-number",
+			wantCode:      http.StatusBadRequest,
+		},
+		{
+			name:          "negative Content-Length",
+			contentLength: "-1",
+			wantCode:      http.StatusBadRequest,
+		},
+		{
+			name:          "Content-Length exceeds quota",
+			contentLength: "999999",
+			wantCode:      http.StatusInsufficientStorage,
+		},
+		{
+			name:          "normal upload with valid Content-Length",
+			contentLength: fmt.Sprintf("%d", len(data)),
+			wantCode:      http.StatusOK,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := newRequest(t, "POST", "/data/"+fileID, strings.NewReader(data))
+			req.Header.Set("Content-Length", tt.contentLength)
+
+			rr := httptest.NewRecorder()
+			mux.ServeHTTP(rr, req)
+
+			if rr.Code != tt.wantCode {
+				t.Errorf("wrong status code: want %d, got %d (body: %s)",
+					tt.wantCode, rr.Code, rr.Body.String())
+			}
+
+			// No leftover temp files after any request (success or failure)
+			if n := countTempFiles(t, tempdir); n > 0 {
+				t.Errorf("found %d leftover temp file(s) in repo", n)
+			}
+		})
+	}
+
+	// After all requests, quota usage should only reflect the one successful upload
+	spaceAfter := conf.quotaManager.SpaceUsed()
+	used := spaceAfter - spaceBefore
+	if used != int64(len(data)) {
+		t.Errorf("quota pollution: expected %d bytes used (one successful upload), got %d",
+			len(data), used)
+	}
+}
