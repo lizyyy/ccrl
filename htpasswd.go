@@ -118,18 +118,22 @@ func (h *HtpasswdFile) throttleTimer() {
 func (h *HtpasswdFile) expiryTimer() {
 	for {
 		time.Sleep(5 * time.Second)
-		now := time.Now()
-		h.mutex.Lock()
-		var zeros [sha256.Size]byte
-		// try to wipe expired cache entries
-		for user, entry := range h.cache {
-			if entry.expiry.After(now) {
-				copy(entry.verifier, zeros[:])
-				delete(h.cache, user)
-			}
-		}
-		h.mutex.Unlock()
+		h.sweepExpiredCache()
 	}
+}
+
+func (h *HtpasswdFile) sweepExpiredCache() {
+	now := time.Now()
+	h.mutex.Lock()
+	var zeros [sha256.Size]byte
+	// try to wipe expired cache entries
+	for user, entry := range h.cache {
+		if entry.expiry.Before(now) {
+			copy(entry.verifier, zeros[:])
+			delete(h.cache, user)
+		}
+	}
+	h.mutex.Unlock()
 }
 
 var validUsernameRegexp = regexp.MustCompile(`^[\p{L}\d@._-]+$`)
