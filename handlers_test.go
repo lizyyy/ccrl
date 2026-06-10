@@ -518,6 +518,119 @@ func (d *delayErrorReader) Read(_ []byte) (int, error) {
 	return 0, d.Err
 }
 
+// TestPrivateRepos tests the --private-repos authorization logic.
+// It verifies that authenticated users can only access their own repos,
+// and that cross-user, root-level, unauthenticated, and illegal path
+// requests are properly rejected.
+func TestPrivateRepos(t *testing.T) {
+	const proxyHeader = "X-Remote-User"
+
+	mux, data, fileID, _, cleanup := createTestHandler(t, &Server{
+		PrivateRepos:     true,
+		ProxyAuthUsername: proxyHeader,
+		Debug:            true,
+		PanicOnError:     true,
+	})
+	defer cleanup()
+
+	setUser := func(req *http.Request, user string) *http.Request {
+		req.Header.Set(proxyHeader, user)
+		return req
+	}
+
+	// Create repos as their respective owners.
+	for _, tc := range []struct {
+		user, path string
+	}{
+		{"alice", "/alice/"},
+		{"alice", "/alice/subrepo/"},
+		{"bob", "/bob/"},
+		{"bob", "/bob/subrepo/"},
+	} {
+		checkRequest(t, mux.ServeHTTP,
+			setUser(newRequest(t, "POST", tc.path+"?create=true", nil), tc.user),
+			[]wantFunc{wantCode(http.StatusOK)})
+	}
+
+	// Seed data into repos so GET requests can return 200.
+	for _, tc := range []struct {
+		user, path string
+		body       string
+	}{
+		{"alice", "/alice/config", "alice-config"},
+		{"alice", "/alice/data/" + fileID, data},
+		{"alice", "/alice/subrepo/config", "alice-sub-config"},
+		{"alice", "/alice/subrepo/data/" + fileID, data},
+		{"bob", "/bob/config", "bob-config"},
+		{"bob", "/bob/data/" + fileID, data},
+		{"bob", "/bob/subrepo/config", "bob-sub-config"},
+	} {
+		checkRequest(t, mux.ServeHTTP,
+			setUser(newRequest(t, "POST", tc.path, strings.NewReader(tc.body)), tc.user),
+			[]wantFunc{wantCode(http.StatusOK)})
+	}
+
+	tests := []struct {
+		name   string
+		user   string // empty means no auth header
+		method string
+		path   string
+		code   int
+	}{
+		// --- Own repo: allowed ---
+		{"own repo config", "alice", "GET", "/alice/config", http.StatusOK},
+		{"own repo data", "alice", "GET", "/alice/data/" + fileID, http.StatusOK},
+		{"own repo list data", "alice", "GET", "/alice/data/", http.StatusOK},
+		{"own repo list locks", "alice", "GET", "/alice/locks/", http.StatusOK},
+
+		// --- Own subrepo: allowed ---
+		{"own subrepo config", "alice", "GET", "/alice/subrepo/config", http.StatusOK},
+		{"own subrepo data", "alice", "GET", "/alice/subrepo/data/" + fileID, http.StatusOK},
+		{"own subrepo list data", "alice", "GET", "/alice/subrepo/data/", http.StatusOK},
+
+		// --- Bob accessing own repo: allowed ---
+		{"bob own repo config", "bob", "GET", "/bob/config", http.StatusOK},
+		{"bob own subrepo config", "bob", "GET", "/bob/subrepo/config", http.StatusOK},
+
+		// --- Cross-user: denied ---
+		{"cross user config", "alice", "GET", "/bob/config", http.StatusUnauthorized},
+		{"cross user data", "alice", "GET", "/bob/data/" + fileID, http.StatusUnauthorized},
+		{"cross user list", "alice", "GET", "/bob/data/", http.StatusUnauthorized},
+		{"cross user subrepo", "alice", "GET", "/bob/subrepo/config", http.StatusUnauthorized},
+		{"cross user create repo", "alice", "POST", "/bob/newrepo/?create=true", http.StatusUnauthorized},
+		{"reverse cross user", "bob", "GET", "/alice/config", http.StatusUnauthorized},
+		{"reverse cross subrepo", "bob", "GET", "/alice/subrepo/data/" + fileID, http.StatusUnauthorized},
+
+		// --- Root path (no folder prefix): denied ---
+		{"root config", "alice", "GET", "/config", http.StatusUnauthorized},
+		{"root data", "alice", "GET", "/data/" + fileID, http.StatusUnauthorized},
+		{"root list", "alice", "GET", "/locks/", http.StatusUnauthorized},
+		{"root create", "alice", "POST", "/?create=true", http.StatusUnauthorized},
+
+		// --- No authentication: denied ---
+		{"no auth own path", "", "GET", "/alice/config", http.StatusUnauthorized},
+		{"no auth root", "", "GET", "/config", http.StatusUnauthorized},
+
+		// --- Illegal / traversal paths ---
+		// Go's net/http.ServeMux cleans these paths and issues a redirect.
+		// The redirected targets (/config, /bob/config) are already tested
+		// above as "root config" (401) and "cross user config" (401).
+		{"dotdot folder", "alice", "GET", "/../config", http.StatusTemporaryRedirect},
+		{"dot folder", "alice", "GET", "/./config", http.StatusTemporaryRedirect},
+		{"traversal to other user", "alice", "GET", "/alice/../bob/config", http.StatusTemporaryRedirect},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := newRequest(t, tt.method, tt.path, nil)
+			if tt.user != "" {
+				setUser(req, tt.user)
+			}
+			checkRequest(t, mux.ServeHTTP, req, []wantFunc{wantCode(tt.code)})
+		})
+	}
+}
+
 // TestAbortedRequest runs tests with concurrent upload requests for the same file.
 func TestAbortedRequest(t *testing.T) {
 	// the race condition doesn't happen for append-only repositories
