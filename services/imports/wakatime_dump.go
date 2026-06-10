@@ -147,6 +147,14 @@ func (w *WakatimeDumpImporter) Import(user *models.User, minFrom time.Time, maxT
 		}
 	}, 10*time.Second)
 
+	if err != nil {
+		config.Log().Error("failed to start dump polling for user", "userID", user.ID, "error", err)
+		if readyPollTimer != nil {
+			readyPollTimer.Stop()
+		}
+		close(out)
+	}
+
 	return out, nil
 }
 
