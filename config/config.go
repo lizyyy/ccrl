@@ -817,6 +817,55 @@ func renameEnvVars() {
 	}
 }
 
+// readSecretFile reads a Docker secret file and returns its contents with
+// trailing newlines / carriage-returns stripped. Docker (and most editors)
+// append a trailing newline to secret files, which must not leak into
+// single-value runtime configuration like passwords, DSNs or salts.
+// Leading/trailing spaces that are intentionally part of the secret are
+// preserved (unlike strings.TrimSpace).
+func readSecretFile(path string) (string, error) {
+	val, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(string(val), "\r\n"), nil
+}
+
+// processSecretEnv examines a single environment entry of the form KEY=val.
+// If KEY ends with "_FILE", the file at val is read and its (trimmed) contents
+// are stored under the base key (KEY without the "_FILE" suffix).
+//
+// Returns:
+//   - isSecretFile: whether the entry was a _FILE variable
+//   - err: a non-nil error when the base key is already set (mutual exclusion)
+//     or the file cannot be read
+func processSecretEnv(envEntry string, getenv func(string) string, setenv func(string, string) error, unsetenv func(string) error) (isSecretFile bool, err error) {
+	parts := strings.SplitN(envEntry, "=", 2)
+	if len(parts) != 2 {
+		return false, nil
+	}
+	k, v := parts[0], parts[1]
+
+	if !strings.HasSuffix(k, "_FILE") {
+		return false, nil
+	}
+
+	key := strings.TrimSuffix(k, "_FILE")
+	if key != "" && getenv(key) != "" {
+		return true, fmt.Errorf("both %s and %s are set, but they are mutually exclusive", key, k)
+	}
+
+	val, err := readSecretFile(v)
+	if err != nil {
+		return true, fmt.Errorf("failed to read secret file %s: %w", v, err)
+	}
+
+	if err := setenv(key, val); err != nil {
+		return true, err
+	}
+	return true, unsetenv(k)
+}
+
 // Support for reading Docker secrets from mounted files, whose filenames are provided as environment variables like WAKAPI_PASSWORD_SALT_FILE
 // https://github.com/muety/wakapi?tab=readme-ov-file#docker-compose
 // https://hub.docker.com/_/mysql#docker-secrets
@@ -825,27 +874,9 @@ func renameEnvVars() {
 // but then switched to do this programmatically from within Wakapi itself so we don't need bash (or any other shell) and thus are free to use distroless Docker images.
 func loadSecretFiles() {
 	for _, e := range os.Environ() {
-		parts := strings.SplitN(e, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		k, v := parts[0], parts[1]
-
-		if strings.HasSuffix(k, "_FILE") {
-			key := strings.TrimSuffix(k, "_FILE")
-			if os.Getenv(key) != "" {
-				slog.Error("both environment variables are set (but are exclusive)", "var", key, "fileVar", k)
-				os.Exit(1)
-			}
-
-			val, err := os.ReadFile(v)
-			if err != nil {
-				slog.Error("failed to read secret file", "file", v, "error", err)
-				os.Exit(1)
-			}
-
-			os.Setenv(key, strings.TrimSpace(string(val)))
-			os.Unsetenv(k)
+		if _, err := processSecretEnv(e, os.Getenv, os.Setenv, os.Unsetenv); err != nil {
+			slog.Error("secret file error", "error", err)
+			os.Exit(1)
 		}
 	}
 }
