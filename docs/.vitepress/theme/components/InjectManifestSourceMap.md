@@ -1,3 +1,14 @@
-Since you are building your own service worker, this plugin will use Vite's `build.sourcemap` configuration option, which default value is `false`, to generate the source map.
+Since you are building your own service worker, the plugin will use Vite's `build.sourcemap` configuration option (default `false`) to generate the source map.
 
-If you want to generate the source map for your service worker, you will need to generate the source map for the entire application.
+From `v0.18.0`, you can generate a source map for your service worker independently without enabling it for the entire application, using the `injectManifest.sourcemap` option:
+
+```ts
+VitePWA({
+  strategies: 'injectManifest',
+  srcDir: 'src',
+  filename: 'sw.ts',
+  injectManifest: {
+    sourcemap: true
+  }
+})
+```
