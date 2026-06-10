@@ -25,15 +25,16 @@ THE SOFTWARE.
 */
 
 import (
+	"bufio"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
-	"encoding/csv"
 	"log"
 	"os"
 	"os/signal"
 	"regexp"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -136,28 +137,41 @@ var validUsernameRegexp = regexp.MustCompile(`^[\p{L}\d@._-]+$`)
 
 // Reload reloads the htpasswd file. If the reload fails, the Users map is not changed and the error is returned.
 func (h *HtpasswdFile) Reload() error {
-	r, err := os.Open(h.path)
+	f, err := os.Open(h.path)
 	if err != nil {
 		return err
 	}
+	defer f.Close()
 
-	cr := csv.NewReader(r)
-	cr.Comma = ':'
-	cr.Comment = '#'
-	cr.TrimLeadingSpace = true
-
-	records, err := cr.ReadAll()
-	if err != nil {
-		_ = r.Close()
-		return err
-	}
 	users := make(map[string]string)
-	for _, record := range records {
-		if !validUsernameRegexp.MatchString(record[0]) {
-			log.Printf("Ignoring invalid username %q in htpasswd, consists of characters other than letters, numbers, '_', '-', '.' and '@'", record[0])
+	scanner := bufio.NewScanner(f)
+	lineNum := 0
+	for scanner.Scan() {
+		lineNum++
+		line := strings.TrimSpace(scanner.Text())
+
+		// Skip empty lines and comments
+		if line == "" || line[0] == '#' {
 			continue
 		}
-		users[record[0]] = record[1]
+
+		parts := strings.Split(line, ":")
+		if len(parts) < 2 {
+			log.Printf("Ignoring invalid htpasswd line %d: expected format user:password", lineNum)
+			continue
+		}
+
+		username := strings.TrimSpace(parts[0])
+		if !validUsernameRegexp.MatchString(username) {
+			log.Printf("Ignoring invalid username %q in htpasswd, consists of characters other than letters, numbers, '_', '-', '.' and '@'", username)
+			continue
+		}
+
+		users[username] = parts[1]
+	}
+
+	if err := scanner.Err(); err != nil {
+		return err
 	}
 
 	// Replace the Users map
@@ -172,7 +186,6 @@ func (h *HtpasswdFile) Reload() error {
 	h.users = users
 	h.mutex.Unlock()
 
-	_ = r.Close()
 	return nil
 }
 
