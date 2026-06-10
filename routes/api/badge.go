@@ -15,6 +15,7 @@ import (
 	"github.com/narqo/go-badge"
 	"github.com/patrickmn/go-cache"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -86,7 +87,7 @@ func (h *BadgeHandler) Get(w http.ResponseWriter, r *http.Request) {
 		badgeData.Color = customColor
 	}
 
-	if badgeData.Color[0:1] != "#" && !slice.Contain(maputil.Keys(badge.ColorScheme), badgeData.Color) {
+	if badgeData.Color != "" && !strings.HasPrefix(badgeData.Color, "#") && !slice.Contain(maputil.Keys(badge.ColorScheme), badgeData.Color) {
 		badgeData.Color = "#" + badgeData.Color
 	}
 
