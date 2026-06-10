@@ -12,7 +12,11 @@ The PWA will not be registered, only the service worker logic, check the details
 There will be only one single registration on the service worker precache manifest (`self.__WB_MANIFEST`) when necessary: `navigateFallback`.
 :::
 
-The service worker on development will be only available if `disabled` plugin option is not `true` and the `enable` development option is `true`.
+The service worker on development will be only available if `disabled` plugin option is not `true` and the `enabled` development option is `true`.
+
+::: tip
+In dev mode the service worker is registered at `<base>dev-sw.js?dev-sw` (e.g. `/dev-sw.js?dev-sw` when `base` is `/`), regardless of which strategy you use. The `--force` flag on `vite` is recommended so the dependency optimizer picks up workbox modules on the first run.
+:::
 
 ## Plugin configuration
 
@@ -108,52 +112,74 @@ Since version `0.12.1` the `manifest.webmanifest` is also served on development 
 
 ## generateSW strategy
 
-When using this strategy, the `navigateFallback` on development options will be ignored. The PWA plugin will check if `workbox.navigateFallback` is configured and will only register it on `additionalManifestEntries`.
+When using `generateSW`, the plugin calls `workbox-build`'s `generateSW()` at dev-server startup to produce a service worker in a temporary `dev-dist/` folder (configurable via `devOptions.resolveTempFolder`). The generated SW is then served by the Vite dev middleware at `dev-sw.js?dev-sw`.
 
-The PWA plugin will force `type: 'classic'` on service worker registration to avoid errors on client side (not yet supported):
+### Worker type
+
+The plugin **always forces `type: 'classic'`** for this strategy, even if you set `type: 'module'` in `devOptions`. This is because workbox-build output uses `importScripts()`, which is incompatible with ES module workers:
 
 ```shell
 Uncaught (in promise) TypeError: Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().
 ```
 
-::: warning
-If your pages/routes other than the entry point are being intercepted by the service worker, use `navigateFallbackAllowlist` to include only the entry point: by default, the plugin will use `[/^\/$/]`.
+So you can safely leave `type: 'module'` in your shared config — the plugin overrides it to `'classic'` at dev time when `generateSW` is active.
 
-You **ONLY** need to add the `navigateFallbackAllowlist` option to the `devOptions` entry in `vite-plugin-pwa` configuration if your pages/routes are being intercepting by the service worker and preventing to work as expected:
+### navigateFallback and allowlist
+
+- `navigateFallback` is read from `workbox.navigateFallback` (default `'index.html'`), **not** from `devOptions.navigateFallback`. The `devOptions.navigateFallback` option is ignored for this strategy.
+- The plugin adds only `navigateFallback` to `additionalManifestEntries` (with a random revision so workbox-build does not warn).
+- `navigateFallbackAllowlist` defaults to `[/^\/$/]` — only the root URL `/` is handled by the fallback. This prevents the SW from intercepting every route and returning `index.html` for it.
+- If `devOptions.disableRuntimeConfig` is `true`, `runtimeCaching` is set to `undefined` so no runtime routes are added in dev.
+
+::: warning
+If your pages/routes other than the entry point are being intercepted by the service worker, use `navigateFallbackAllowlist` to include only the entry point:
+
 ```ts
 export default defineConfig({
   plugins: [
     VitePWA({
       /* other options */
       devOptions: {
+        enabled: true,
         navigateFallbackAllowlist: [/^index.html$/]
-        /* other options */
       }
     })
   ]
 })
 ```
+
+You **only** need to set `navigateFallbackAllowlist` when the default `[/^\/$/]` does not match your app's entry point.
 :::
 
 ## injectManifest strategy
 
-You can use `type: 'module'` when registering the service worker (right now only supported on latest versions of `Chromium` based browsers: `Chromium/Chrome/Edge`):
+When using `injectManifest`, the plugin does **not** call workbox-build. Instead, it delegates compilation of your custom SW source file to Vite itself. The plugin's dev middleware intercepts requests for `dev-sw.js?dev-sw`, reads your SW source (`injectManifest.swSrc`), replaces the injection point (`self.__WB_MANIFEST`) with the fallback entry (or `[]`), and lets Vite resolve imports and transform the code.
+
+### Worker type
+
+Unlike `generateSW`, this strategy **respects your `devOptions.type`** setting. You can use `type: 'module'` (supported on Chromium-based browsers: Chrome, Edge, Opera) to use `import` statements in your custom SW:
 
 <!--eslint-skip-->
 ```ts
 devOptions: {
   enabled: true,
   type: 'module',
-  /* other options */  
 }
 ```
 
 ::: warning
-When building the application, the `vite-plugin-pwa` plugin will always register your service worker with `type: 'classic'` for compatibility with all browsers.
+When building the application, `vite-plugin-pwa` will always register your service worker with `type: 'classic'` for compatibility with all browsers. The `type: 'module'` setting applies only to the dev server.
 :::
 
+### navigateFallback
+
+- `navigateFallback` is read from **`devOptions.navigateFallback`** (not from `workbox.navigateFallback`).
+- If set, the plugin injects `[{ url: '<navigateFallback>' }]` into `self.__WB_MANIFEST`.
+- If not set, `self.__WB_MANIFEST` is replaced with `[]` (empty array).
+
 ::: tip
-You should only intercept the entry point of your application, if you don't include the `allowlist` option in the `NavigationRoute`, all your pages/routes might not work as they are being intercepted by the service worker (which will return by default the content of the entry point by not including your pages/routes in its precache manifest):
+You should only intercept the entry point of your application in dev. Without the `allowlist` option on `NavigationRoute`, every route will be intercepted and served with the fallback HTML, breaking client-side routing:
+
 ```ts
 let allowlist: undefined | RegExp[]
 if (import.meta.env.DEV)
@@ -167,13 +193,15 @@ registerRoute(new NavigationRoute(
 ```
 :::
 
-When using this strategy, the `vite-plugin-pwa` plugin will delegate the service worker compilation to `Vite`, so if you're using `import` statements instead `importScripts` in your custom service worker, you **must** configure `type: 'module'` on development options.
+### Caveats
 
-If you are using `registerRoute` in your custom service worker you should add `navigateFallback` on development options, the `vite-plugin-pwa` plugin will include it in the injection point (`self.__WB_MANIFEST`).
+- **No HMR** in your custom service worker — `import.meta.hot` is not available because dynamic imports are not supported in service workers.
+- If you use `import` statements instead of `importScripts`, you **must** set `type: 'module'` in `devOptions`.
 
-You **must** not use `HMR (Hot Module Replacement)` in your custom service worker, since we cannot use yet dynamic imports in service workers: `import.meta.hot`.
+### Manual registration
 
-If you register your custom service worker (not using `vite-plugin-pwa` virtual module and configuring `injectRegister: false` or `injectRegister: null`), use the following code (remember also to add `scope` option if necessary):
+If you set `injectRegister: false` or `injectRegister: null` and register the SW yourself, use the following code. Note the dev URL is always `dev-sw.js?dev-sw`; the production URL matches your configured `filename` (default `sw.js`):
+
 ```js
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register(
@@ -182,7 +210,7 @@ if ('serviceWorker' in navigator) {
 }
 ```
 
-If you are also using `import` statements instead `importScripts`, use the following code (remember also to add the `scope` option if necessary):
+If you are also using `import` statements instead of `importScripts`, add the `type` option (remember to also add the `scope` option if necessary):
 ```ts
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register(
@@ -192,15 +220,55 @@ if ('serviceWorker' in navigator) {
 }
 ```
 
-## Example
+## Side-by-side comparison
 
-You can find an example here: [vue-router](https://github.com/antfu/vite-plugin-pwa/tree/main/examples/vue-router).
+| | `generateSW` | `injectManifest` |
+|---|---|---|
+| **SW compilation** | `workbox-build` generates SW into `dev-dist/` | Vite compiles your SW source file |
+| **Worker `type` in dev** | Always `'classic'` (forced by plugin) | Respects `devOptions.type` (`'module'` on Chromium) |
+| **`navigateFallback` source** | `workbox.navigateFallback` (default `'index.html'`) | `devOptions.navigateFallback` |
+| **`self.__WB_MANIFEST`** | Contains only `navigateFallback` with random revision | Replaced with `[{ url: '<navigateFallback>' }]` or `[]` |
+| **Allowlist option** | `devOptions.navigateFallbackAllowlist` (default `[/^\/$/]`) | Handled in your SW code via `NavigationRoute({ allowlist })` |
+| **Runtime caching in dev** | Controlled by `devOptions.disableRuntimeConfig` | You manage it in your SW source |
+| **Dev registration URL** | `<base>dev-sw.js?dev-sw` | `<base>dev-sw.js?dev-sw` |
 
-To run the example, you must build the PWA plugin (`pnpm run build` from root folder), change to `vue-router` directory 
-(`cd examples/vue-router`) and run it:
-- `generateSW` strategy: `pnpm run dev`
-- `injectManifest` strategy: `pnpm run dev-claims`
+## Examples
 
-Since version `0.12.1`, you also have the development scripts for all other frameworks as well.
+You can find working examples in the repository:
+- Vue: [`examples/vue-router`](https://github.com/vite-pwa/vite-plugin-pwa/tree/main/examples/vue-router)
+- React: [`examples/react-router`](https://github.com/vite-pwa/vite-plugin-pwa/tree/main/examples/react-router)
 
-The instructions for running the `dev` or `dev-claims` scripts are the same as for `vue-router` but running them in the corresponding framework directory.
+To run an example, first build the PWA plugin from the repo root (`pnpm run build`), then `cd` into the example directory and run the corresponding script.
+
+### Common dev scripts (Vue and React)
+
+All examples follow the same naming convention:
+
+| Script | Strategy | Description |
+|---|---|---|
+| `pnpm run dev` | `generateSW` | Basic dev SW with default workbox config |
+| `pnpm run dev-claims` | `injectManifest` | Custom SW with `autoUpdate` (claims clients immediately) |
+| `pnpm run dev-destroy` | `generateSW` | Self-destroying SW for cleanup testing |
+| `pnpm run dev-claims-destroy` | `injectManifest` | Self-destroying custom SW |
+
+The scripts set environment variables that the example `vite.config.ts` reads:
+
+- `SW_DEV=true` — sets `devOptions.enabled` to `true`
+- `SW=true` — switches from `generateSW` to `injectManifest`
+- `CLAIMS=true` — sets `registerType: 'autoUpdate'`
+- `SW_DESTROY=true` — enables `selfDestroying` for cleanup testing
+- `DEBUG=vite-plugin-pwa` — enables plugin debug logging
+
+::: tip
+Always use `vite --force` in dev scripts to ensure the dependency optimizer re-scans workbox modules. The scripts also clean `dev-dist/` before starting to avoid stale SW artifacts.
+:::
+
+Example `package.json` script:
+```json
+{
+  "scripts": {
+    "dev": "rimraf dev-dist && DEBUG=vite-plugin-pwa SW_DEV=true vite --force",
+    "dev-claims": "rimraf dev-dist && DEBUG=vite-plugin-pwa SW_DEV=true CLAIMS=true SW=true vite --force"
+  }
+}
+```
