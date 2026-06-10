@@ -26,13 +26,34 @@ You can check this website or the [VueUse docs site](https://vueuse.org/) in a p
 
 ## Precache Manifest
 
-Since `vite-plugin-pwa` plugin uses [workbox-build](https://developer.chrome.com/docs/workbox/modules/workbox-build/) node library to build the service worker, it will only include `css`, `js` and `html` resources in the manifest precache (check the `globPatterns` entry in [GlobPartial](https://developer.chrome.com/docs/workbox/reference/workbox-build/#type-GlobPartial)).
+The precache manifest is assembled from **two separate directories** using different options:
 
-`workbox-build` node library is file based, that is, it will traverse the build output folder of your application. `Vite` will generate your build in the `dist` folder, and so, `workbox-build` will traverse the `dist` folder adding all resources found in it to the service worker's precache manifest.
+| Directory | Option | Default patterns |
+|---|---|---|
+| **`dist/`** (build output) | `globPatterns` | `**/*.{js,css,html}` |
+| **`public/`** (`publicDir`) | `includeAssets`, `manifest.icons`, `manifest.shortcuts[].icons` | manifest icons included by default |
 
-If you need to include another resource types, you will need to add them to the `globPatterns` entry. Depending on the `strategy` configured in the `vite-plugin-pwa` plugin configuration, you will need to add it under the `workbox` or `injectManifest` configuration option.
+### Build output — `globPatterns`
 
-You can find more information in the [Static assets handling](/guide/static-assets) section.
+`vite-plugin-pwa` uses [workbox-build](https://developer.chrome.com/docs/workbox/modules/workbox-build/) to scan the `dist` build output folder. By default, only `css`, `js`, and `html` files are matched (see the `globPatterns` entry in [GlobPartial](https://developer.chrome.com/docs/workbox/reference/workbox-build/#type-GlobPartial)).
+
+If you need to include additional resource types from the build output (e.g., images that Vite copies to `dist`), add them to `globPatterns`. Configure this under `workbox` (for `generateSW`) or `injectManifest` (for `injectManifest`):
+
+::: warning
+If you customize `globPatterns`, you **MUST** keep `js`, `css`, and `html` in the pattern list, or the service worker will fail with **WorkboxError non-precached-url** at runtime.
+:::
+
+### Public directory — `includeAssets` and manifest icons
+
+Files in Vite's `publicDir` (default `public/`) are **not** covered by `globPatterns`. Instead, the plugin provides dedicated options to precache them:
+
+- **`manifest.icons`** and **`manifest.shortcuts[].icons`** — automatically included by default (`includeManifestIcons: true`).
+- **`includeAssets`** — glob patterns for other public files (favicons, fonts, SVGs, etc.).
+- **`additionalManifestEntries`** — manual `{ url, revision }` entries for resources not discoverable by globbing.
+
+These options are resolved against `publicDir` using [tinyglobby](https://github.com/SuperchupuDev/tinyglobby) and written into `additionalManifestEntries` internally. See [Static assets handling](/guide/static-assets) for full details, including leading-slash handling and deduplication behavior.
+
+### Example
 
 For example, if you need to add `ico`, `png` and `svg` resources in the example from the [Configuring vite-plugin-pwa - Guide](/guide/#configuring-vite-plugin-pwa) section, you will need to add `globPatterns` under `workbox` entry, since we're using the default `vite-plugin-pwa` strategy (`generateSW`):
 ```ts
