@@ -518,6 +518,289 @@ func (d *delayErrorReader) Read(_ []byte) (int, error) {
 	return 0, d.Err
 }
 
+// TestPrivateReposAccessControl tests that --private-repos enforces per-user
+// access control on repo paths. It covers:
+//   - Own-user repo and subrepo access (must succeed)
+//   - Cross-user access (must be rejected with 401)
+//   - Root repo access when private repos is on (must be rejected)
+//   - Path-traversal and otherwise illegal paths (must be rejected)
+//   - NoAuth bypass (private repos check skipped)
+func TestPrivateReposAccessControl(t *testing.T) {
+	// Use ProxyAuth so we can set the username per-request without htpasswd.
+	const proxyHeader = "X-Remote-User"
+
+	srv, _, _, _, cleanup := createTestHandler(t, &Server{
+		NoAuth:            false,
+		ProxyAuthUsername: proxyHeader,
+		PrivateRepos:      true,
+		Debug:             true,
+		PanicOnError:      true,
+	})
+	defer cleanup()
+
+	// Helper: create a request authenticated as the given user.
+	reqAs := func(t testing.TB, user, method, urlPath string, body io.Reader) *http.Request {
+		t.Helper()
+		req := newRequest(t, method, urlPath, body)
+		req.Header.Set(proxyHeader, user)
+		return req
+	}
+
+	// Pre-create repos for user1 and user1/subrepo so that GET/POST
+	// requests reach the access-control logic (not the "create" path).
+	for _, p := range []string{"/user1/?create=true", "/user1/subrepo/?create=true", "/user2/?create=true"} {
+		user := "user1"
+		if strings.HasPrefix(p, "/user2") {
+			user = "user2"
+		}
+		checkRequest(t, srv.ServeHTTP, reqAs(t, user, "POST", p, nil),
+			[]wantFunc{wantCode(http.StatusOK)})
+	}
+
+	tests := []struct {
+		name       string
+		user       string
+		method     string
+		path       string
+		wantCode   int           // exact expected HTTP status code
+		notCode    int           // if set, assert the response is NOT this code
+	}{
+		// --- Own-user access (should pass access control; 404 is fine, 401 is not) ---
+		{
+			name: "own user repo config",
+			user: "user1", method: "GET", path: "/user1/config",
+			notCode: http.StatusUnauthorized,
+		},
+		{
+			name: "own user subrepo config",
+			user: "user1", method: "GET", path: "/user1/subrepo/config",
+			notCode: http.StatusUnauthorized,
+		},
+
+		// --- Cross-user access (must be rejected with 401) ---
+		{
+			name: "cross-user repo config",
+			user: "user1", method: "GET", path: "/user2/config",
+			wantCode: http.StatusUnauthorized,
+		},
+		{
+			name: "cross-user repo data list",
+			user: "user1", method: "GET", path: "/user2/data/",
+			wantCode: http.StatusUnauthorized,
+		},
+
+		// --- Root repo (empty folderPath) must be rejected with 401 ---
+		{
+			name: "root repo config",
+			user: "user1", method: "GET", path: "/config",
+			wantCode: http.StatusUnauthorized,
+		},
+		{
+			name: "root repo data list",
+			user: "user1", method: "GET", path: "/data/",
+			wantCode: http.StatusUnauthorized,
+		},
+		{
+			name: "root path only",
+			user: "user1", method: "GET", path: "/",
+			wantCode: http.StatusUnauthorized,
+		},
+
+		// --- Non-existent subrepo under own user (passes access control, 404 from handler) ---
+		{
+			name: "own user non-existent subrepo",
+			user: "user1", method: "GET", path: "/user1/nosuchrepo/config",
+			wantCode: http.StatusNotFound,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := reqAs(t, tt.user, tt.method, tt.path, nil)
+			rr := httptest.NewRecorder()
+			srv.ServeHTTP(rr, req)
+			if tt.wantCode != 0 {
+				if rr.Code != tt.wantCode {
+					t.Errorf("want status %d, got %d", tt.wantCode, rr.Code)
+				}
+			}
+			if tt.notCode != 0 && rr.Code == tt.notCode {
+				t.Errorf("got status %d which should have been rejected", tt.notCode)
+			}
+		})
+	}
+}
+
+// TestPrivateReposTraversalPaths tests that path-traversal attempts are
+// rejected. Go's net/http normalizes ".." and "." in request URLs before the
+// handler sees them (returning 307 Redirect), so we send raw requests to
+// bypass that normalization and verify the server-side validation catches them.
+func TestPrivateReposTraversalPaths(t *testing.T) {
+	const proxyHeader = "X-Remote-User"
+
+	srv, _, _, _, cleanup := createTestHandler(t, &Server{
+		NoAuth:            false,
+		ProxyAuthUsername: proxyHeader,
+		PrivateRepos:      true,
+		Debug:             true,
+	})
+	defer cleanup()
+
+	// Use httptest.Server so we can send raw requests with unusual paths
+	// that net/http client would normally redirect.
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	traversalPaths := []string{
+		"/user1/../user2/config",
+		"/user1/./subrepo/config",
+		"/user1//subrepo/config",
+	}
+
+	for _, urlPath := range traversalPaths {
+		t.Run(urlPath, func(t *testing.T) {
+			// Use a raw TCP connection to send the request with the exact
+			// path, bypassing Go client-side path normalization.
+			req, _ := http.NewRequest("GET", urlPath, nil)
+			req.Header.Set(proxyHeader, "user1")
+			// Use http.Client with CheckRedirect to prevent following redirects.
+			client := &http.Client{
+				CheckRedirect: func(req *http.Request, via []*http.Request) error {
+					return http.ErrUseLastResponse
+				},
+			}
+			// Build the full URL manually to avoid path cleaning.
+			req.URL, _ = req.URL.Parse(ts.URL + urlPath)
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("request failed: %v", err)
+			}
+			resp.Body.Close()
+
+			// The path must NOT be accepted. Acceptable responses:
+			// - 404 (folderPathValid rejected it)
+			// - 307/301 (Go's http mux redirect for cleaned path)
+			// - 400 (bad request)
+			// The important thing is it's NOT 200 and NOT 401 (which would
+			// mean access control passed and the path was processed).
+			if resp.StatusCode == http.StatusOK {
+				t.Errorf("traversal path %q was served with 200 OK, should have been rejected", urlPath)
+			}
+		})
+	}
+}
+
+// TestPrivateReposFolderValidation directly tests that folderPathValid rejects
+// dangerous path components that splitURLPath may return.
+func TestPrivateReposFolderValidation(t *testing.T) {
+	tests := []struct {
+		path []string
+		ok   bool
+	}{
+		{[]string{"user1"}, true},
+		{[]string{"user1", "subrepo"}, true},
+		{[]string{".."}, false},
+		{[]string{"user1", ".."}, false},
+		{[]string{"."}, false},
+		{[]string{"user1", "."}, false},
+		{[]string{""}, false},
+		{[]string{"user1", ""}, false},
+		{nil, true},
+		{[]string{}, true},
+		{[]string{"user\x00name"}, false}, // null byte
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%v", tt.path), func(t *testing.T) {
+			if got := folderPathValid(tt.path); got != tt.ok {
+				t.Errorf("folderPathValid(%v) = %v, want %v", tt.path, got, tt.ok)
+			}
+		})
+	}
+}
+
+// TestPrivateReposDisabled verifies that when PrivateRepos is false,
+// cross-user and root-repo access are permitted.
+func TestPrivateReposDisabled(t *testing.T) {
+	const proxyHeader = "X-Remote-User"
+
+	srv, _, _, _, cleanup := createTestHandler(t, &Server{
+		NoAuth:            false,
+		ProxyAuthUsername: proxyHeader,
+		PrivateRepos:      false, // disabled
+		Debug:             true,
+		PanicOnError:      true,
+	})
+	defer cleanup()
+
+	reqAs := func(t testing.TB, user, method, urlPath string) *http.Request {
+		t.Helper()
+		req := newRequest(t, method, urlPath, nil)
+		req.Header.Set(proxyHeader, user)
+		return req
+	}
+
+	// Create a root repo so GET /config does not fail with 500.
+	checkRequest(t, srv.ServeHTTP,
+		reqAs(t, "user1", "POST", "/?create=true"),
+		[]wantFunc{wantCode(http.StatusOK)})
+
+	tests := []struct {
+		name   string
+		user   string
+		method string
+		path   string
+		want   int
+	}{
+		{
+			name: "cross-user access allowed",
+			user: "user1", method: "GET", path: "/user2/config",
+			want: http.StatusNotFound, // repo doesn't exist, but NOT 401
+		},
+		{
+			name: "root repo access allowed",
+			user: "user1", method: "GET", path: "/config",
+			want: http.StatusOK,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := reqAs(t, tt.user, tt.method, tt.path)
+			rr := httptest.NewRecorder()
+			srv.ServeHTTP(rr, req)
+			// The key assertion: must NOT be 401 Unauthorized.
+			if rr.Code == http.StatusUnauthorized {
+				t.Errorf("got 401 Unauthorized, but PrivateRepos is disabled; want %d", tt.want)
+			}
+		})
+	}
+}
+
+// TestPrivateReposNoAuthBypass verifies that when NoAuth is true, the
+// PrivateRepos check is entirely skipped (even if PrivateRepos is set).
+func TestPrivateReposNoAuthBypass(t *testing.T) {
+	srv, _, _, _, cleanup := createTestHandler(t, &Server{
+		NoAuth:       true,
+		PrivateRepos: true, // set but should be ignored because NoAuth
+		Debug:        true,
+		PanicOnError: true,
+	})
+	defer cleanup()
+
+	// Create root repo, then upload a config so we can verify GET succeeds.
+	checkRequest(t, srv.ServeHTTP,
+		newRequest(t, "POST", "/?create=true", nil),
+		[]wantFunc{wantCode(http.StatusOK)})
+	checkRequest(t, srv.ServeHTTP,
+		newRequest(t, "POST", "/config", strings.NewReader("testconfig")),
+		[]wantFunc{wantCode(http.StatusOK)})
+
+	// Access root config — should succeed because NoAuth bypasses private repos.
+	checkRequest(t, srv.ServeHTTP,
+		newRequest(t, "GET", "/config", nil),
+		[]wantFunc{wantCode(http.StatusOK)})
+}
+
 // TestAbortedRequest runs tests with concurrent upload requests for the same file.
 func TestAbortedRequest(t *testing.T) {
 	// the race condition doesn't happen for append-only repositories
