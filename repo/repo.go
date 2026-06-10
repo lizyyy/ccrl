@@ -690,8 +690,12 @@ func tempFile(fn string, perm os.FileMode) (f *os.File, err error) {
 	return
 }
 
+// syncCall is the function used to fsync a file descriptor.
+// It is a variable so tests can inject errors without real I/O.
+var syncCall = func(f *os.File) error { return f.Sync() }
+
 func syncFile(f *os.File) (bool, error) {
-	err := f.Sync()
+	err := syncCall(f)
 	// Ignore error if filesystem does not support fsync.
 	syncNotSup := err != nil && (errors.Is(err, syscall.ENOTSUP) || isMacENOTTY(err))
 	if syncNotSup {
@@ -710,9 +714,9 @@ func syncDir(dirname string) error {
 	if err != nil {
 		return err
 	}
-	err = dir.Sync()
+	err = syncCall(dir)
 	// Ignore error if filesystem does not support fsync.
-	if errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.EINVAL) {
+	if errors.Is(err, syscall.ENOTSUP) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.EINVAL) || isMacENOTTY(err) {
 		err = nil
 	}
 	if err != nil {
