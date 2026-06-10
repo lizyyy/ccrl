@@ -40,7 +40,7 @@ func (h *SummariesHandler) RegisterRoutes(router chi.Router) {
 	})
 }
 
-// TODO: Support parameters: project, branches, timeout, writes_only
+// TODO: Support parameters: project, branches, timeout
 // See https://wakatime.com/developers#summaries.
 // Timezone can be specified via an offset suffix (e.g. +02:00) in date strings.
 // Requires https://github.com/muety/wakapi/issues/108.
@@ -60,6 +60,7 @@ func (h *SummariesHandler) RegisterRoutes(router chi.Router) {
 // @Param operating_system query string false "OS to filter by"
 // @Param machine query string false "Machine to filter by"
 // @Param label query string false "Project label to filter by"
+// @Param writes_only query bool false "Only return writing-code activities (filters by category=coding)"
 // @Security ApiKeyAuth
 // @Success 200 {object} v1.SummariesViewModel
 // @Router /compat/wakatime/v1/users/{user}/summaries [get]

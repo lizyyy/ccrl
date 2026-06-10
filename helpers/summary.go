@@ -74,6 +74,9 @@ func ParseSummaryFilters(r *http.Request) *models.Filters {
 	if q := r.URL.Query().Get("category"); q != "" {
 		filters.With(models.SummaryCategory, q)
 	}
+	if r.URL.Query().Get("writes_only") == "true" && !filters.Category.Exists() {
+		filters.With(models.SummaryCategory, "coding")
+	}
 	return filters
 }
 
