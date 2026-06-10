@@ -48,9 +48,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
+
+	"github.com/restic/rest-server/internal/goversion"
 )
+
+// GoVersion is an alias for goversion.GoVersion so the rest of this file
+// does not need to reference the internal package directly.
+type GoVersion = goversion.GoVersion
+
+// ParseGoVersion delegates to goversion.ParseGoVersion.
+var ParseGoVersion = goversion.ParseGoVersion
 
 // config contains the configuration for the program to build.
 var config = Config{
@@ -238,88 +246,9 @@ func (cs Constants) LDFlags() string {
 	return strings.Join(l, " ")
 }
 
-// GoVersion is the version of Go used to compile the project.
-type GoVersion struct {
-	Major int
-	Minor int
-	Patch int
-}
-
-// ParseGoVersion parses the Go version s. If s cannot be parsed, the returned GoVersion is null.
-func ParseGoVersion(s string) (v GoVersion) {
-	if !strings.HasPrefix(s, "go") {
-		return
-	}
-
-	s = s[2:]
-	data := strings.Split(s, ".")
-	if len(data) < 2 || len(data) > 3 {
-		// invalid version
-		return GoVersion{}
-	}
-
-	var err error
-
-	v.Major, err = strconv.Atoi(data[0])
-	if err != nil {
-		return GoVersion{}
-	}
-
-	// try to parse the minor version while removing an eventual suffix (like
-	// "rc2" or so)
-	for s := data[1]; s != ""; s = s[:len(s)-1] {
-		v.Minor, err = strconv.Atoi(s)
-		if err == nil {
-			break
-		}
-	}
-
-	if v.Minor == 0 {
-		// no minor version found
-		return GoVersion{}
-	}
-
-	if len(data) >= 3 {
-		v.Patch, err = strconv.Atoi(data[2])
-		if err != nil {
-			return GoVersion{}
-		}
-	}
-
-	return
-}
-
-// AtLeast returns true if v is at least as new as other. If v is empty, true is returned.
-func (v GoVersion) AtLeast(other GoVersion) bool {
-	var empty GoVersion
-
-	// the empty version satisfies all versions
-	if v == empty {
-		return true
-	}
-
-	if v.Major < other.Major {
-		return false
-	}
-
-	if v.Minor < other.Minor {
-		return false
-	}
-
-	if v.Patch < other.Patch {
-		return false
-	}
-
-	return true
-}
-
-func (v GoVersion) String() string {
-	return fmt.Sprintf("Go %d.%d.%d", v.Major, v.Minor, v.Patch)
-}
-
 func main() {
 	if !goVersion.AtLeast(GoVersion{1, 12, 0}) {
-		die("Go version (%v) is too old, restic requires Go >= 1.12\n", goVersion)
+		die("Go version (%v) is too old, rest-server requires Go >= 1.12\n", goVersion)
 	}
 
 	if !goVersion.AtLeast(config.MinVersion) {
