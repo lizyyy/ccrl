@@ -5,15 +5,17 @@ import (
 	"net/http"
 	"os"
 	"time"
+
+	"github.com/muety/wakapi/utils"
 )
 
 func main() {
-	port := os.Getenv("WAKAPI_PORT")
-	if port == "" {
-		port = "3000"
-	}
-
-	url := fmt.Sprintf("http://127.0.0.1:%s/api/health", port)
+	url := utils.BuildHealthcheckURL(
+		os.Getenv("WAKAPI_HEALTHCHECK_URL"),
+		os.Getenv("WAKAPI_LISTEN_IPV4"),
+		os.Getenv("WAKAPI_LISTEN_IPV6"),
+		os.Getenv("WAKAPI_PORT"),
+	)
 
 	client := http.Client{
 		Timeout: 2 * time.Second,
