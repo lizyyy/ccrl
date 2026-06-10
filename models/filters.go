@@ -203,7 +203,7 @@ func (f *Filters) MatchHeartbeat(h *Heartbeat) bool {
 		(f.Language == nil || f.Language.MatchAny(h.Language)) &&
 		(f.Editor == nil || f.Editor.MatchAny(h.Editor)) &&
 		(f.Machine == nil || f.Machine.MatchAny(h.Machine)) &&
-		(f.Category == nil || f.Machine.MatchAny(h.Category))
+		(f.Category == nil || f.Category.MatchAny(h.Category))
 }
 
 func (f *Filters) MatchDuration(d *Duration) bool {
@@ -212,7 +212,9 @@ func (f *Filters) MatchDuration(d *Duration) bool {
 		(f.Language == nil || f.Language.MatchAny(d.Language)) &&
 		(f.Editor == nil || f.Editor.MatchAny(d.Editor)) &&
 		(f.Machine == nil || f.Machine.MatchAny(d.Machine)) &&
-		(f.Category == nil || f.Category.MatchAny(d.Category))
+		(f.Category == nil || f.Category.MatchAny(d.Category)) &&
+		(f.Branch == nil || f.Branch.MatchAny(d.Branch)) &&
+		(f.Entity == nil || f.Entity.MatchAny(d.Entity))
 }
 
 // WithAliases adds OR-conditions for every alias of a Filter key as additional Filter keys
@@ -307,4 +309,8 @@ func (f *Filters) WithProjectLabels(resolve ProjectLabelReverseResolver) *Filter
 
 func (f *Filters) IsProjectDetails() bool {
 	return f != nil && f.Project != nil && f.Project.Exists()
+}
+
+func (f *Filters) IsEntityDetails() bool {
+	return f != nil && f.Entity != nil && f.Entity.Exists()
 }

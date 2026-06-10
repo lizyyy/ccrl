@@ -162,3 +162,62 @@ func (suite *FiltersTestSuite) TestFilters_WithProjectLabels() {
 	assert.Contains(suite.T(), sut2.Project, "anchr")
 	assert.Contains(suite.T(), sut2.Label, "oss")
 }
+
+func (suite *FiltersTestSuite) TestFilters_MatchDuration_EntityAndBranch() {
+	durations := []*Duration{
+		{Project: "wakapi", Entity: "/home/bob/dev/main.go", Branch: "master", Language: "Go"},
+		{Project: "wakapi", Entity: "/home/bob/dev/config.go", Branch: "dev", Language: "Go"},
+		{Project: "anchr", Entity: "/home/alice/app.ts", Branch: "master", Language: "TypeScript"},
+	}
+
+	// Entity filter should match only the specific entity
+	sutEntity := NewFiltersWith(SummaryEntity, "/home/bob/dev/main.go")
+	assert.True(suite.T(), sutEntity.MatchDuration(durations[0]))
+	assert.False(suite.T(), sutEntity.MatchDuration(durations[1]))
+	assert.False(suite.T(), sutEntity.MatchDuration(durations[2]))
+
+	// Branch filter should match only the specific branch
+	sutBranch := NewFiltersWith(SummaryBranch, "dev")
+	assert.False(suite.T(), sutBranch.MatchDuration(durations[0]))
+	assert.True(suite.T(), sutBranch.MatchDuration(durations[1]))
+	assert.False(suite.T(), sutBranch.MatchDuration(durations[2]))
+
+	// Combined entity + project filter
+	sutCombined := NewFiltersWith(SummaryProject, "wakapi").With(SummaryEntity, "/home/bob/dev/config.go")
+	assert.False(suite.T(), sutCombined.MatchDuration(durations[0]))
+	assert.True(suite.T(), sutCombined.MatchDuration(durations[1]))
+	assert.False(suite.T(), sutCombined.MatchDuration(durations[2]))
+
+	// Empty filter should match everything
+	sutEmpty := &Filters{}
+	assert.True(suite.T(), sutEmpty.MatchDuration(durations[0]))
+	assert.True(suite.T(), sutEmpty.MatchDuration(durations[1]))
+	assert.True(suite.T(), sutEmpty.MatchDuration(durations[2]))
+}
+
+func (suite *FiltersTestSuite) TestFilters_MatchHeartbeat_Category() {
+	heartbeats := []*Heartbeat{
+		{Project: "wakapi", Category: "coding"},
+		{Project: "wakapi", Category: "browsing"},
+	}
+
+	// Category filter should match correctly (not use Machine filter)
+	sut := NewFiltersWith(SummaryCategory, "coding")
+	assert.True(suite.T(), sut.MatchHeartbeat(heartbeats[0]))
+	assert.False(suite.T(), sut.MatchHeartbeat(heartbeats[1]))
+
+	// Machine filter should not interfere with category
+	sut2 := NewFiltersWith(SummaryMachine, "desktop").With(SummaryCategory, "coding")
+	assert.True(suite.T(), sut2.MatchHeartbeat(&Heartbeat{Project: "wakapi", Machine: "desktop", Category: "coding"}))
+	assert.False(suite.T(), sut2.MatchHeartbeat(&Heartbeat{Project: "wakapi", Machine: "desktop", Category: "browsing"}))
+	assert.False(suite.T(), sut2.MatchHeartbeat(&Heartbeat{Project: "wakapi", Machine: "laptop", Category: "coding"}))
+}
+
+func (suite *FiltersTestSuite) TestFilters_IsEntityDetails() {
+	assert.False(suite.T(), (&Filters{}).IsEntityDetails())
+	assert.False(suite.T(), NewFiltersWith(SummaryProject, "wakapi").IsEntityDetails())
+	assert.True(suite.T(), NewFiltersWith(SummaryEntity, "/home/bob/dev/main.go").IsEntityDetails())
+
+	var nilFilters *Filters
+	assert.False(suite.T(), nilFilters.IsEntityDetails())
+}

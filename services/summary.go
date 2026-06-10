@@ -128,7 +128,7 @@ func (srv *SummaryService) Aliased(from, to time.Time, user *models.User, f type
 	summary.FillBy(models.SummaryProject, models.SummaryLabel) // first fill up labels from projects
 	summary.FillMissing()                                      // then, full up types which are entirely missing
 
-	if withDetails := filters != nil && filters.IsProjectDetails(); !withDetails {
+	if withDetails := filters != nil && (filters.IsProjectDetails() || filters.IsEntityDetails()); !withDetails {
 		summary.Branches = nil
 		summary.Entities = nil
 	}
@@ -204,7 +204,7 @@ func (srv *SummaryService) Summarize(from, to time.Time, user *models.User, filt
 	}
 
 	types := models.PersistedSummaryTypes()
-	if filters != nil && filters.IsProjectDetails() {
+	if filters != nil && (filters.IsProjectDetails() || filters.IsEntityDetails()) {
 		types = append(types, models.SummaryBranch)
 		types = append(types, models.SummaryEntity)
 	}

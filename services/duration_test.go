@@ -247,6 +247,26 @@ func (suite *DurationServiceTestSuite) TestDurationService_Get_ProjectDetails() 
 	assert.Equal(suite.T(), TestEntity2, durations[2].Entity)
 }
 
+func (suite *DurationServiceTestSuite) TestDurationService_Get_EntityFilter() {
+	sut := NewDurationService(suite.DurationRepository, suite.HeartbeatService, suite.UserService, suite.LanguageMappingService)
+
+	from, to := suite.TestStartTime.Add(-1*time.Hour), suite.TestStartTime.Add(1*time.Hour)
+	suite.HeartbeatService.On("StreamAllWithinRaw", from, to, suite.TestUser).Return(streamSlice(filterHeartbeats(from, to, suite.TestHeartbeats)), nil)
+
+	// Filter by entity should only return durations matching that specific file
+	testFilters := models.NewFiltersWith(models.SummaryEntity, TestEntity1)
+	durations, err := sut.Get(from, to, suite.TestUser, testFilters, nil, true)
+	assert.Nil(suite.T(), err)
+
+	// Only durations with TestEntity1 should be returned
+	for _, d := range durations {
+		assert.Equal(suite.T(), TestEntity1, d.Entity)
+	}
+
+	// There should be at least one matching duration
+	assert.NotEmpty(suite.T(), durations)
+}
+
 func (suite *DurationServiceTestSuite) TestDurationService_Get_CustomTimeout() {
 	sut := NewDurationService(suite.DurationRepository, suite.HeartbeatService, suite.UserService, suite.LanguageMappingService)
 
