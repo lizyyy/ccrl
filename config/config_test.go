@@ -334,3 +334,97 @@ func (suite *ConfigTestSuite) TestIsImportHostWhitelisted() {
 		})
 	}
 }
+
+func (suite *ConfigTestSuite) TestCheckImportHostWhitelist() {
+	testCases := []struct {
+		name           string
+		whitelist      []string
+		host           string
+		wantErr        bool
+		wantHostInMsg  string
+		wantRulesInMsg []string
+	}{
+		{
+			name:      "empty whitelist allows all",
+			whitelist: []string{},
+			host:      "anything.example.com",
+			wantErr:   false,
+		},
+		{
+			name:      "exact match allows",
+			whitelist: []string{"api.wakatime.com"},
+			host:      "api.wakatime.com",
+			wantErr:   false,
+		},
+		{
+			name:           "exact mismatch shows hostname and rules",
+			whitelist:      []string{"wakatime.com"},
+			host:           "evil.com",
+			wantErr:        true,
+			wantHostInMsg:  "evil.com",
+			wantRulesInMsg: []string{"wakatime.com"},
+		},
+		{
+			name:      "wildcard prefix allows subdomain",
+			whitelist: []string{"*.wakatime.com"},
+			host:      "api.wakatime.com",
+			wantErr:   false,
+		},
+		{
+			name:           "wildcard mismatch shows pattern in diagnostic",
+			whitelist:      []string{"*.wakatime.com"},
+			host:           "wakatime.org",
+			wantErr:        true,
+			wantHostInMsg:  "wakatime.org",
+			wantRulesInMsg: []string{"*.wakatime.com"},
+		},
+		{
+			name:           "multiple rules all shown in diagnostic",
+			whitelist:      []string{"wakatime.com", "*.example.org"},
+			host:           "evil.com",
+			wantErr:        true,
+			wantHostInMsg:  "evil.com",
+			wantRulesInMsg: []string{"wakatime.com", "*.example.org"},
+		},
+		{
+			name:      "hostname without port matches",
+			whitelist: []string{"wakatime.com"},
+			host:      "wakatime.com",
+			wantErr:   false,
+		},
+		{
+			name:           "empty host rejected with diagnostic",
+			whitelist:      []string{"wakatime.com"},
+			host:           "",
+			wantErr:        true,
+			wantRulesInMsg: []string{"wakatime.com"},
+		},
+	}
+
+	for _, tc := range testCases {
+		suite.T().Run(tc.name, func(t *testing.T) {
+			if len(tc.whitelist) > 0 {
+				suite.T().Setenv("WAKAPI_IMPORT_HOSTS_WHITELIST", strings.Join(tc.whitelist, ","))
+			} else {
+				os.Unsetenv("WAKAPI_IMPORT_HOSTS_WHITELIST")
+			}
+
+			cfg := Load("", "")
+			err := cfg.App.CheckImportHostWhitelist(tc.host)
+
+			if tc.wantErr {
+				suite.NotNil(err)
+				msg := err.Error()
+				suite.Contains(msg, "not allowed")
+				if tc.wantHostInMsg != "" {
+					suite.Contains(msg, tc.wantHostInMsg)
+				}
+				for _, rule := range tc.wantRulesInMsg {
+					suite.Contains(msg, rule)
+				}
+			} else {
+				suite.Nil(err)
+			}
+		})
+	}
+}

@@ -69,6 +69,34 @@ func (suite *WakatimeImporterTestSuite) TestCheckUrl() {
 			wantErr:   true,
 			errText:   "cannot use private ip",
 		},
+		{
+			name:      "port url on whitelist - allowed",
+			whitelist: []string{"wakatime.com"},
+			url:       "https://wakatime.com:8443/api/v1",
+			wantErr:   false,
+			errText:   "",
+		},
+		{
+			name:      "port url not on whitelist - denied with hostname diagnostic",
+			whitelist: []string{"wakatime.com"},
+			url:       "https://evil.com:8443/api/v1",
+			wantErr:   true,
+			errText:   "not allowed",
+		},
+		{
+			name:      "wildcard does not match unrelated host",
+			whitelist: []string{"*.wakatime.com"},
+			url:       "https://evil.com/api/v1",
+			wantErr:   true,
+			errText:   "not allowed",
+		},
+		{
+			name:      "invalid url with control char",
+			whitelist: []string{},
+			url:       "https://evil\x7f.com/api/v1",
+			wantErr:   true,
+			errText:   "invalid",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -84,4 +112,22 @@ func (suite *WakatimeImporterTestSuite) TestCheckUrl() {
 			}
 		})
 	}
+}
+
+func (suite *WakatimeImporterTestSuite) TestCheckUrlDiagnosticDoesNotLeakSecrets() {
+	apiKey := "waka_secret_abc123"
+	importer := NewWakatimeImporter(apiKey, false)
+	suite.conf.App.ImportHostsWhitelist = []string{"wakatime.com"}
+
+	err := importer.Validate(&models.User{
+		WakatimeApiUrl: "https://evil.com/api/v1?token=sensitive",
+	})
+
+	suite.Error(err)
+	msg := err.Error()
+	suite.NotContains(msg, apiKey, "error must not leak API key")
+	suite.NotContains(msg, "/api/v1", "error must not leak URL path")
+	suite.NotContains(msg, "sensitive", "error must not leak query params")
+	suite.Contains(msg, "evil.com", "error should show the checked hostname")
+	suite.Contains(msg, "wakatime.com", "error should show whitelist rules")
 }

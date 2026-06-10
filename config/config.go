@@ -426,6 +426,20 @@ func (c *appConfig) IsImportHostWhitelisted(host string) bool {
 	return false
 }
 
+// CheckImportHostWhitelist returns a diagnostic error when host is not
+// whitelisted. The error includes the checked hostname and the configured
+// rules so operators can debug mismatches without exposing API keys or
+// full URLs.
+func (c *appConfig) CheckImportHostWhitelist(host string) error {
+	if c.IsImportHostWhitelisted(host) {
+		return nil
+	}
+	return fmt.Errorf(
+		"import from host '%s' is not allowed; checked against whitelist: %v",
+		host, c.ImportHostsWhitelist,
+	)
+}
+
 func (c *securityConfig) ParseTrustReverseProxyIPs() {
 	c.trustReverseProxyIpsParsed = make([]net.IPNet, 0)
 

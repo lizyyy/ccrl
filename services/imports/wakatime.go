@@ -1,7 +1,6 @@
 package imports
 
 import (
-	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -56,8 +55,8 @@ func (w *WakatimeImporter) checkUrl(user *models.User) error {
 		return err
 	}
 
-	if !config.Get().App.IsImportHostWhitelisted(wakatimeUrlParsed.Hostname()) {
-		return fmt.Errorf("import from host '%s' is not allowed", wakatimeUrlParsed.Hostname())
+	if err := config.Get().App.CheckImportHostWhitelist(wakatimeUrlParsed.Hostname()); err != nil {
+		return err
 	}
 	return nil
 }
