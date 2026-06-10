@@ -86,7 +86,9 @@ func (h *BadgeHandler) Get(w http.ResponseWriter, r *http.Request) {
 		badgeData.Color = customColor
 	}
 
-	if badgeData.Color[0:1] != "#" && !slice.Contain(maputil.Keys(badge.ColorScheme), badgeData.Color) {
+	if badgeData.Color == "" {
+		badgeData.Color = v1.DefaultColor
+	} else if badgeData.Color[0:1] != "#" && !slice.Contain(maputil.Keys(badge.ColorScheme), badgeData.Color) {
 		badgeData.Color = "#" + badgeData.Color
 	}
 

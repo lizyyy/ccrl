@@ -8,8 +8,8 @@ import (
 // https://shields.io/endpoint
 
 const (
-	defaultLabel = "wakapi.dev"
-	defaultColor = "2F855A"
+	defaultLabel  = "wakapi.dev"
+	DefaultColor  = "2F855A"
 )
 
 type BadgeData struct {
@@ -24,6 +24,6 @@ func NewBadgeDataFrom(summary *models.Summary) *BadgeData {
 		SchemaVersion: 1,
 		Label:         defaultLabel,
 		Message:       helpers.FmtWakatimeDuration(summary.TotalTime()),
-		Color:         defaultColor,
+		Color:         DefaultColor,
 	}
 }
