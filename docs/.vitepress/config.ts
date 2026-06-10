@@ -41,6 +41,10 @@ const Guide = [
     link: '/guide/static-assets',
   },
   {
+    text: 'PWA Assets Generation',
+    link: '/guide/pwa-assets',
+  },
+  {
     text: 'Periodic SW updates',
     link: '/guide/periodic-sw-updates',
   },

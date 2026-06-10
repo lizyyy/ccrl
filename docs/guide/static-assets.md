@@ -41,3 +41,7 @@ VitePWA({
   }
 })
 ```
+
+## PWA Assets Generation
+
+If you want to **generate** PWA icons automatically from a single source image (instead of managing them manually), see [PWA Assets Generation](/guide/pwa-assets).
