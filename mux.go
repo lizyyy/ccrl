@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/gorilla/handlers"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -37,13 +38,31 @@ func (s *Server) logHandler(next http.Handler) http.Handler {
 	return handlers.CombinedLoggingHandler(accessLog, next)
 }
 
+// isValidProxyUsername checks that a proxy-supplied username is safe to use.
+// It rejects empty/whitespace-only strings, path separators, and control characters.
+func isValidProxyUsername(username string) bool {
+	if strings.TrimSpace(username) == "" {
+		return false
+	}
+	for _, c := range username {
+		if c < 0x20 || c == 0x7f || c == '/' || c == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) checkAuth(r *http.Request) (username string, ok bool) {
 	if s.NoAuth {
 		return username, true
 	}
 	if s.ProxyAuthUsername != "" {
+		// Reject ambiguous requests with multiple values for the auth header.
+		if len(r.Header.Values(s.ProxyAuthUsername)) != 1 {
+			return "", false
+		}
 		username = r.Header.Get(s.ProxyAuthUsername)
-		if username == "" {
+		if !isValidProxyUsername(username) {
 			return "", false
 		}
 	} else {

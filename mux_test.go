@@ -9,7 +9,7 @@ func TestCheckAuth(t *testing.T) {
 	tests := []struct {
 		name           string
 		server         *Server
-		requestHeaders map[string]string
+		requestHeaders map[string][]string
 		basicAuth      bool
 		basicUser      string
 		basicPassword  string
@@ -28,10 +28,21 @@ func TestCheckAuth(t *testing.T) {
 			server: &Server{
 				ProxyAuthUsername: "X-Remote-User",
 			},
-			requestHeaders: map[string]string{
-				"X-Remote-User": "restic",
+			requestHeaders: map[string][]string{
+				"X-Remote-User": {"restic"},
 			},
 			expectedUser: "restic",
+			expectedOk:   true,
+		},
+		{
+			name: "Proxy Auth with hyphenated username",
+			server: &Server{
+				ProxyAuthUsername: "X-Remote-User",
+			},
+			requestHeaders: map[string][]string{
+				"X-Remote-User": {"my-backup-user"},
+			},
+			expectedUser: "my-backup-user",
 			expectedOk:   true,
 		},
 		{
@@ -39,8 +50,8 @@ func TestCheckAuth(t *testing.T) {
 			server: &Server{
 				ProxyAuthUsername: "X-Remote-User",
 			},
-			requestHeaders: map[string]string{
-				"X-Remote-User": "",
+			requestHeaders: map[string][]string{
+				"X-Remote-User": {""},
 			},
 			expectedOk: false,
 		},
@@ -54,8 +65,78 @@ func TestCheckAuth(t *testing.T) {
 		{
 			name:   "Proxy Auth send but not enabled",
 			server: &Server{},
-			requestHeaders: map[string]string{
-				"X-Remote-User": "restic",
+			requestHeaders: map[string][]string{
+				"X-Remote-User": {"restic"},
+			},
+			expectedOk: false,
+		},
+		{
+			name: "Proxy Auth whitespace-only username",
+			server: &Server{
+				ProxyAuthUsername: "X-Remote-User",
+			},
+			requestHeaders: map[string][]string{
+				"X-Remote-User": {"   "},
+			},
+			expectedOk: false,
+		},
+		{
+			name: "Proxy Auth tab-only username",
+			server: &Server{
+				ProxyAuthUsername: "X-Remote-User",
+			},
+			requestHeaders: map[string][]string{
+				"X-Remote-User": {"\t"},
+			},
+			expectedOk: false,
+		},
+		{
+			name: "Proxy Auth multiple header values",
+			server: &Server{
+				ProxyAuthUsername: "X-Remote-User",
+			},
+			requestHeaders: map[string][]string{
+				"X-Remote-User": {"alice", "bob"},
+			},
+			expectedOk: false,
+		},
+		{
+			name: "Proxy Auth username with forward slash",
+			server: &Server{
+				ProxyAuthUsername: "X-Remote-User",
+			},
+			requestHeaders: map[string][]string{
+				"X-Remote-User": {"../admin"},
+			},
+			expectedOk: false,
+		},
+		{
+			name: "Proxy Auth username with backslash",
+			server: &Server{
+				ProxyAuthUsername: "X-Remote-User",
+			},
+			requestHeaders: map[string][]string{
+				"X-Remote-User": {"domain\\user"},
+			},
+			expectedOk: false,
+		},
+		{
+			name: "Proxy Auth username with control character",
+			server: &Server{
+				ProxyAuthUsername: "X-Remote-User",
+			},
+			requestHeaders: map[string][]string{
+				"X-Remote-User": {"user\x00name"},
+			},
+			expectedOk: false,
+		},
+		{
+			name: "Proxy Auth username with newline",
+			server: &Server{
+				ProxyAuthUsername: "X-Remote-User",
+			},
+			requestHeaders: map[string][]string{
+				"X-Remote-User": {"user\ninjection"},
 			},
 			expectedOk: false,
 		},
@@ -64,8 +145,10 @@ func TestCheckAuth(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest("GET", "/", nil)
-			for header, value := range tt.requestHeaders {
-				req.Header.Set(header, value)
+			for header, values := range tt.requestHeaders {
+				for _, v := range values {
+					req.Header.Add(header, v)
+				}
 			}
 			if tt.basicAuth {
 				req.SetBasicAuth(tt.basicUser, tt.basicPassword)
