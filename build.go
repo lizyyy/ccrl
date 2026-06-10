@@ -48,8 +48,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
+
+	"github.com/restic/rest-server/internal/goversion"
 )
 
 // config contains the configuration for the program to build.
@@ -58,7 +59,7 @@ var config = Config{
 	Namespace:  "github.com/restic/rest-server",                 // subdir of GOPATH, e.g. "github.com/foo/bar"
 	Main:       "github.com/restic/rest-server/cmd/rest-server", // package name for the main package
 	Tests:      []string{"./..."},                               // tests to run
-	MinVersion: GoVersion{Major: 1, Minor: 24, Patch: 0},        // minimum Go version supported
+	MinVersion: goversion.Version{Major: 1, Minor: 24, Patch: 0},        // minimum Go version supported
 }
 
 // Config configures the build.
@@ -68,7 +69,7 @@ type Config struct {
 	Main             string
 	DefaultBuildTags []string
 	Tests            []string
-	MinVersion       GoVersion
+	MinVersion       goversion.Version
 }
 
 var (
@@ -76,7 +77,7 @@ var (
 	runTests  bool
 	enableCGO bool
 	enablePIE bool
-	goVersion = ParseGoVersion(runtime.Version())
+	goVersion = goversion.Parse(runtime.Version())
 )
 
 // die prints the message with fmt.Fprintf() to stderr and exits with an error
@@ -238,93 +239,9 @@ func (cs Constants) LDFlags() string {
 	return strings.Join(l, " ")
 }
 
-// GoVersion is the version of Go used to compile the project.
-type GoVersion struct {
-	Major int
-	Minor int
-	Patch int
-}
-
-// ParseGoVersion parses the Go version s. If s cannot be parsed, the returned GoVersion is null.
-func ParseGoVersion(s string) (v GoVersion) {
-	if !strings.HasPrefix(s, "go") {
-		return
-	}
-
-	s = s[2:]
-	data := strings.Split(s, ".")
-	if len(data) < 2 || len(data) > 3 {
-		// invalid version
-		return GoVersion{}
-	}
-
-	var err error
-
-	v.Major, err = strconv.Atoi(data[0])
-	if err != nil {
-		return GoVersion{}
-	}
-
-	// try to parse the minor version while removing an eventual suffix (like
-	// "rc2" or so)
-	for s := data[1]; s != ""; s = s[:len(s)-1] {
-		v.Minor, err = strconv.Atoi(s)
-		if err == nil {
-			break
-		}
-	}
-
-	if v.Minor == 0 {
-		// no minor version found
-		return GoVersion{}
-	}
-
-	if len(data) >= 3 {
-		v.Patch, err = strconv.Atoi(data[2])
-		if err != nil {
-			return GoVersion{}
-		}
-	}
-
-	return
-}
-
-// AtLeast returns true if v is at least as new as other. If v is empty, true is returned.
-func (v GoVersion) AtLeast(other GoVersion) bool {
-	var empty GoVersion
-
-	// the empty version satisfies all versions
-	if v == empty {
-		return true
-	}
-
-	if v.Major < other.Major {
-		return false
-	}
-
-	if v.Minor < other.Minor {
-		return false
-	}
-
-	if v.Patch < other.Patch {
-		return false
-	}
-
-	return true
-}
-
-func (v GoVersion) String() string {
-	return fmt.Sprintf("Go %d.%d.%d", v.Major, v.Minor, v.Patch)
-}
-
 func main() {
-	if !goVersion.AtLeast(GoVersion{1, 12, 0}) {
-		die("Go version (%v) is too old, restic requires Go >= 1.12\n", goVersion)
-	}
-
 	if !goVersion.AtLeast(config.MinVersion) {
-		fmt.Fprintf(os.Stderr, "%s detected, this program requires at least %s\n", goVersion, config.MinVersion)
-		os.Exit(1)
+		die("%s detected, %s requires at least %s\n", goVersion, config.Name, config.MinVersion)
 	}
 
 	buildTags := config.DefaultBuildTags
