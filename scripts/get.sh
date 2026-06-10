@@ -14,6 +14,13 @@
 
 set -e -u
 
+validate_only=false
+for arg in "$@"; do
+  case "$arg" in
+    --validate) validate_only=true ;;
+  esac
+done
+
 githubLatestTag() {
   latestJSON="$( eval "$http 'https://api.github.com/repos/$1/releases/latest'" 2>/dev/null )" || true
 
@@ -110,6 +117,24 @@ else
   esac
 fi
 
+# Validate platform against supported list
+supported_platforms='linux_amd64 linux_arm64 darwin_amd64 darwin_arm64 win_amd64 win_arm64'
+
+if [ "${platform:-x}" != "x" ]; then
+  platform_valid=false
+  for p in $supported_platforms; do
+    if [ "$p" = "$platform" ]; then
+      platform_valid=true
+      break
+    fi
+  done
+  if [ "$platform_valid" = "false" ]; then
+    echo "Error: unsupported platform '$platform'." >&2
+    echo "Supported platforms: $supported_platforms" >&2
+    exit 1
+  fi
+fi
+
 if [ "${platform:-x}" = "x" ]; then
   cat 1>&2 << 'EOM'
 /=====================================\\
@@ -121,21 +146,29 @@ bug here: https://github.com/muety/wakapi
 
 To continue with installation, please choose from one of the following values:
 
-- win_amd64
-- darwin_amd64
 - linux_amd64
+- linux_arm64
+- darwin_amd64
+- darwin_arm64
+- win_amd64
+- win_arm64
 
 Export your selection as the GETWAKAPI_PLATFORM environment variable, and then
 re-run this script.
 
 For example:
 
-  $ curl https://getmic.ro | GETWAKAPI_PLATFORM=linux_amd64 sh
+  $ curl https://wakapi.dev/get | GETWAKAPI_PLATFORM=linux_arm64 sh
 
 EOM
   exit 1
 else
   echo "Detected platform: $platform"
+fi
+
+if [ "$validate_only" = "true" ]; then
+  echo "Platform '$platform' is supported. Validation passed."
+  exit 0
 fi
 
 TAG=$(githubLatestTag muety/wakapi)
@@ -144,10 +177,10 @@ if command -v grep >/dev/null 2>&1 ; then
   if ! echo "v$TAG" | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' >/dev/null 2>&1 ; then
       cat 1>&2 << 'EOM'
 /=====================================\\
-|         INVALID TAG RECIEVED         |
+|         INVALID TAG RECEIVED         |
 \\=====================================/
 
-Uh oh! We recieved an invalid tag and cannot be sure that the tag will not break
+Uh oh! We received an invalid tag and cannot be sure that the tag will not break
  this script.
 
 Please open an issue on GitHub at https://github.com/muety/wakapi with
