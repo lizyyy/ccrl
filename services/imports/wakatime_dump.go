@@ -24,6 +24,7 @@ type WakatimeDumpImporter struct {
 	apiKey     string
 	httpClient *http.Client
 	queue      *artifex.Dispatcher
+	apiUrl     string
 }
 
 func NewWakatimeDumpImporter(apiKey string) *WakatimeDumpImporter {
@@ -31,6 +32,7 @@ func NewWakatimeDumpImporter(apiKey string) *WakatimeDumpImporter {
 		apiKey:     apiKey,
 		httpClient: &http.Client{Timeout: 10 * time.Second},
 		queue:      config.GetQueue(config.QueueImports),
+		apiUrl:     config.WakatimeApiUrl,
 	}
 }
 
@@ -38,7 +40,7 @@ func (w *WakatimeDumpImporter) Import(user *models.User, minFrom time.Time, maxT
 	out := make(chan *models.Heartbeat)
 	slog.Info("running wakatime dump import for user", "userID", user.ID)
 
-	url := config.WakatimeApiUrl + config.WakatimeApiDataDumpUrl // this importer only works with wakatime currently, so no point in using user's custom wakatime api url
+	url := w.apiUrl + config.WakatimeApiDataDumpUrl // this importer only works with wakatime currently, so no point in using user's custom wakatime api url
 	req, _ := http.NewRequest(http.MethodPost, url, bytes.NewBuffer([]byte(`{ "type": "heartbeats", "email_when_finished": false }`)))
 	res, err := utils.RaiseForStatus((&http.Client{Timeout: 10 * time.Second}).Do(w.withHeaders(req)))
 
@@ -113,12 +115,12 @@ func (w *WakatimeDumpImporter) Import(user *models.User, minFrom time.Time, maxT
 
 		// fetch user agents and machine names
 		var userAgents map[string]*wakatime.UserAgentEntry
-		if userAgents, err = fetchUserAgents(config.WakatimeApiUrl, w.apiKey); err != nil {
+		if userAgents, err = fetchUserAgents(w.apiUrl, w.apiKey); err != nil {
 			config.Log().Error("failed to fetch user agents while importing wakatime heartbeats", "userID", user.ID, "error", err)
 			return
 		}
 		var machinesNames map[string]*wakatime.MachineEntry
-		if machinesNames, err = fetchMachineNames(config.WakatimeApiUrl, w.apiKey); err != nil {
+		if machinesNames, err = fetchMachineNames(w.apiUrl, w.apiKey); err != nil {
 			config.Log().Error("failed to fetch machine names while importing wakatime heartbeats", "userID", user.ID, "error", err)
 			return
 		}
@@ -146,6 +148,10 @@ func (w *WakatimeDumpImporter) Import(user *models.User, minFrom time.Time, maxT
 			onDumpReady(dump, &u, out)
 		}
 	}, 10*time.Second)
+	if err != nil {
+		close(out)
+		return out, err
+	}
 
 	return out, nil
 }
