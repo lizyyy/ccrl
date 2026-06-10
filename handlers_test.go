@@ -414,19 +414,120 @@ func TestListWithUnexpectedFiles(t *testing.T) {
 	checkRequest(t, mux.ServeHTTP,
 		newRequest(t, "POST", "/?create=true", nil),
 		[]wantFunc{wantCode(http.StatusOK)})
-	err := os.WriteFile(path.Join(tempdir, "data", "temp"), []byte{}, 0o666)
-	if err != nil {
-		t.Fatalf("creating unexpected file failed: %v", err)
+
+	// valid 64-hex blob name
+	validBlobName := strings.Repeat("ab", 32) // "ababab...ab" (64 chars)
+
+	// --- hashed type: data/ ---
+
+	// valid data blob: data/ab/<64-hex>
+	validDataSubdir := path.Join(tempdir, "data", "ab")
+	if err := os.MkdirAll(validDataSubdir, 0o777); err != nil {
+		t.Fatalf("creating data subdir failed: %v", err)
+	}
+	if err := os.WriteFile(path.Join(validDataSubdir, validBlobName), []byte("data"), 0o666); err != nil {
+		t.Fatalf("creating valid data blob failed: %v", err)
 	}
 
-	for i := 1; i <= 2; i++ {
-		req := newRequest(t, "GET", "/data/", nil)
-		if i == 2 {
-			req.Header.Set("Accept", "application/vnd.x.restic.rest.v2")
+	// unexpected files/dirs inside data/
+	unexpectedDataFiles := []string{
+		"temp",                   // plain file in data root
+		".hidden",                // hidden file in data root
+		"rest-server-tmp-12345",  // temp file in data root
+	}
+	for _, name := range unexpectedDataFiles {
+		if err := os.WriteFile(path.Join(tempdir, "data", name), []byte{}, 0o666); err != nil {
+			t.Fatalf("creating unexpected file in data/: %v", err)
 		}
+	}
 
-		checkRequest(t, mux.ServeHTTP, req,
-			[]wantFunc{wantCode(http.StatusOK)})
+	// unexpected subdirectory with a non-hex name
+	badDataSubdir := path.Join(tempdir, "data", "xx")
+	if err := os.MkdirAll(badDataSubdir, 0o777); err != nil {
+		t.Fatalf("creating bad data subdir failed: %v", err)
+	}
+	if err := os.WriteFile(path.Join(badDataSubdir, validBlobName), []byte{}, 0o666); err != nil {
+		t.Fatalf("creating file in bad data subdir failed: %v", err)
+	}
+
+	// unexpected files inside a valid data subdir
+	unexpectedSubdirFiles := []string{
+		"not-a-blob",
+		".tmp-upload",
+		"short",
+		strings.Repeat("ZZ", 32), // 64 chars but not lowercase hex
+	}
+	for _, name := range unexpectedSubdirFiles {
+		if err := os.WriteFile(path.Join(validDataSubdir, name), []byte{}, 0o666); err != nil {
+			t.Fatalf("creating unexpected file in data/ab/: %v", err)
+		}
+	}
+
+	// --- non-hashed type: index/ ---
+
+	validIndexBlob := strings.Repeat("cd", 32) // 64-char hex name
+	if err := os.WriteFile(path.Join(tempdir, "index", validIndexBlob), []byte("idx"), 0o666); err != nil {
+		t.Fatalf("creating valid index blob failed: %v", err)
+	}
+
+	// unexpected files inside index/
+	unexpectedIndexFiles := []string{
+		"temp",
+		".hidden",
+		"rest-server-tmp-67890",
+		"not-a-blob-name",
+	}
+	for _, name := range unexpectedIndexFiles {
+		if err := os.WriteFile(path.Join(tempdir, "index", name), []byte{}, 0o666); err != nil {
+			t.Fatalf("creating unexpected file in index/: %v", err)
+		}
+	}
+
+	// unexpected subdirectory inside index/
+	if err := os.MkdirAll(path.Join(tempdir, "index", "subdir"), 0o777); err != nil {
+		t.Fatalf("creating subdir in index/: %v", err)
+	}
+
+	// --- assertions ---
+
+	tests := []struct {
+		url        string
+		accept     string
+		wantBody   string
+		apiVersion int
+	}{
+		{
+			url:        "/data/",
+			apiVersion: 1,
+			wantBody:   `["` + validBlobName + `"]`,
+		},
+		{
+			url:        "/data/",
+			accept:     "application/vnd.x.restic.rest.v2",
+			apiVersion: 2,
+			wantBody:   `[{"name":"` + validBlobName + `","size":4}]`,
+		},
+		{
+			url:        "/index/",
+			apiVersion: 1,
+			wantBody:   `["` + validIndexBlob + `"]`,
+		},
+		{
+			url:        "/index/",
+			accept:     "application/vnd.x.restic.rest.v2",
+			apiVersion: 2,
+			wantBody:   `[{"name":"` + validIndexBlob + `","size":3}]`,
+		},
+	}
+
+	for _, tc := range tests {
+		req := newRequest(t, "GET", tc.url, nil)
+		if tc.accept != "" {
+			req.Header.Set("Accept", tc.accept)
+		}
+		want := []wantFunc{wantCode(http.StatusOK)}
+		want = append(want, wantBody(tc.wantBody))
+		checkRequest(t, mux.ServeHTTP, req, want)
 	}
 }
 

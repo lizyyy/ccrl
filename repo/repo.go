@@ -111,6 +111,13 @@ var errFileContentDoesntMatchHash = errors.New("file content does not match hash
 // BlobPathRE matches valid blob URI paths with optional object IDs
 var BlobPathRE = regexp.MustCompile(`^/(data|index|keys|locks|snapshots)/([0-9a-f]{64})?$`)
 
+// validBlobNameRE matches valid blob filenames (64 lowercase hex characters).
+var validBlobNameRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// validHashedSubdirRE matches valid 2-char hex subdirectory names used inside
+// the data/ directory.
+var validHashedSubdirRE = regexp.MustCompile(`^[0-9a-f]{2}$`)
+
 // ObjectTypes are subdirs that are used for object storage
 var ObjectTypes = []string{"data", "index", "keys", "locks", "snapshots"}
 
@@ -397,6 +404,10 @@ func (h *Handler) listBlobsV1(w http.ResponseWriter, r *http.Request) {
 				// ignore files in intermediate directories
 				continue
 			}
+			if !validHashedSubdirRE.MatchString(i.Name()) {
+				// skip unexpected subdirectory names (e.g. temp dirs)
+				continue
+			}
 			subpath := filepath.Join(path, i.Name())
 			var subitems []os.DirEntry
 			subitems, err = os.ReadDir(subpath)
@@ -405,9 +416,17 @@ func (h *Handler) listBlobsV1(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, f := range subitems {
+				if f.IsDir() || !validBlobNameRE.MatchString(f.Name()) {
+					// skip directories and unexpected filenames
+					continue
+				}
 				names = append(names, f.Name())
 			}
 		} else {
+			if i.IsDir() || !validBlobNameRE.MatchString(i.Name()) {
+				// skip directories and unexpected filenames
+				continue
+			}
 			names = append(names, i.Name())
 		}
 	}
@@ -456,6 +475,10 @@ func (h *Handler) listBlobsV2(w http.ResponseWriter, r *http.Request) {
 				// ignore files in intermediate directories
 				continue
 			}
+			if !validHashedSubdirRE.MatchString(i.Name()) {
+				// skip unexpected subdirectory names (e.g. temp dirs)
+				continue
+			}
 			subpath := filepath.Join(path, i.Name())
 			var subitems []os.DirEntry
 			subitems, err = os.ReadDir(subpath)
@@ -464,6 +487,10 @@ func (h *Handler) listBlobsV2(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, f := range subitems {
+				if f.IsDir() || !validBlobNameRE.MatchString(f.Name()) {
+					// skip directories and unexpected filenames
+					continue
+				}
 				fi, err := f.Info()
 				if err != nil {
 					h.fileAccessError(w, err)
@@ -472,6 +499,10 @@ func (h *Handler) listBlobsV2(w http.ResponseWriter, r *http.Request) {
 				blobs = append(blobs, Blob{Name: f.Name(), Size: fi.Size()})
 			}
 		} else {
+			if i.IsDir() || !validBlobNameRE.MatchString(i.Name()) {
+				// skip directories and unexpected filenames
+				continue
+			}
 			fi, err := i.Info()
 			if err != nil {
 				h.fileAccessError(w, err)
