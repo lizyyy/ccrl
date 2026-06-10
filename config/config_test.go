@@ -270,6 +270,82 @@ func (suite *ConfigTestSuite) TestPublicNetUrl() {
 	suite.Equal("https", cfg.Server.PublicNetUrl.Scheme)
 }
 
+func (suite *ConfigTestSuite) TestResolveSecretFiles_TrimTrailingNewlines() {
+	testCases := []struct {
+		name     string
+		content  string
+		expected string
+	}{
+		{"trailing LF", "s3cr3t\n", "s3cr3t"},
+		{"trailing CRLF", "s3cr3t\r\n", "s3cr3t"},
+		{"multiple trailing LF", "s3cr3t\n\n\n", "s3cr3t"},
+		{"no trailing newline", "s3cr3t", "s3cr3t"},
+		{"inner whitespace preserved", "p a s s\n", "p a s s"},
+		{"leading whitespace preserved", " s3cr3t\n", " s3cr3t"},
+	}
+	for _, tc := range testCases {
+		suite.T().Run(tc.name, func(t *testing.T) {
+			f, err := os.CreateTemp("", "secret")
+			suite.Require().NoError(err)
+			defer os.Remove(f.Name())
+			_, err = f.WriteString(tc.content)
+			suite.Require().NoError(err)
+			f.Close()
+
+			os.Setenv("WAKAPI_TESTSECRET_FILE", f.Name())
+			defer os.Unsetenv("WAKAPI_TESTSECRET_FILE")
+			defer os.Unsetenv("WAKAPI_TESTSECRET")
+
+			err = resolveSecretFiles()
+			suite.NoError(err)
+			suite.Equal(tc.expected, os.Getenv("WAKAPI_TESTSECRET"))
+		})
+	}
+}
+
+func (suite *ConfigTestSuite) TestResolveSecretFiles_UnsetsFileVar() {
+	f, err := os.CreateTemp("", "secret")
+	suite.Require().NoError(err)
+	defer os.Remove(f.Name())
+	_, err = f.WriteString("val\n")
+	suite.Require().NoError(err)
+	f.Close()
+
+	os.Setenv("WAKAPI_TESTSECRET_FILE", f.Name())
+	defer os.Unsetenv("WAKAPI_TESTSECRET")
+
+	err = resolveSecretFiles()
+	suite.NoError(err)
+
+	_, found := os.LookupEnv("WAKAPI_TESTSECRET_FILE")
+	suite.False(found, "_FILE variable should be unset after resolve")
+}
+
+func (suite *ConfigTestSuite) TestResolveSecretFiles_MutualExclusion() {
+	f, err := os.CreateTemp("", "secret")
+	suite.Require().NoError(err)
+	defer os.Remove(f.Name())
+	f.Close()
+
+	os.Setenv("WAKAPI_TESTSECRET", "direct")
+	os.Setenv("WAKAPI_TESTSECRET_FILE", f.Name())
+	defer os.Unsetenv("WAKAPI_TESTSECRET")
+	defer os.Unsetenv("WAKAPI_TESTSECRET_FILE")
+
+	err = resolveSecretFiles()
+	suite.Error(err)
+	suite.Contains(err.Error(), "mutually exclusive")
+}
+
+func (suite *ConfigTestSuite) TestResolveSecretFiles_MissingFile() {
+	os.Setenv("WAKAPI_TESTSECRET_FILE", "/nonexistent/path/secret.txt")
+	defer os.Unsetenv("WAKAPI_TESTSECRET_FILE")
+
+	err := resolveSecretFiles()
+	suite.Error(err)
+	suite.Contains(err.Error(), "failed to read secret file")
+}
+
 func (suite *ConfigTestSuite) TestIsImportHostWhitelisted() {
 	testCases := []struct {
 		name      string

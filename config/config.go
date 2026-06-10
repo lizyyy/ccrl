@@ -824,6 +824,17 @@ func renameEnvVars() {
 // We used to source those variables using bash (see https://github.com/muety/wakapi/blob/7fa0a6f78ce56957f4f5a5c5abd68fc08cde12de/entrypoint.sh#L7),
 // but then switched to do this programmatically from within Wakapi itself so we don't need bash (or any other shell) and thus are free to use distroless Docker images.
 func loadSecretFiles() {
+	if err := resolveSecretFiles(); err != nil {
+		slog.Error(err.Error())
+		os.Exit(1)
+	}
+}
+
+// resolveSecretFiles iterates over all environment variables ending in _FILE,
+// reads the referenced file, strips trailing newlines (as Docker secrets
+// typically include one), and sets the corresponding base variable.
+// Secret values are never included in error messages.
+func resolveSecretFiles() error {
 	for _, e := range os.Environ() {
 		parts := strings.SplitN(e, "=", 2)
 		if len(parts) != 2 {
@@ -834,18 +845,17 @@ func loadSecretFiles() {
 		if strings.HasSuffix(k, "_FILE") {
 			key := strings.TrimSuffix(k, "_FILE")
 			if os.Getenv(key) != "" {
-				slog.Error("both environment variables are set (but are exclusive)", "var", key, "fileVar", k)
-				os.Exit(1)
+				return fmt.Errorf("both %s and %s are set, but are mutually exclusive", key, k)
 			}
 
 			val, err := os.ReadFile(v)
 			if err != nil {
-				slog.Error("failed to read secret file", "file", v, "error", err)
-				os.Exit(1)
+				return fmt.Errorf("failed to read secret file for %s: %w", k, err)
 			}
 
-			os.Setenv(key, strings.TrimSpace(string(val)))
+			os.Setenv(key, strings.TrimRight(string(val), "\r\n"))
 			os.Unsetenv(k)
 		}
 	}
+	return nil
 }
