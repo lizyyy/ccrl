@@ -176,8 +176,12 @@ func (m *AuthenticateMiddleware) tryGetUserByTrustedHeader(r *http.Request, crea
 	if remoteUser == "" {
 		return nil, errors.New("trusted header field empty")
 	}
-	if addr, err := net.ResolveTCPAddr("tcp", r.RemoteAddr); err != nil || !slice.ContainBy[net.IPNet](m.config.Security.TrustReverseProxyIPs(), func(ipNet net.IPNet) bool {
-		return ipNet.Contains(addr.IP) // if err != nil, addr is nil
+	remoteIP := parseClientIP(r.RemoteAddr)
+	if remoteIP == nil {
+		return nil, errors.New("reverse proxy not trusted")
+	}
+	if !slice.ContainBy[net.IPNet](m.config.Security.TrustReverseProxyIPs(), func(ipNet net.IPNet) bool {
+		return ipNet.Contains(remoteIP)
 	}) {
 		return nil, errors.New("reverse proxy not trusted")
 	}
@@ -247,4 +251,29 @@ func (m *AuthenticateMiddleware) tryHandleOidc(w http.ResponseWriter, r *http.Re
 	}
 
 	return false
+}
+
+// parseClientIP extracts the IP address from a RemoteAddr string.
+// It handles:
+//   - IPv4 with port:        "192.168.1.1:8080"
+//   - IPv4 without port:     "192.168.1.1"
+//   - IPv6 with port:        "[::1]:8080"
+//   - IPv6 without brackets: "::1"
+//   - IPv6 with brackets, no port: "[::1]"
+//   - Malformed / empty:     returns nil
+//
+// NOTE: This intentionally does NOT read X-Forwarded-For or X-Real-Ip.
+// Trust decisions are based solely on the direct TCP connection address.
+func parseClientIP(remoteAddr string) net.IP {
+	if remoteAddr == "" {
+		return nil
+	}
+	// Try host:port split first (covers "1.2.3.4:port" and "[::1]:port").
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		return net.ParseIP(host)
+	}
+	// Strip optional brackets that may remain when no port was present.
+	remoteAddr = strings.TrimPrefix(remoteAddr, "[")
+	remoteAddr = strings.TrimSuffix(remoteAddr, "]")
+	return net.ParseIP(remoteAddr)
 }

@@ -387,3 +387,169 @@ func TestAuthenticateMiddleware_tryHandleOidc_ValidToken(t *testing.T) {
 }
 
 // TODO: somehow test cookie auth function
+
+// ---------------------------------------------------------------------------
+// parseClientIP unit tests
+// ---------------------------------------------------------------------------
+
+func TestParseClientIP(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string // expected IP string; empty means nil is expected
+	}{
+		// IPv4 with port
+		{"ipv4 with port", "192.168.1.1:8080", "192.168.1.1"},
+		{"ipv4 loopback with port", "127.0.0.1:54654", "127.0.0.1"},
+		// IPv4 without port
+		{"ipv4 no port", "192.168.1.1", "192.168.1.1"},
+		{"ipv4 loopback no port", "127.0.0.1", "127.0.0.1"},
+		// IPv6 with port (bracketed)
+		{"ipv6 with port", "[::1]:8080", "::1"},
+		{"ipv6 full with port", "[2001:db8::1]:443", "2001:db8::1"},
+		// IPv6 without port, no brackets
+		{"ipv6 loopback bare", "::1", "::1"},
+		{"ipv6 full bare", "2001:db8::1", "2001:db8::1"},
+		// IPv6 with brackets but no port
+		{"ipv6 bracketed no port", "[::1]", "::1"},
+		{"ipv6 full bracketed no port", "[2001:db8::1]", "2001:db8::1"},
+		// Malformed / empty
+		{"empty string", "", ""},
+		{"garbage", "not-an-ip", ""},
+		{"too many colons", ":::::", ""},
+		{"partial ipv4", "192.168.", ""},
+		{"ipv4 with bad port", "192.168.1.1:notaport", "192.168.1.1"},
+		{"just colon", ":", ""},
+		{"ipv4 with trailing colon", "192.168.1.1:", "192.168.1.1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := parseClientIP(tt.input)
+			if tt.expected == "" {
+				assert.Nil(t, got, "expected nil for input %q", tt.input)
+			} else {
+				assert.NotNil(t, got, "expected non-nil for input %q", tt.input)
+				if got != nil {
+					assert.Equal(t, tt.expected, got.String())
+				}
+			}
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Trusted header auth – RemoteAddr without port
+// ---------------------------------------------------------------------------
+
+func TestAuthenticateMiddleware_tryGetUserByTrustedHeader_NoPort(t *testing.T) {
+	cfg := config.Empty()
+	cfg.Security.TrustedHeaderAuth = true
+	cfg.Security.TrustedHeaderAuthKey = "Remote-User"
+	cfg.Security.TrustReverseProxyIps = "127.0.0.1,::1,192.168.0.1,192.168.178.0/24,33b7:08d8:c07a:c2ee:0fac:cb95:dadc:dafb,1ddc:e2d6:dcce:ab6c::1/64"
+	cfg.Security.ParseTrustReverseProxyIPs()
+	config.Set(cfg)
+
+	// Addresses WITHOUT a port component – must still be accepted.
+	testIps := []string{
+		"127.0.0.1",
+		"::1",        // bare IPv6, no brackets
+		"[::1]",      // bracketed IPv6, no port
+		"192.168.0.1",
+		"192.168.178.35",
+	}
+	testUser := &models.User{ID: "user01"}
+
+	for _, ip := range testIps {
+		t.Run(ip, func(t *testing.T) {
+			mockRequest := &http.Request{
+				Header:     http.Header{"Remote-User": []string{testUser.ID}},
+				RemoteAddr: ip,
+			}
+
+			userServiceMock := new(mocks.UserServiceMock)
+			userServiceMock.On("GetUserById", testUser.ID).Return(testUser, nil)
+
+			sut := NewAuthenticateMiddleware(userServiceMock)
+
+			result, actualErr := sut.tryGetUserByTrustedHeader(mockRequest, false)
+			assert.Nil(t, actualErr)
+			assert.Equal(t, testUser, result)
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Trusted header auth – malformed RemoteAddr must be rejected (not panic)
+// ---------------------------------------------------------------------------
+
+func TestAuthenticateMiddleware_tryGetUserByTrustedHeader_Malformed(t *testing.T) {
+	cfg := config.Empty()
+	cfg.Security.TrustedHeaderAuth = true
+	cfg.Security.TrustedHeaderAuthKey = "Remote-User"
+	cfg.Security.TrustReverseProxyIps = "127.0.0.1,::1,192.168.178.0/24"
+	cfg.Security.ParseTrustReverseProxyIPs()
+	config.Set(cfg)
+
+	malformed := []string{
+		"",
+		"not-an-ip",
+		":::::",
+		"192.168.",
+		"garbage:1234",
+	}
+	testUser := &models.User{ID: "user01"}
+
+	for _, ip := range malformed {
+		t.Run(ip, func(t *testing.T) {
+			mockRequest := &http.Request{
+				Header:     http.Header{"Remote-User": []string{testUser.ID}},
+				RemoteAddr: ip,
+			}
+
+			userServiceMock := new(mocks.UserServiceMock)
+
+			sut := NewAuthenticateMiddleware(userServiceMock)
+
+			result, actualErr := sut.tryGetUserByTrustedHeader(mockRequest, false)
+			assert.Error(t, actualErr, "malformed RemoteAddr %q must be rejected", ip)
+			assert.Nil(t, result)
+			// GetUserById must NOT be called – trust check fails first.
+			userServiceMock.AssertNotCalled(t, "GetUserById", mock.Anything)
+		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Trusted header auth – X-Forwarded-For must NOT be trusted for auth
+// ---------------------------------------------------------------------------
+
+func TestAuthenticateMiddleware_tryGetUserByTrustedHeader_XForwardedForIgnored(t *testing.T) {
+	cfg := config.Empty()
+	cfg.Security.TrustedHeaderAuth = true
+	cfg.Security.TrustedHeaderAuthKey = "Remote-User"
+	cfg.Security.TrustReverseProxyIps = "10.0.0.1"
+	cfg.Security.ParseTrustReverseProxyIPs()
+	config.Set(cfg)
+
+	testUser := &models.User{ID: "user01"}
+
+	// Untrusted direct connection, but X-Forwarded-For claims a trusted IP.
+	mockRequest := &http.Request{
+		Header: http.Header{
+			"Remote-User":     []string{testUser.ID},
+			"X-Forwarded-For": []string{"10.0.0.1"},
+			"X-Real-Ip":       []string{"10.0.0.1"},
+		},
+		RemoteAddr: "203.0.113.50:12345",
+	}
+
+	userServiceMock := new(mocks.UserServiceMock)
+
+	sut := NewAuthenticateMiddleware(userServiceMock)
+
+	result, actualErr := sut.tryGetUserByTrustedHeader(mockRequest, false)
+	assert.Error(t, actualErr, "X-Forwarded-For/X-Real-Ip must not influence trust decision")
+	assert.Nil(t, result)
+	userServiceMock.AssertNotCalled(t, "GetUserById", mock.Anything)
+}
