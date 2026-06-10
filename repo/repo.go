@@ -111,6 +111,9 @@ var errFileContentDoesntMatchHash = errors.New("file content does not match hash
 // BlobPathRE matches valid blob URI paths with optional object IDs
 var BlobPathRE = regexp.MustCompile(`^/(data|index|keys|locks|snapshots)/([0-9a-f]{64})?$`)
 
+// validBlobName matches a valid blob file name (64 hex characters).
+var validBlobName = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
 // ObjectTypes are subdirs that are used for object storage
 var ObjectTypes = []string{"data", "index", "keys", "locks", "snapshots"}
 
@@ -405,10 +408,14 @@ func (h *Handler) listBlobsV1(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, f := range subitems {
-				names = append(names, f.Name())
+				if validBlobName.MatchString(f.Name()) {
+					names = append(names, f.Name())
+				}
 			}
 		} else {
-			names = append(names, i.Name())
+			if validBlobName.MatchString(i.Name()) {
+				names = append(names, i.Name())
+			}
 		}
 	}
 
@@ -464,6 +471,9 @@ func (h *Handler) listBlobsV2(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, f := range subitems {
+				if !validBlobName.MatchString(f.Name()) {
+					continue
+				}
 				fi, err := f.Info()
 				if err != nil {
 					h.fileAccessError(w, err)
@@ -472,6 +482,9 @@ func (h *Handler) listBlobsV2(w http.ResponseWriter, r *http.Request) {
 				blobs = append(blobs, Blob{Name: f.Name(), Size: fi.Size()})
 			}
 		} else {
+			if !validBlobName.MatchString(i.Name()) {
+				continue
+			}
 			fi, err := i.Info()
 			if err != nil {
 				h.fileAccessError(w, err)

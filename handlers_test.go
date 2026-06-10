@@ -414,11 +414,28 @@ func TestListWithUnexpectedFiles(t *testing.T) {
 	checkRequest(t, mux.ServeHTTP,
 		newRequest(t, "POST", "/?create=true", nil),
 		[]wantFunc{wantCode(http.StatusOK)})
+
+	// place unexpected file directly in data/ (top-level, non-dir entry)
 	err := os.WriteFile(path.Join(tempdir, "data", "temp"), []byte{}, 0o666)
 	if err != nil {
 		t.Fatalf("creating unexpected file failed: %v", err)
 	}
 
+	// place unexpected file inside a data hash subdirectory
+	hashSubdir := path.Join(tempdir, "data", "ab")
+	if err := os.MkdirAll(hashSubdir, 0o700); err != nil {
+		t.Fatalf("creating hash subdir failed: %v", err)
+	}
+	if err := os.WriteFile(path.Join(hashSubdir, ".DS_Store"), []byte{}, 0o666); err != nil {
+		t.Fatalf("creating unexpected file in hash subdir failed: %v", err)
+	}
+
+	// place unexpected file in a non-hashed directory
+	if err := os.WriteFile(path.Join(tempdir, "index", "temp.tmp"), []byte{}, 0o666); err != nil {
+		t.Fatalf("creating unexpected file in index dir failed: %v", err)
+	}
+
+	// check /data/ returns empty list for V1 and V2
 	for i := 1; i <= 2; i++ {
 		req := newRequest(t, "GET", "/data/", nil)
 		if i == 2 {
@@ -426,7 +443,18 @@ func TestListWithUnexpectedFiles(t *testing.T) {
 		}
 
 		checkRequest(t, mux.ServeHTTP, req,
-			[]wantFunc{wantCode(http.StatusOK)})
+			[]wantFunc{wantCode(http.StatusOK), wantBody("[]")})
+	}
+
+	// check /index/ returns empty list for V1 and V2
+	for i := 1; i <= 2; i++ {
+		req := newRequest(t, "GET", "/index/", nil)
+		if i == 2 {
+			req.Header.Set("Accept", "application/vnd.x.restic.rest.v2")
+		}
+
+		checkRequest(t, mux.ServeHTTP, req,
+			[]wantFunc{wantCode(http.StatusOK), wantBody("[]")})
 	}
 }
 
