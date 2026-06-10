@@ -118,17 +118,22 @@ func (h *HtpasswdFile) throttleTimer() {
 func (h *HtpasswdFile) expiryTimer() {
 	for {
 		time.Sleep(5 * time.Second)
-		now := time.Now()
-		h.mutex.Lock()
-		var zeros [sha256.Size]byte
-		// try to wipe expired cache entries
-		for user, entry := range h.cache {
-			if entry.expiry.After(now) {
-				copy(entry.verifier, zeros[:])
-				delete(h.cache, user)
-			}
+		h.cleanExpiredCache()
+	}
+}
+
+// cleanExpiredCache removes expired cache entries and securely zeroes their verifiers.
+func (h *HtpasswdFile) cleanExpiredCache() {
+	now := time.Now()
+	h.mutex.Lock()
+	defer h.mutex.Unlock()
+	var zeros [sha256.Size]byte
+	// wipe expired cache entries
+	for user, entry := range h.cache {
+		if now.After(entry.expiry) {
+			copy(entry.verifier, zeros[:])
+			delete(h.cache, user)
 		}
-		h.mutex.Unlock()
 	}
 }
 
