@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"unicode"
 
 	"github.com/gorilla/handlers"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -37,13 +39,42 @@ func (s *Server) logHandler(next http.Handler) http.Handler {
 	return handlers.CombinedLoggingHandler(accessLog, next)
 }
 
+// isValidProxyUsername rejects blank, multi-value or obviously illegal usernames
+// supplied via a reverse-proxy trust header. It does NOT enforce a length limit
+// so that site-specific proxy conventions remain supported.
+func isValidProxyUsername(s string) bool {
+	// Reject blank / whitespace-only values.
+	if strings.TrimSpace(s) == "" {
+		return false
+	}
+	// Reject values containing control characters (incl. CR, LF, NUL) which
+	// could enable header injection or log spoofing, as well as path separators
+	// that hint at directory-traversal attempts.
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return false
+		}
+		if r == '/' || r == '\\' {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Server) checkAuth(r *http.Request) (username string, ok bool) {
 	if s.NoAuth {
 		return username, true
 	}
 	if s.ProxyAuthUsername != "" {
-		username = r.Header.Get(s.ProxyAuthUsername)
-		if username == "" {
+		// Reject multi-valued proxy headers: an attacker behind a well-behaved
+		// reverse proxy could otherwise inject a second value that downstream
+		// middleware interprets as the real identity.
+		values := r.Header.Values(s.ProxyAuthUsername)
+		if len(values) != 1 {
+			return "", false
+		}
+		username = values[0]
+		if !isValidProxyUsername(username) {
 			return "", false
 		}
 	} else {
