@@ -122,6 +122,13 @@ func isHashed(objectType string) bool {
 	return objectType == "data"
 }
 
+// isTempFile reports whether name looks like a temporary file created by
+// saveBlob. Such files may be left behind if the server process is killed
+// mid-upload and must not appear in blob listings.
+func isTempFile(name string) bool {
+	return strings.Contains(name, ".rest-server-temp")
+}
+
 // BlobOperation describe the current blob operation in the BlobMetricFunc callback.
 type BlobOperation byte
 
@@ -312,18 +319,35 @@ func (h *Handler) saveConfig(w http.ResponseWriter, r *http.Request) {
 		httpDefaultError(w, http.StatusForbidden)
 		return
 	}
+	if err != nil {
+		h.internalServerError(w, err)
+		return
+	}
+
+	// Deferred cleanup: close the file and, on any error, remove the
+	// (possibly partially-written) config so that a corrupt file is not
+	// left behind.
+	removeCfg := true
+	defer func() {
+		_ = f.Close() // harmless if already closed
+		if removeCfg {
+			_ = os.Remove(cfg)
+		}
+	}()
 
 	_, err = io.Copy(f, r.Body)
 	if err != nil {
 		h.internalServerError(w, err)
-		return
+		return // deferred cleanup removes corrupt config
 	}
 
-	err = f.Close()
-	if err != nil {
+	if err := f.Close(); err != nil {
 		h.internalServerError(w, err)
-		return
+		return // deferred cleanup removes corrupt config
 	}
+
+	// Write + close succeeded; keep the file on disk.
+	removeCfg = false
 
 	_ = r.Body.Close()
 }
@@ -405,9 +429,15 @@ func (h *Handler) listBlobsV1(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, f := range subitems {
+				if isTempFile(f.Name()) {
+					continue
+				}
 				names = append(names, f.Name())
 			}
 		} else {
+			if isTempFile(i.Name()) {
+				continue
+			}
 			names = append(names, i.Name())
 		}
 	}
@@ -464,6 +494,9 @@ func (h *Handler) listBlobsV2(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, f := range subitems {
+				if isTempFile(f.Name()) {
+					continue
+				}
 				fi, err := f.Info()
 				if err != nil {
 					h.fileAccessError(w, err)
@@ -472,6 +505,9 @@ func (h *Handler) listBlobsV2(w http.ResponseWriter, r *http.Request) {
 				blobs = append(blobs, Blob{Name: f.Name(), Size: fi.Size()})
 			}
 		} else {
+			if isTempFile(i.Name()) {
+				continue
+			}
 			fi, err := i.Info()
 			if err != nil {
 				h.fileAccessError(w, err)
@@ -586,6 +622,17 @@ func (h *Handler) saveBlob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Deferred cleanup: close and remove the temp file on any error path.
+	// On success (after rename), removeTmp is set to false so this is a no-op.
+	tmpName := tf.Name()
+	removeTmp := true
+	defer func() {
+		if removeTmp {
+			_ = tf.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+
 	// ensure this blob does not put us over the quota size limit (if there is one)
 	outFile, errCode, err := h.wrapFileWriter(r, tf)
 	if err != nil {
@@ -593,7 +640,7 @@ func (h *Handler) saveBlob(w http.ResponseWriter, r *http.Request) {
 			log.Println(err)
 		}
 		httpDefaultError(w, errCode)
-		return
+		return // deferred cleanup handles temp file removal
 	}
 
 	var written int64
@@ -613,8 +660,6 @@ func (h *Handler) saveBlob(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err != nil {
-		_ = tf.Close()
-		_ = os.Remove(tf.Name())
 		h.incrementRepoSpaceUsage(-written)
 		if h.opt.Debug {
 			log.Print(err)
@@ -636,31 +681,31 @@ func (h *Handler) saveBlob(w http.ResponseWriter, r *http.Request) {
 			// server-side HTTP status
 			h.internalServerError(w, err)
 		}
-		return
+		return // deferred cleanup handles temp file removal
 	}
 
 	syncNotSup, err := syncFile(tf)
 	if err != nil {
-		_ = tf.Close()
-		_ = os.Remove(tf.Name())
 		h.incrementRepoSpaceUsage(-written)
 		h.internalServerError(w, err)
-		return
+		return // deferred cleanup handles temp file removal
 	}
 
 	if err := tf.Close(); err != nil {
-		_ = os.Remove(tf.Name())
 		h.incrementRepoSpaceUsage(-written)
 		h.internalServerError(w, err)
-		return
+		return // deferred cleanup handles temp file removal
 	}
 
-	if err := os.Rename(tf.Name(), path); err != nil {
-		_ = os.Remove(tf.Name())
+	if err := os.Rename(tmpName, path); err != nil {
 		h.incrementRepoSpaceUsage(-written)
 		h.internalServerError(w, err)
-		return
+		return // deferred cleanup handles temp file removal
 	}
+
+	// Rename succeeded — the temp file no longer exists at tmpName.
+	// Disable deferred removal so we don't accidentally delete the final blob.
+	removeTmp = false
 
 	if syncNotSup {
 		h.opt.FsyncWarning.Do(func() {
