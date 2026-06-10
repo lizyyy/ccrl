@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/coreos/go-systemd/v22/activation"
 )
@@ -25,7 +27,27 @@ func findListener(addr string) (listener net.Listener, err error) {
 	case 0:
 		// no listeners found, listen manually
 		if strings.HasPrefix(addr, "unix:") { // if we want to listen on a unix socket
-			unixAddr, err := net.ResolveUnixAddr("unix", strings.TrimPrefix(addr, "unix:"))
+			socketPath := strings.TrimPrefix(addr, "unix:")
+
+			// Handle stale socket files left behind by a previous crash.
+			if stat, err := os.Stat(socketPath); err == nil {
+				if stat.Mode().Type()&os.ModeSocket == 0 {
+					return nil, fmt.Errorf("refusing to remove %s: not a socket (mode %s)", socketPath, stat.Mode())
+				}
+				// It's a socket file — check if another process is still using it.
+				conn, dialErr := net.DialTimeout("unix", socketPath, time.Second)
+				if dialErr == nil {
+					conn.Close()
+					return nil, fmt.Errorf("socket %s is already in use by another process", socketPath)
+				}
+				// Stale socket — safe to remove.
+				if err := os.Remove(socketPath); err != nil {
+					return nil, fmt.Errorf("failed to remove stale socket %s: %w", socketPath, err)
+				}
+				log.Printf("removed stale socket %s", socketPath)
+			}
+
+			unixAddr, err := net.ResolveUnixAddr("unix", socketPath)
 			if err != nil {
 				return nil, fmt.Errorf("unable to understand unix address %s: %w", addr, err)
 			}

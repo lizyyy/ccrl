@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -74,5 +75,93 @@ func TestUnixSocket(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestStaleUnixSocket(t *testing.T) {
+	// Use a short temp dir to stay within the Unix socket path length limit.
+	td, err := os.MkdirTemp("", "rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(td) })
+	socketPath := filepath.Join(td, "s.sock")
+
+	// Create a stale socket: listen then close without removing the file.
+	unixAddr, err := net.ResolveUnixAddr("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.ListenUnix("unix", unixAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.SetUnlinkOnClose(false)
+	l.Close()
+
+	// Verify the stale socket file still exists.
+	if _, err := os.Stat(socketPath); err != nil {
+		t.Fatalf("stale socket file should exist: %v", err)
+	}
+
+	// findListener should remove the stale socket and succeed.
+	listener, err := findListener("unix:" + socketPath)
+	if err != nil {
+		t.Fatalf("findListener should succeed with stale socket: %v", err)
+	}
+	listener.Close()
+}
+
+func TestUnixSocketRefuseRegularFile(t *testing.T) {
+	td, err := os.MkdirTemp("", "rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(td) })
+	filePath := filepath.Join(td, "f")
+
+	if err := os.WriteFile(filePath, []byte("data"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = findListener("unix:" + filePath)
+	if err == nil {
+		t.Fatal("findListener should fail when path is a regular file")
+	}
+	if !strings.Contains(err.Error(), "not a socket") {
+		t.Fatalf("unexpected error message: %v", err)
+	}
+
+	// The regular file must not be deleted.
+	if _, err := os.Stat(filePath); err != nil {
+		t.Fatal("regular file should not have been deleted")
+	}
+}
+
+func TestUnixSocketRefuseActiveSocket(t *testing.T) {
+	td, err := os.MkdirTemp("", "rs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(td) })
+	socketPath := filepath.Join(td, "a.sock")
+
+	// Create an active listener that is still in use.
+	unixAddr, err := net.ResolveUnixAddr("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.ListenUnix("unix", unixAddr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	_, err = findListener("unix:" + socketPath)
+	if err == nil {
+		t.Fatal("findListener should fail when socket is already in use")
+	}
+	if !strings.Contains(err.Error(), "already in use") {
+		t.Fatalf("unexpected error message: %v", err)
 	}
 }
