@@ -151,7 +151,7 @@ func Test_fillPlaceholders(t *testing.T) {
 			assert.Equal(t, "language2", hb.Language)
 		})
 
-		t.Run("should clear placeholders without replacement for browsing heartbeats", func(t *testing.T) {
+		t.Run("should clear placeholders without replacement for browsing heartbeats (url type)", func(t *testing.T) {
 			hb := &models.Heartbeat{
 				Project:  "<<LAST_PROJECT>>",
 				Branch:   "<<LAST_BRANCH>>",
@@ -163,5 +163,202 @@ func Test_fillPlaceholders(t *testing.T) {
 			assert.Empty(t, hb.Branch)
 			assert.Empty(t, hb.Language)
 		})
+
+		t.Run("should clear placeholders without replacement for browsing heartbeats (domain type)", func(t *testing.T) {
+			hb := &models.Heartbeat{
+				Project:  "<<LAST_PROJECT>>",
+				Branch:   "<<LAST_BRANCH>>",
+				Language: "<<LAST_LANGUAGE>>",
+				Type:     "domain",
+			}
+			hb = fillPlaceholders(hb, &models.User{}, heartbeatServiceMock)
+			assert.Empty(t, hb.Project)
+			assert.Empty(t, hb.Branch)
+			assert.Empty(t, hb.Language)
+		})
+
+		t.Run("should clear unresolved placeholders when service returns nil", func(t *testing.T) {
+			mock := new(mocks.HeartbeatServiceMock)
+			mock.On("GetLatestByUser", mock.Anything).Return(nil, fmt.Errorf("no heartbeat"))
+			mock.On("GetLatestByFilters", mock.Anything, mock.Anything).Return(nil, fmt.Errorf("no heartbeat"))
+
+			hb := &models.Heartbeat{
+				Project:  "<<LAST_PROJECT>>",
+				Branch:   "<<LAST_BRANCH>>",
+				Language: "<<LAST_LANGUAGE>>",
+			}
+			hb = fillPlaceholders(hb, &models.User{}, mock)
+			assert.Empty(t, hb.Project)
+			assert.Empty(t, hb.Branch)
+			assert.Empty(t, hb.Language)
+		})
+	})
+}
+
+func Test_fillPlaceholders_LanguageOnly(t *testing.T) {
+	heartbeatServiceMock := new(mocks.HeartbeatServiceMock)
+	heartbeatServiceMock.On("GetLatestByFilters", mock.Anything, mock.MatchedBy(func(f *models.Filters) bool {
+		return f.Project[0] == "myproject"
+	})).Return(&models.Heartbeat{
+		Language: "Go",
+	}, nil)
+
+	t.Run("when only language is a placeholder", func(t *testing.T) {
+		t.Run("should resolve language from latest heartbeat of the given project", func(t *testing.T) {
+			hb := &models.Heartbeat{
+				Project:  "myproject",
+				Branch:   "main",
+				Language: "<<LAST_LANGUAGE>>",
+			}
+			hb = fillPlaceholders(hb, &models.User{}, heartbeatServiceMock)
+
+			assert.Equal(t, "myproject", hb.Project)
+			assert.Equal(t, "main", hb.Branch)
+			assert.Equal(t, "Go", hb.Language)
+		})
+	})
+}
+
+func Test_fillPlaceholders_BranchOnly(t *testing.T) {
+	heartbeatServiceMock := new(mocks.HeartbeatServiceMock)
+	heartbeatServiceMock.On("GetLatestByFilters", mock.Anything, mock.MatchedBy(func(f *models.Filters) bool {
+		return f.Project[0] == "myproject"
+	})).Return(&models.Heartbeat{
+		Branch: "feature-x",
+	}, nil)
+
+	t.Run("when only branch is a placeholder", func(t *testing.T) {
+		t.Run("should resolve branch from latest heartbeat of the given project", func(t *testing.T) {
+			hb := &models.Heartbeat{
+				Project:  "myproject",
+				Branch:   "<<LAST_BRANCH>>",
+				Language: "Python",
+			}
+			hb = fillPlaceholders(hb, &models.User{}, heartbeatServiceMock)
+
+			assert.Equal(t, "myproject", hb.Project)
+			assert.Equal(t, "feature-x", hb.Branch)
+			assert.Equal(t, "Python", hb.Language)
+		})
+	})
+}
+
+func Test_fillPlaceholders_ProjectOnly(t *testing.T) {
+	heartbeatServiceMock := new(mocks.HeartbeatServiceMock)
+	heartbeatServiceMock.On("GetLatestByUser", mock.Anything).Return(&models.Heartbeat{
+		Project: "resolved-project",
+	}, nil)
+
+	t.Run("when only project is a placeholder", func(t *testing.T) {
+		t.Run("should resolve project without querying filters", func(t *testing.T) {
+			hb := &models.Heartbeat{
+				Project:  "<<LAST_PROJECT>>",
+				Branch:   "main",
+				Language: "Go",
+			}
+			hb = fillPlaceholders(hb, &models.User{}, heartbeatServiceMock)
+
+			assert.Equal(t, "resolved-project", hb.Project)
+			assert.Equal(t, "main", hb.Branch)
+			assert.Equal(t, "Go", hb.Language)
+			// Only GetLatestByUser should be called, not GetLatestByFilters
+			assert.Equal(t, 1, len(heartbeatServiceMock.Calls))
+			assert.Equal(t, "GetLatestByUser", heartbeatServiceMock.Calls[0].Method)
+		})
+	})
+}
+
+func TestHeartbeatHandler_Post_UserAgentOverride(t *testing.T) {
+	cfg := config.Empty()
+	cfg.App.HeartbeatMaxAge = "168h"
+	config.Set(cfg)
+
+	userServiceMock := new(mocks.UserServiceMock)
+	heartbeatServiceMock := new(mocks.HeartbeatServiceMock)
+	handler := NewHeartbeatApiHandler(userServiceMock, heartbeatServiceMock, nil)
+
+	user := &models.User{ID: "testuser", HasData: true}
+
+	t.Run("heartbeat body user_agent should override request User-Agent header", func(t *testing.T) {
+		now := time.Now().Unix()
+		body := fmt.Sprintf(`{"entity": "test.go", "time": %d, "type": "file", "user_agent": "wakatime/v1.0.0 (linux) vscode/1.50.0"}`, now)
+		req := httptest.NewRequest(http.MethodPost, "/heartbeats", bytes.NewBufferString(body))
+		req.Header.Set("User-Agent", "wakatime/v2.0.0 (darwin) emacs/28.0")
+		req.Header.Set("X-Machine-Name", "header-machine")
+
+		sharedData := config.NewSharedData()
+		ctx := context.WithValue(req.Context(), config.KeySharedData, sharedData)
+		req = req.WithContext(ctx)
+		routeutils.SetPrincipal(req, user)
+
+		rec := httptest.NewRecorder()
+
+		heartbeatServiceMock.On("InsertBatch", mock.MatchedBy(func(hbs []*models.Heartbeat) bool {
+			return len(hbs) == 1 &&
+				hbs[0].UserAgent == "wakatime/v1.0.0 (linux) vscode/1.50.0" &&
+				hbs[0].OperatingSystem == "linux" &&
+				hbs[0].Editor == "vscode" &&
+				hbs[0].Machine == "header-machine"
+		})).Return(nil).Once()
+
+		handler.Post(rec, req)
+
+		assert.Equal(t, http.StatusCreated, rec.Code)
+		heartbeatServiceMock.AssertExpectations(t)
+	})
+
+	t.Run("heartbeat body machine should override X-Machine-Name header", func(t *testing.T) {
+		now := time.Now().Unix()
+		body := fmt.Sprintf(`{"entity": "test.go", "time": %d, "type": "file", "machine": "body-machine"}`, now)
+		req := httptest.NewRequest(http.MethodPost, "/heartbeats", bytes.NewBufferString(body))
+		req.Header.Set("User-Agent", "wakatime/v1.0.0 (linux) vscode/1.50.0")
+		req.Header.Set("X-Machine-Name", "header-machine")
+
+		sharedData := config.NewSharedData()
+		ctx := context.WithValue(req.Context(), config.KeySharedData, sharedData)
+		req = req.WithContext(ctx)
+		routeutils.SetPrincipal(req, user)
+
+		rec := httptest.NewRecorder()
+
+		heartbeatServiceMock.On("InsertBatch", mock.MatchedBy(func(hbs []*models.Heartbeat) bool {
+			return len(hbs) == 1 &&
+				hbs[0].Machine == "body-machine" &&
+				hbs[0].OperatingSystem == "linux" &&
+				hbs[0].Editor == "vscode"
+		})).Return(nil).Once()
+
+		handler.Post(rec, req)
+
+		assert.Equal(t, http.StatusCreated, rec.Code)
+		heartbeatServiceMock.AssertExpectations(t)
+	})
+
+	t.Run("request headers should be used when heartbeat fields are empty", func(t *testing.T) {
+		now := time.Now().Unix()
+		body := fmt.Sprintf(`{"entity": "test.go", "time": %d, "type": "file"}`, now)
+		req := httptest.NewRequest(http.MethodPost, "/heartbeats", bytes.NewBufferString(body))
+		req.Header.Set("User-Agent", "wakatime/v1.0.0 (darwin) emacs/28.0")
+		req.Header.Set("X-Machine-Name", "header-machine")
+
+		sharedData := config.NewSharedData()
+		ctx := context.WithValue(req.Context(), config.KeySharedData, sharedData)
+		req = req.WithContext(ctx)
+		routeutils.SetPrincipal(req, user)
+
+		rec := httptest.NewRecorder()
+
+		heartbeatServiceMock.On("InsertBatch", mock.MatchedBy(func(hbs []*models.Heartbeat) bool {
+			return len(hbs) == 1 &&
+				hbs[0].UserAgent == "wakatime/v1.0.0 (darwin) emacs/28.0" &&
+				hbs[0].OperatingSystem == "macos" &&
+				hbs[0].Editor == "emacs" &&
+				hbs[0].Machine == "header-machine"
+		})).Return(nil).Once()
+
+		handler.Post(rec, req)
+
+		assert.Equal(t, http.StatusCreated, rec.Code)
+		heartbeatServiceMock.AssertExpectations(t)
 	})
 }
