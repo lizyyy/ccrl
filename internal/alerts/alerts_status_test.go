@@ -689,6 +689,68 @@ func TestRestorePendingStatusAlertsIsIdempotent(t *testing.T) {
 	assert.Zero(t, am.GetPendingAlertsCount(), "processing the restored alert should empty the pending map")
 }
 
+// TestRestorePendingStatusAlertsCancelsOnRecoveryBeforeDelayExpires is a regression
+// test for the restart-recovery race: the hub restarts while a system is still down
+// and its Status alert has not yet triggered. restorePendingStatusAlerts re-queues
+// the pending alert, but if the system comes back up before the grace period elapses,
+// the restored pending alert must be cancelled without sending any notification.
+func TestRestorePendingStatusAlertsCancelsOnRecoveryBeforeDelayExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub, user := beszelTests.GetHubWithUser(t)
+		defer hub.Cleanup()
+
+		userSettings, err := hub.FindFirstRecordByFilter("user_settings", "user={:user}", map[string]any{"user": user.Id})
+		require.NoError(t, err)
+		userSettings.Set("settings", `{"emails":["test@example.com"],"webhooks":[]}`)
+		require.NoError(t, hub.Save(userSettings))
+
+		// Pre-restart state: system is down, Status alert is untriggered
+		// (the hub was killed before the original delay expired).
+		systems, err := beszelTests.CreateSystems(hub, 1, user.Id, "down")
+		require.NoError(t, err)
+		system := systems[0]
+
+		alertRecord, err := beszelTests.CreateRecord(hub, "alerts", map[string]any{
+			"name":      "Status",
+			"system":    system.Id,
+			"user":      user.Id,
+			"min":       2,
+			"triggered": false,
+		})
+		require.NoError(t, err)
+
+		time.Sleep(10 * time.Millisecond)
+		initialEmailCount := hub.TestMailer.TotalSend()
+
+		// Simulate hub restart: OnServe hook restores pending alerts from DB state.
+		am := alerts.NewTestAlertManagerWithoutWorker(hub)
+		require.NoError(t, am.RestorePendingStatusAlerts())
+		assert.Equal(t, 1, am.GetPendingAlertsCount(), "restart should requeue the pending alert for the still-down system")
+
+		// System recovers 30 seconds into the 2-minute grace period.
+		time.Sleep(30 * time.Second)
+		system.Set("status", "up")
+		require.NoError(t, hub.SaveNoValidate(system))
+		require.NoError(t, am.HandleStatusAlerts("up", system))
+		assert.Zero(t, am.GetPendingAlertsCount(), "recovery should cancel the restored pending alert")
+
+		// Advance past the original 2-minute delay to confirm no late notification fires.
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+
+		assert.Equal(t, initialEmailCount, hub.TestMailer.TotalSend(), "no down or up notification should be sent after recovery cancels the restored pending alert")
+
+		alertFresh, err := hub.FindRecordById("alerts", alertRecord.Id)
+		require.NoError(t, err)
+		assert.False(t, alertFresh.GetBool("triggered"), "alert should remain untriggered when recovery cancels the restored pending alert")
+
+		// Verify no alert history was created (the alert never fired).
+		alertHistoryCount, err := hub.CountRecords("alerts_history", dbx.HashExp{"alert_id": alertRecord.Id})
+		require.NoError(t, err)
+		assert.EqualValues(t, 0, alertHistoryCount, "no alert history should exist when the pending alert was cancelled before firing")
+	})
+}
+
 func TestResolveStatusAlertsFixesStaleTriggered(t *testing.T) {
 	hub, user := beszelTests.GetHubWithUser(t)
 	defer hub.Cleanup()
