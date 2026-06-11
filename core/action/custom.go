@@ -167,6 +167,47 @@ func (a *CustomAction) Definition() types.ActionDefinition {
 	}
 }
 
+// ValidateDefinition checks that the custom action's Definition() and
+// RequiredFields() functions exist in the interpreter with correct signatures.
+// It does NOT call Run().
+func (a *CustomAction) ValidateDefinition() (err error) {
+	if a.i == nil {
+		return fmt.Errorf("interpreter not initialized for action %q", a.config["name"])
+	}
+
+	name := a.config["name"]
+
+	// Recover from any panic during validation (e.g. bad type assertions inside user code).
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("action %q: validation panicked: %v", name, r)
+		}
+	}()
+
+	// Check Definition function exists and has the correct signature.
+	v, evalErr := a.i.Eval(fmt.Sprintf("%s.Definition", name))
+	if evalErr != nil {
+		return fmt.Errorf("action %q: Definition function not found: %w", name, evalErr)
+	}
+	defFn, ok := v.Interface().(func() map[string][]string)
+	if !ok {
+		return fmt.Errorf("action %q: Definition has wrong signature, expected func() map[string][]string", name)
+	}
+	defFn() // call to verify it doesn't panic
+
+	// Check RequiredFields function exists and has the correct signature.
+	v, evalErr = a.i.Eval(fmt.Sprintf("%s.RequiredFields", name))
+	if evalErr != nil {
+		return fmt.Errorf("action %q: RequiredFields function not found: %w", name, evalErr)
+	}
+	_, ok = v.Interface().(func() []string)
+	if !ok {
+		return fmt.Errorf("action %q: RequiredFields has wrong signature, expected func() []string", name)
+	}
+
+	return nil
+}
+
 func CustomConfigMeta() []config.Field {
 	return []config.Field{
 		{

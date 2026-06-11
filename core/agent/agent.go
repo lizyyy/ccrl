@@ -81,6 +81,21 @@ type Agent struct {
 	currentJobMu             sync.Mutex
 }
 
+// SetActions atomically replaces the agent's user actions.
+// In-flight jobs that already cloned the action list are unaffected.
+func (a *Agent) SetActions(actions types.Actions) {
+	a.Lock()
+	defer a.Unlock()
+	a.options.userActions = actions
+}
+
+// GetActions returns a copy of the agent's current user actions.
+func (a *Agent) GetActions() types.Actions {
+	a.Lock()
+	defer a.Unlock()
+	return append(types.Actions{}, a.options.userActions...)
+}
+
 type RAGDB interface {
 	Store(s string) error
 	Reset() error
