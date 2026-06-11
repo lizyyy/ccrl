@@ -9,6 +9,10 @@ import (
 )
 
 func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
+	if c.User() == nil {
+		return nil, errors.Unauthorized("authentication required: please login to upload files")
+	}
+
 	uploadedFiles := make([]*fs.File, 0)
 	errorFiles := make([]*fs.File, 0)
 

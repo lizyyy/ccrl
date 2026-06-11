@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/fastschema/fastschema/fs"
@@ -93,4 +94,32 @@ func TestFileServiceUpload(t *testing.T) {
 	response = utils.Must(utils.ReadCloserToString(resp.Body))
 	assert.NoError(t, json.Unmarshal([]byte(response), &fileUploadResponse))
 	assert.Len(t, fileUploadResponse.Data["success"], 1)
+}
+
+func TestFileServiceUploadUnauthenticated(t *testing.T) {
+	_, server, diskRoot := createFileServiceNoAuth(t)
+
+	mw, body := createFileBody(t)
+	mw.Close()
+
+	req := httptest.NewRequest("POST", "/file/upload", body)
+	req.Header.Add("Content-Type", mw.FormDataContentType())
+
+	// Must not panic
+	resp := utils.Must(server.Test(req))
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+
+	assert.Equal(t, 401, resp.StatusCode)
+
+	// Verify no files were written to disk as a side effect
+	entries, err := os.ReadDir(diskRoot)
+	assert.NoError(t, err)
+	// Filter out any non-file entries; the disk root should have no uploaded files
+	for _, entry := range entries {
+		fullPath := filepath.Join(diskRoot, entry.Name())
+		info, err := entry.Info()
+		assert.NoError(t, err)
+		t.Logf("unexpected file in disk root: %s (size=%d)", fullPath, info.Size())
+	}
+	assert.Empty(t, entries, "no files should be written to disk for unauthenticated upload")
 }

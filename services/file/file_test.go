@@ -31,6 +31,47 @@ func (s testApp) Disk(names ...string) fs.Disk {
 }
 
 func createFileService(t *testing.T) (*ms.FileService, *rr.Server) {
+	return createFileServiceWithMiddleware(t, func(c fs.Context) error {
+		c.Local("user", &fs.User{ID: 1})
+		return c.Next()
+	})
+}
+
+func createFileServiceNoAuth(t *testing.T) (*ms.FileService, *rr.Server, string) {
+	sb := utils.Must(schema.NewBuilderFromDir(t.TempDir(), fs.SystemSchemaTypes...))
+	diskRoot := t.TempDir()
+	disks := utils.Must(rclonefs.NewFromConfig([]*fs.DiskConfig{{
+		Name:    "local_test",
+		Driver:  "local",
+		Root:    diskRoot,
+		BaseURL: "http://localhost:3000/files",
+	}}, t.TempDir()))
+
+	testApp := &testApp{sb: sb, disks: disks}
+	fileService := ms.New(testApp)
+	testApp.db = utils.Must(entdbadapter.NewTestClient(utils.Must(os.MkdirTemp("", "migrations")), sb, func() *db.Hooks {
+		return &db.Hooks{
+			PostDBQuery: []db.PostDBQuery{fileService.FileListHook},
+		}
+	}))
+	resources := fs.NewResourcesManager()
+	resources.Group("file").
+		Add(fs.NewResource("upload", fileService.Upload, &fs.Meta{
+			Post: "/upload",
+		})).
+		Add(fs.NewResource("delete", fileService.Delete, &fs.Meta{
+			Delete: "/",
+		}))
+	assert.NoError(t, resources.Init())
+	restResolver := rr.NewRestfulResolver(&rr.ResolverConfig{
+		ResourceManager: resources,
+		Logger:          logger.CreateMockLogger(true),
+	})
+
+	return fileService, restResolver.Server(), diskRoot
+}
+
+func createFileServiceWithMiddleware(t *testing.T, middleware func(fs.Context) error) (*ms.FileService, *rr.Server) {
 	sb := utils.Must(schema.NewBuilderFromDir(t.TempDir(), fs.SystemSchemaTypes...))
 	disks := utils.Must(rclonefs.NewFromConfig([]*fs.DiskConfig{{
 		Name:    "local_test",
@@ -47,10 +88,7 @@ func createFileService(t *testing.T) (*ms.FileService, *rr.Server) {
 		}
 	}))
 	resources := fs.NewResourcesManager()
-	resources.Middlewares = append(resources.Middlewares, func(c fs.Context) error {
-		c.Local("user", &fs.User{ID: 1})
-		return c.Next()
-	})
+	resources.Middlewares = append(resources.Middlewares, middleware)
 	resources.Group("file").
 		Add(fs.NewResource("upload", fileService.Upload, &fs.Meta{
 			Post: "/upload",
