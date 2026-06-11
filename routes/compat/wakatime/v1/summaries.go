@@ -2,7 +2,9 @@ package v1
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,7 +42,7 @@ func (h *SummariesHandler) RegisterRoutes(router chi.Router) {
 	})
 }
 
-// TODO: Support parameters: project, branches, timeout, writes_only
+// TODO: Support parameters: project, branches, writes_only
 // See https://wakatime.com/developers#summaries.
 // Timezone can be specified via an offset suffix (e.g. +02:00) in date strings.
 // Requires https://github.com/muety/wakapi/issues/108.
@@ -60,6 +62,7 @@ func (h *SummariesHandler) RegisterRoutes(router chi.Router) {
 // @Param operating_system query string false "OS to filter by"
 // @Param machine query string false "Machine to filter by"
 // @Param label query string false "Project label to filter by"
+// @Param timeout query int false "Heartbeat timeout in seconds (60-3600)"
 // @Security ApiKeyAuth
 // @Success 200 {object} v1.SummariesViewModel
 // @Router /compat/wakatime/v1/users/{user}/summaries [get]
@@ -69,7 +72,14 @@ func (h *SummariesHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return // response was already sent by util function
 	}
 
-	summaries, err, status := h.loadUserSummaries(r, user)
+	customTimeout, err := parseTimeoutParam(r)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte(err.Error()))
+		return
+	}
+
+	summaries, err, status := h.loadUserSummaries(r, user, customTimeout)
 	if err != nil {
 		w.WriteHeader(status)
 		w.Write([]byte(err.Error()))
@@ -80,7 +90,7 @@ func (h *SummariesHandler) Get(w http.ResponseWriter, r *http.Request) {
 	helpers.RespondJSON(w, r, http.StatusOK, vm)
 }
 
-func (h *SummariesHandler) loadUserSummaries(r *http.Request, user *models.User) ([]*models.Summary, error, int) {
+func (h *SummariesHandler) loadUserSummaries(r *http.Request, user *models.User, customTimeout *time.Duration) ([]*models.Summary, error, int) {
 	params := r.URL.Query()
 	rangeParam, startParam, endParam, tzParam := params.Get("range"), params.Get("start"), params.Get("end"), params.Get("timezone")
 
@@ -141,7 +151,7 @@ func (h *SummariesHandler) loadUserSummaries(r *http.Request, user *models.User)
 	filters := helpers.ParseSummaryFilters(r)
 
 	for i, interval := range intervals {
-		summary, err := h.summarySrvc.Aliased(interval[0], interval[1], user, h.summarySrvc.Retrieve, filters, nil, end.After(time.Now()))
+		summary, err := h.summarySrvc.Aliased(interval[0], interval[1], user, h.summarySrvc.Retrieve, filters, customTimeout, end.After(time.Now()))
 		if err != nil {
 			return nil, err, http.StatusInternalServerError
 		}
@@ -152,4 +162,20 @@ func (h *SummariesHandler) loadUserSummaries(r *http.Request, user *models.User)
 	}
 
 	return summaries, nil, http.StatusOK
+}
+
+func parseTimeoutParam(r *http.Request) (*time.Duration, error) {
+	timeoutStr := r.URL.Query().Get("timeout")
+	if timeoutStr == "" {
+		return nil, nil
+	}
+	timeoutSec, err := strconv.Atoi(timeoutStr)
+	if err != nil {
+		return nil, fmt.Errorf("invalid 'timeout' parameter: must be an integer number of seconds")
+	}
+	timeout := time.Duration(timeoutSec) * time.Second
+	if timeout < models.MinHeartbeatsTimeout || timeout > models.MaxHeartbeatsTimeout {
+		return nil, fmt.Errorf("invalid 'timeout' parameter: must be between %d and %d seconds", int(models.MinHeartbeatsTimeout.Seconds()), int(models.MaxHeartbeatsTimeout.Seconds()))
+	}
+	return &timeout, nil
 }
