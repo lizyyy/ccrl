@@ -155,6 +155,8 @@ configuration values are as follows.
    username = user
    password = 123
 
+.. _inet_http_server_section:
+
 ``[inet_http_server]`` Section Settings
 ---------------------------------------
 
@@ -167,28 +169,36 @@ configuration values are as follows.
 
 .. warning::
 
-  The inet HTTP server is not enabled by default.  If you choose to enable it,
-  please read the following security warning.  The inet HTTP server is intended
-  for use within a trusted environment only.  It should only be bound to localhost
-  or only accessible from within an isolated, trusted network.  The inet HTTP server
-  does not support any form of encryption.  The inet HTTP server does not use
-  authentication by default (see the ``username=`` and ``password=`` options).
-  The inet HTTP server can be controlled remotely from :program:`supervisorctl`.
-  It also serves a web interface that allows subprocesses to be started or stopped,
-  and subprocess logs to be viewed.  **Never expose the inet HTTP server to the
-  public internet.**
+  The inet HTTP server is **not enabled by default**.  If you choose to
+  enable it, understand the following security implications:
+
+  - **No encryption.**  The inet HTTP server is plain HTTP.  All traffic,
+    including any configured credentials, is transmitted in cleartext.
+
+  - **No authentication by default.**  Unless both ``username`` and
+    ``password`` are set, every client that can reach the port has full
+    control.
+
+  - **Exposes a Web UI and an XML-RPC control interface.**  Anyone who
+    can connect may start, stop, and restart processes, read process
+    logs, and issue any other supported supervisord command.
+
+  Bind the server to ``127.0.0.1`` (localhost) or ensure it is accessible
+  only from within an isolated, trusted network.  **Never expose the inet
+  HTTP server to the public internet.**
 
 ``[inet_http_server]`` Section Values
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``port``
 
-  A TCP host:port value or (e.g. ``127.0.0.1:9001``) on which
+  A TCP host:port value (e.g. ``127.0.0.1:9001``) on which
   supervisor will listen for HTTP/XML-RPC requests.
   :program:`supervisorctl` will use XML-RPC to communicate with
-  :program:`supervisord` over this port.  To listen on all interfaces
-  in the machine, use ``:9001`` or ``*:9001``.  Please read the security
-  warning above.
+  :program:`supervisord` over this port.  Using ``:9001`` or ``*:9001``
+  binds to **all** network interfaces, which is almost always a security
+  risk -- see the warning above.  Prefer ``127.0.0.1:9001`` unless you
+  have a specific need and a trusted network.
 
   *Default*:  No default.
 

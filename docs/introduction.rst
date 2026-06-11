@@ -145,13 +145,11 @@ Web Server
   :program:`supervisord` against an internet socket.  Visit the server
   URL (e.g. ``http://localhost:9001/``) to view and control process
   status through the web interface after activating the configuration
-  file's ``[inet_http_server]`` section.
-
-XML-RPC Interface
-
-  The same HTTP server which serves the web UI serves up an XML-RPC
-  interface that can be used to interrogate and control supervisor and
-  the programs it runs.  See :ref:`xml_rpc`.
+  file's ``[inet_http_server]`` section.  The same port exposes an
+  XML-RPC control interface (see :ref:`xml_rpc`).  See the security
+  warning in :ref:`inet_http_server_section` before enabling this
+  feature -- the server is unencrypted, unauthenticated by default,
+  and grants full process-control access.
 
 Platform Requirements
 ---------------------
