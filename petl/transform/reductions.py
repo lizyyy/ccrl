@@ -234,6 +234,64 @@ def aggregate(table, key, aggregation=None, value=None, presorted=False,
 Table.aggregate = aggregate
 
 
+def normalize_aggregation(aggregation):
+    """Normalise the multi-field `aggregation` argument into an ordered mapping
+    of output field name to a raw aggregator spec. Accepts:
+
+      - ``None`` -- no output fields declared yet (e.g. for suffix notation)
+      - a list/tuple of ``(output_field, *spec)`` records
+      - a dict/``OrderedDict`` of ``output_field -> spec``
+
+    Each raw spec is left untouched here; it is normalised lazily, per output
+    field, by :func:`normalize_aggregator` (so suffix notation added after the
+    view is created is handled the same way).
+
+    """
+
+    if aggregation is None:
+        return OrderedDict()
+    if isinstance(aggregation, (list, tuple)):
+        normalized = OrderedDict()
+        for record in aggregation:
+            normalized[record[0]] = record[1:]
+        return normalized
+    if isinstance(aggregation, dict):
+        return OrderedDict(aggregation.items())
+    raise ArgumentError(
+        'expected aggregation is None, list, tuple or dict, found %r'
+        % aggregation
+    )
+
+
+def normalize_aggregator(outfld, spec):
+    """Normalise a single raw aggregator `spec` into a
+    ``(source_field, aggregation_function)`` pair:
+
+      - a callable          -> ``(None, spec)``        (aggregate whole rows)
+      - a field-name string -> ``(spec, list)``        (default function is list)
+      - a 1-tuple of string -> ``(field, list)``
+      - a 1-tuple callable  -> ``(None, callable)``    (aggregate whole rows)
+      - a ``(field(s), function)`` pair -> unchanged
+
+    ``source_field`` may itself be a list/tuple of field names to aggregate over
+    multiple source fields. `outfld` is used only for error reporting.
+
+    """
+
+    if callable(spec):
+        return None, spec
+    if isinstance(spec, string_types):
+        return spec, list
+    if isinstance(spec, (list, tuple)):
+        if len(spec) == 1 and isinstance(spec[0], string_types):
+            return spec[0], list
+        if len(spec) == 1 and callable(spec[0]):
+            return None, spec[0]
+        if len(spec) == 2:
+            return spec[0], spec[1]
+    raise ArgumentError('invalid aggregation: %r, %r' % (outfld, spec))
+
+
 class SimpleAggregateView(Table):
     
     def __init__(self, table, key, aggregation=list, value=None, 
