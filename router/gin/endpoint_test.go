@@ -439,3 +439,50 @@ func ctxMiddleware(c *gin.Context) {
 		c.Set(k, v)
 	}
 }
+
+func TestNewRequest_wildcardHeadersDoNotMutateOriginalRequest(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	req, _ := http.NewRequest(
+		"GET",
+		"http://127.0.0.1:8080/_gin_endpoint/a",
+		io.NopCloser(&bytes.Buffer{}),
+	)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Custom", "custom-value")
+
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = req
+
+	proxyReq := NewRequest([]string{"*"})(c, []string{})
+
+	// the wildcard must forward every original header to the proxy request
+	if got := proxyReq.Headers["X-Custom"]; len(got) != 1 || got[0] != "custom-value" {
+		t.Errorf("wildcard did not forward the X-Custom header: %v", got)
+	}
+	if got := proxyReq.Headers["Content-Type"]; len(got) != 1 || got[0] != "application/json" {
+		t.Errorf("wildcard did not forward the Content-Type header: %v", got)
+	}
+
+	// the forwarded headers must still be injected into the proxy request
+	for _, injected := range []string{"X-Forwarded-For", "X-Forwarded-Host", "User-Agent"} {
+		if _, ok := proxyReq.Headers[injected]; !ok {
+			t.Errorf("expected %q to be set on the proxy request headers", injected)
+		}
+	}
+
+	// ...but the original gin request must NOT be polluted with them
+	for _, injected := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Via", "User-Agent"} {
+		if _, ok := c.Request.Header[injected]; ok {
+			t.Errorf("original gin request header was polluted with %q", injected)
+		}
+	}
+
+	// writing to the proxy request headers must not leak back into the
+	// original gin request: the two maps must no longer be aliased
+	proxyReq.Headers["X-Mutation-Probe"] = []string{"1"}
+	if _, ok := c.Request.Header["X-Mutation-Probe"]; ok {
+		t.Error("proxy request headers still alias the original gin request header map")
+	}
+}

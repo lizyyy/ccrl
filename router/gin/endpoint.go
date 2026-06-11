@@ -135,7 +135,14 @@ func NewRequest(headersToSend []string) func(*gin.Context, []string) *proxy.Requ
 
 		for _, k := range headersToSend {
 			if k == requestParamsAsterisk {
-				headers = c.Request.Header
+				// copy the incoming header map instead of aliasing it, so the
+				// X-Forwarded-* headers added below do not mutate the original
+				// gin request (which would also race on a fan-out to several
+				// backends).
+				headers = make(map[string][]string, 3+len(c.Request.Header))
+				for name, vs := range c.Request.Header {
+					headers[name] = vs
+				}
 
 				break
 			}
