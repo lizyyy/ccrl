@@ -30,14 +30,16 @@ func (s testApp) Disk(names ...string) fs.Disk {
 	return s.disks[0]
 }
 
-func createFileService(t *testing.T) (*ms.FileService, *rr.Server) {
+func createFileService(t *testing.T, disks ...fs.Disk) (*ms.FileService, *rr.Server) {
 	sb := utils.Must(schema.NewBuilderFromDir(t.TempDir(), fs.SystemSchemaTypes...))
-	disks := utils.Must(rclonefs.NewFromConfig([]*fs.DiskConfig{{
-		Name:    "local_test",
-		Driver:  "local",
-		Root:    t.TempDir(),
-		BaseURL: "http://localhost:3000/files",
-	}}, t.TempDir()))
+	if len(disks) == 0 {
+		disks = utils.Must(rclonefs.NewFromConfig([]*fs.DiskConfig{{
+			Name:    "local_test",
+			Driver:  "local",
+			Root:    t.TempDir(),
+			BaseURL: "http://localhost:3000/files",
+		}}, t.TempDir()))
+	}
 
 	testApp := &testApp{sb: sb, disks: disks}
 	fileService := ms.New(testApp)
