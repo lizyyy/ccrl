@@ -133,6 +133,11 @@ OPTIONS
     Shorthand for "--formatter tap"
   * `-T`, `--timing`:
     Add timing information to tests
+  * `--test-name-prefix <prefix>`:
+    Prepend <prefix> to each test name in the output and reports
+    (tap, pretty, junit). Useful to disambiguate results across a CI
+    matrix (e.g. platform or shell version). Can also be set via
+    `$BATS_TEST_NAME_PREFIX`.
   * `-x`, `--trace`:
     Print test commands as they are executed (like `set -x`)
   * `--verbose-run`:
