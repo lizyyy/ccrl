@@ -786,3 +786,95 @@ func (a *App) GetAgentConfigMeta(customDirectory string) func(c *fiber.Ctx) erro
 		return c.JSON(configMeta)
 	}
 }
+
+// DryRunFiltersResponse is the JSON body returned by the filter dry-run debug
+// endpoint. It contains per-filter results and an overall verdict computed the
+// same way core/agent.filterJob evaluates the filter chain.
+type DryRunFiltersResponse struct {
+	AgentName   string                     `json:"agent_name"`
+	Message     string                     `json:"message"`
+	Results     []services.FilterDryRunResult `json:"results"`
+	OverallPass bool                       `json:"overall_pass"`
+	Summary     string                     `json:"summary"`
+}
+
+// DryRunFilters handles POST /api/agent/:name/filters/dry-run.
+// It constructs each configured filter from the agent's stored config, runs (or
+// validates) it against the provided sample message, and returns a detailed
+// per-filter report. No connectors, agent jobs, or external sends are triggered.
+func (a *App) DryRunFilters(pool *state.AgentPool) func(c *fiber.Ctx) error {
+	return func(c *fiber.Ctx) error {
+		agentName := c.Params("name")
+
+		agentConfig := pool.GetConfig(agentName)
+		if agentConfig == nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+				"error": fmt.Sprintf("agent %q not found", agentName),
+			})
+		}
+
+		var payload struct {
+			Message string `json:"message"`
+		}
+		if err := c.BodyParser(&payload); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "invalid request body: " + err.Error(),
+			})
+		}
+		if strings.TrimSpace(payload.Message) == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "message cannot be empty",
+			})
+		}
+
+		results := services.DryRunFilters(agentConfig, payload.Message)
+
+		// Compute overall verdict using the same semantics as
+		// core/agent.filterJob: every non-trigger filter must pass AND, if any
+		// trigger filters exist, at least one of them must pass.
+		hasTriggers := false
+		triggerPassed := false
+		allNonTriggersPass := true
+		for _, r := range results {
+			if r.Error != "" {
+				// A filter that failed to construct or evaluate is treated as
+				// non-passing for the overall verdict.
+				if r.IsTrigger {
+					hasTriggers = true
+				} else {
+					allNonTriggersPass = false
+				}
+				continue
+			}
+			if r.IsTrigger {
+				hasTriggers = true
+				if r.Pass {
+					triggerPassed = true
+				}
+			} else if !r.Pass {
+				allNonTriggersPass = false
+			}
+		}
+		overallPass := allNonTriggersPass && (!hasTriggers || triggerPassed)
+
+		summary := fmt.Sprintf("%d filter(s) evaluated", len(results))
+		if hasTriggers {
+			if triggerPassed {
+				summary += "; trigger matched"
+			} else {
+				summary += "; no trigger matched"
+			}
+		}
+		if !allNonTriggersPass {
+			summary += "; at least one non-trigger filter blocked"
+		}
+
+		return c.JSON(DryRunFiltersResponse{
+			AgentName:   agentName,
+			Message:     payload.Message,
+			Results:     results,
+			OverallPass: overallPass,
+			Summary:     summary,
+		})
+	}
+}

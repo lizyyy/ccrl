@@ -86,6 +86,10 @@ func (app *App) registerRoutes(pool *state.AgentPool, webapp *fiber.App) {
 	webapp.Get("/api/agent/:name/config", app.GetAgentConfig(pool))
 	webapp.Put("/api/agent/:name/config", app.UpdateAgentConfig(pool))
 
+	// Debug endpoint: dry-run all filters configured on an agent against a sample
+	// message without triggering connectors, agent jobs, or external sends.
+	webapp.Post("/api/agent/:name/filters/dry-run", app.DryRunFilters(pool))
+
 	// Metadata endpoint for agent configuration fields
 	webapp.Get("/api/agent/config/metadata", app.GetAgentConfigMeta(app.config.CustomActionsDir))
 

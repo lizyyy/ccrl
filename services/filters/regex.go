@@ -41,7 +41,10 @@ func NewRegexFilter(configJSON string) (*RegexFilter, error) {
 	}, nil
 }
 
-func (f *RegexFilter) Name() string { return f.name }
+func (f *RegexFilter) Name() string            { return f.name }
+func (f *RegexFilter) Pattern() string          { return f.pattern.String() }
+func (f *RegexFilter) AllowOnMatch() bool       { return f.allowOnMatch }
+func (f *RegexFilter) MatchString(s string) bool { return f.pattern.MatchString(s) }
 func (f *RegexFilter) Apply(job *types.Job) (bool, error) {
 	input := extractInputFromJob(job)
 	if f.pattern.MatchString(input) {
