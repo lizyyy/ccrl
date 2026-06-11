@@ -65,4 +65,27 @@ public class FileSourceTableInfoTest {
         );
     }
 
+    @Test
+    public void testErrorHandleStrategyDefault() throws Exception {
+        AbstractTableInfo tableInfo = parser.getTableInfo(
+            "Test",
+            "id int, name string",
+            props
+        );
+        FileSourceTableInfo fileSourceTableInfo = (FileSourceTableInfo) tableInfo;
+        Assert.assertEquals("skip", fileSourceTableInfo.getErrorHandleStrategy());
+    }
+
+    @Test
+    public void testErrorHandleStrategyFail() throws Exception {
+        props.put("errorhandlestrategy", "fail");
+        AbstractTableInfo tableInfo = parser.getTableInfo(
+            "Test",
+            "id int, name string",
+            props
+        );
+        FileSourceTableInfo fileSourceTableInfo = (FileSourceTableInfo) tableInfo;
+        Assert.assertEquals("fail", fileSourceTableInfo.getErrorHandleStrategy());
+    }
+
 }

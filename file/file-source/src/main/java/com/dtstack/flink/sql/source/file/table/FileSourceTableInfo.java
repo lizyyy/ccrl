@@ -60,6 +60,11 @@ public class FileSourceTableInfo extends AbstractSourceTableInfo {
 
     private int fromLine;
 
+    /**
+     * 坏行处理策略：skip-跳过并计数（默认），fail-立即失败
+     */
+    private String errorHandleStrategy;
+
     /*-------------------------------------------------------------*/
 
     public String getFileName() {
@@ -108,6 +113,14 @@ public class FileSourceTableInfo extends AbstractSourceTableInfo {
 
     public void setFromLine(int fromLine) {
         this.fromLine = fromLine;
+    }
+
+    public String getErrorHandleStrategy() {
+        return errorHandleStrategy;
+    }
+
+    public void setErrorHandleStrategy(String errorHandleStrategy) {
+        this.errorHandleStrategy = errorHandleStrategy;
     }
 
     @SuppressWarnings("unchecked")

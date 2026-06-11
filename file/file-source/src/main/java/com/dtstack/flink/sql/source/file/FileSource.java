@@ -83,6 +83,8 @@ public class FileSource extends AbstractRichFunction implements IStreamSourceGen
 
     private int fromLine;
 
+    private String errorHandleStrategy;
+
     protected transient Counter errorCounter;
 
     /**
@@ -131,6 +133,9 @@ public class FileSource extends AbstractRichFunction implements IStreamSourceGen
 
         fromLine = tableInfo.getFromLine();
         LOG.info("Read from line: " + fromLine);
+
+        errorHandleStrategy = tableInfo.getErrorHandleStrategy();
+        LOG.info("Error handle strategy: " + errorHandleStrategy);
     }
 
     /**
@@ -225,6 +230,9 @@ public class FileSource extends AbstractRichFunction implements IStreamSourceGen
                         numInResolveRecord.inc();
                     }
                 } catch (IOException e) {
+                    if (FileSourceConstant.ERROR_HANDLE_STRATEGY_FAIL.equalsIgnoreCase(errorHandleStrategy)) {
+                        throw new RuntimeException("Deserialize error! Record: " + line, e);
+                    }
                     if (errorCounter.getCount() % 1000 == 0) {
                         LOG.error("Deserialize error! Record: " + line);
                         LOG.error("Cause: " + ExceptionTrace.traceOriginalCause(e));

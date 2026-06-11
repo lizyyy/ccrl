@@ -17,6 +17,7 @@ CREATE TABLE tableName(
     quoteCharacter = '"',
     escapeCharacter = '\\',
     ignoreParseErrors = 'true',
+    errorHandleStrategy = 'skip',
     hdfsSite = 'xxx/hdfs-site.xml',
     coreSite = 'xxx/core-site.xml',
     hdfsUser = 'root',
@@ -48,6 +49,7 @@ CREATE TABLE tableName(
 |filePath|无|是|文件绝对路径|
 |location|local|是|文件存储介质，仅支持HDFS、Local|
 |charsetName|UTF-8|否|文件编码格式|
+|errorHandleStrategy|skip|否|坏行处理策略。skip：跳过坏行并计入脏数据计数器继续执行；fail：遇到坏行时立即让任务失败|
 
 ### 4.1 Csv 参数设置
 

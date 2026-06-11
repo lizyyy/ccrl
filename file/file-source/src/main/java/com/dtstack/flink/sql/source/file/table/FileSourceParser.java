@@ -43,6 +43,7 @@ public class FileSourceParser extends AbstractSourceParser {
         tableInfo.setFilePath(MathUtil.getString(props.getOrDefault(FileSourceConstant.FILE_PATH_KEY.toLowerCase(), FileSourceConstant.DEFAULT_PATH)));
         tableInfo.setCharsetName(MathUtil.getString(props.getOrDefault(FileSourceConstant.CHARSET_NAME_KEY.toLowerCase(), FileSourceConstant.DEFAULT_CHARSET)));
         tableInfo.setFromLine(MathUtil.getIntegerVal(props.getOrDefault(FileSourceConstant.FROM_LINE_KEY.toLowerCase(), 1)));
+        tableInfo.setErrorHandleStrategy(MathUtil.getString(props.getOrDefault(FileSourceConstant.ERROR_HANDLE_STRATEGY_KEY.toLowerCase(), FileSourceConstant.DEFAULT_ERROR_HANDLE_STRATEGY)));
 
         tableInfo.check();
 

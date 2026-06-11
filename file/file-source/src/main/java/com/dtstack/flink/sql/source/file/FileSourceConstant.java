@@ -50,6 +50,14 @@ public class FileSourceConstant {
 
     public static final String FROM_LINE_KEY = "fromLine";
 
+    public static final String ERROR_HANDLE_STRATEGY_KEY = "errorHandleStrategy";
+
+    public static final String ERROR_HANDLE_STRATEGY_SKIP = "skip";
+
+    public static final String ERROR_HANDLE_STRATEGY_FAIL = "fail";
+
+    public static final String DEFAULT_ERROR_HANDLE_STRATEGY = ERROR_HANDLE_STRATEGY_SKIP;
+
     public static final Character DEFAULT_DELIMITER = ',';
 
     public static final String DEFAULT_FILE_FORMAT = "csv";
