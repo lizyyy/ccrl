@@ -56,6 +56,7 @@ func (s *dtmServer) PrepareWorkflow(ctx context.Context, in *pb.DtmRequest) (*pb
 			Gid:            trans.Gid,
 			Status:         trans.Status,
 			RollbackReason: trans.RollbackReason,
+			Result:         trans.Result,
 		},
 		Progresses: []*pb.DtmProgress{},
 	}

@@ -94,6 +94,17 @@ func (wf *Workflow) initRestyClient() {
 	wf.restyClient.GetClient().Transport = newRoundTripper(old, wf)
 }
 
+func decodeWorkflowResult(result string) ([]byte, error) {
+	if result == "" {
+		return nil, nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(result)
+	if err != nil {
+		return nil, fmt.Errorf("corrupted workflow result data: %w", err)
+	}
+	return decoded, nil
+}
+
 func (wf *Workflow) process(handler WfFunc2, data []byte) (res []byte, err error) {
 	reply, err2 := wf.getProgress()
 	if err2 != nil {
@@ -102,7 +113,8 @@ func (wf *Workflow) process(handler WfFunc2, data []byte) (res []byte, err error
 
 	status := reply.Transaction.Status
 	if status == dtmcli.StatusSucceed {
-		return base64.StdEncoding.DecodeString(reply.Transaction.Result)
+		decoded, err := decodeWorkflowResult(reply.Transaction.Result)
+		return decoded, err
 	} else if status == dtmcli.StatusFailed {
 		return nil, dtmcli.ErrorMessage2Error(reply.Transaction.RollbackReason, dtmcli.ErrFailure)
 	}
