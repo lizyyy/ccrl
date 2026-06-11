@@ -843,10 +843,19 @@ where specified.
 
 ``stopasgroup``
 
-  If true, the flag causes supervisor to send the stop signal to the
-  whole process group and implies ``killasgroup`` is true.  This is useful
-  for programs, such as Flask in debug mode, that do not propagate
-  stop signals to their children, leaving them orphaned.
+  If true, the stop signal (see ``stopsignal``) is sent to the whole
+  process group instead of only the child process itself.  This
+  controls the *first phase* of shutdown: the graceful stop attempt
+  that happens before ``stopwaitsecs`` expires.
+
+  Setting ``stopasgroup=true`` implicitly forces ``killasgroup=true``
+  (it defaults to the value of ``stopasgroup`` when not set
+  explicitly).  Setting ``stopasgroup=true`` and ``killasgroup=false``
+  is a configuration error and will prevent the process from being
+  loaded.
+
+  This is useful for programs, such as Flask in debug mode, that do
+  not propagate stop signals to their children, leaving them orphaned.
 
   *Default*: false
 
@@ -856,12 +865,72 @@ where specified.
 
 ``killasgroup``
 
-  If true, when resorting to send SIGKILL to the program to terminate
-  it send it to its whole process group instead, taking care of its
-  children as well, useful e.g with Python programs using
-  :mod:`multiprocessing`.
+  If true, when :program:`supervisord` resorts to sending ``SIGKILL``
+  to terminate a process that did not exit within ``stopwaitsecs``
+  seconds, it sends the signal to the whole process group instead of
+  only the child process.  This controls the *second phase* of
+  shutdown: the forced kill after the graceful stop times out.
 
-  *Default*: false
+  Unlike ``stopasgroup``, this option can be set to ``true``
+  independently — for example, when only the fallback ``SIGKILL``
+  needs to reach the entire tree but the initial stop signal should
+  target the leader process alone.  However, setting
+  ``stopasgroup=true`` and ``killasgroup=false`` is not allowed (see
+  ``stopasgroup`` above).
+
+  Useful e.g. with Python programs using :mod:`multiprocessing`.
+
+  .. note::
+
+    **How the two options work together at shutdown**
+
+    Supervisor stops a process in two phases:
+
+    1. *Phase 1 — graceful stop*: send ``stopsignal`` (default
+       ``TERM``).  If ``stopasgroup=true``, the signal goes to the
+       whole process group (``kill(-pid, sig)``); otherwise it goes
+       only to the child process.
+
+    2. *Phase 2 — forced kill*: if the process is still running after
+       ``stopwaitsecs`` seconds, send ``SIGKILL``.  If
+       ``killasgroup=true``, the ``SIGKILL`` goes to the whole
+       process group; otherwise only to the child process.
+
+    **Valid combinations:**
+
+    +-----------------+-----------------+----------------------------------+
+    | ``stopasgroup`` | ``killasgroup`` | Behavior                         |
+    +=================+=================+==================================+
+    | false (default) | false (default) | Both signals target the child    |
+    |                 |                 | process only.                    |
+    +-----------------+-----------------+----------------------------------+
+    | false           | true            | Stop signal targets the child    |
+    |                 |                 | only; ``SIGKILL`` targets the    |
+    |                 |                 | whole group.                     |
+    +-----------------+-----------------+----------------------------------+
+    | true            | true (implied)  | Both signals target the whole    |
+    |                 |                 | process group.                   |
+    +-----------------+-----------------+----------------------------------+
+    | true            | false           | **Invalid** — raises a           |
+    |                 |                 | configuration error.             |
+    +-----------------+-----------------+----------------------------------+
+
+    **Example** — a wrapper script (e.g. ``run_app.sh``) that spawns
+    child processes:
+
+    .. code-block:: ini
+
+       ; Wrapper that spawns children: ensure the whole process tree
+       ; is stopped and killed cleanly.
+       [program:myapp]
+       command=/usr/local/bin/run_app.sh
+       stopasgroup=true       ; phase 1: send TERM to the whole group
+       killasgroup=true       ; phase 2: send KILL to the whole group (implied by stopasgroup)
+       stopsignal=TERM
+       stopwaitsecs=15        ; give children time to finish before SIGKILL
+
+  *Default*: false (but defaults to the value of ``stopasgroup`` when
+  not set explicitly)
 
   *Required*:  No.
 
