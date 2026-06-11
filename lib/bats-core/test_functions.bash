@@ -307,10 +307,11 @@ bats_pipe() { # [-N] [--] command0 [ \| command1 [ \| command2 [...]]]
   return "$result_status"
 }
 
-run() { # [!|-N] [--keep-empty-lines] [--separate-stderr] [--] <command to run...>
+run() { # [!|-N] [--keep-empty-lines] [--separate-stderr] [--output-limit <bytes>] [--] <command to run...>
   local expected_rc=
   local keep_empty_lines=
   local output_case=merged
+  local output_limit=
   local has_flags=
   # parse options starting with -
   while [[ $# -gt 0 ]] && [[ $1 == -* || $1 == '!' ]]; do
@@ -335,6 +336,13 @@ run() { # [!|-N] [--keep-empty-lines] [--separate-stderr] [--] <command to run..
     --separate-stderr)
       output_case="separate"
       ;;
+    --output-limit)
+      shift
+      output_limit="$1"
+      ;;
+    --output-limit=*)
+      output_limit="${1#--output-limit=}"
+      ;;
     --)
       shift # eat the -- before breaking away
       break
@@ -346,6 +354,13 @@ run() { # [!|-N] [--keep-empty-lines] [--separate-stderr] [--] <command to run..
     esac
     shift
   done
+
+  if [[ -n "$output_limit" ]]; then
+    if [[ ! "$output_limit" =~ ^[0-9]+$ ]]; then
+      printf "Usage error: run: '--output-limit' requires a non-negative integer (got: %s)\n" "$output_limit" >&2
+      return 1
+    fi
+  fi
 
   local saved_traps
   saved_traps=$(trap -p INT ERR DEBUG)
@@ -400,11 +415,26 @@ run() { # [!|-N] [--keep-empty-lines] [--separate-stderr] [--] <command to run..
     status=$?
   fi
 
+  if [[ -n "$output_limit" ]]; then
+    local bats_output_actual_size=${#output}
+    if [[ $bats_output_actual_size -gt $output_limit ]]; then
+      output="${output:0:$output_limit}"
+      output+=$'\n'"[output truncated: limit was ${output_limit} bytes, actual output was ${bats_output_actual_size} bytes]"
+    fi
+  fi
+
   bats_separate_lines lines output
 
   if [[ "$output_case" == separate ]]; then
     # shellcheck disable=SC2034
     read -d '' -r stderr <"$bats_run_separate_stderr_file" || true
+    if [[ -n "$output_limit" ]]; then
+      local bats_stderr_actual_size=${#stderr}
+      if [[ $bats_stderr_actual_size -gt $output_limit ]]; then
+        stderr="${stderr:0:$output_limit}"
+        stderr+=$'\n'"[stderr truncated: limit was ${output_limit} bytes, actual output was ${bats_stderr_actual_size} bytes]"
+      fi
+    fi
     bats_separate_lines stderr_lines stderr
   else
     unset stderr stderr_lines
