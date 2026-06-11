@@ -335,3 +335,50 @@ class TestCustomCorsMiddleware:
         )
 
         assert res.headers['Access-Control-Allow-Private-Network'] == 'true'
+
+    def test_enabled_cors_private_network_custom_options_no_allow(
+        self, make_cors_client
+    ):
+        # NOTE: A custom OPTIONS responder that does not set an Allow header
+        #   signals that the preflight must be denied. In that case no CORS
+        #   headers should remain on the response -- including the
+        #   Access-Control-Allow-Private-Network header.
+        client = make_cors_client(falcon.CORSMiddleware(allow_private_network=True))
+        client.app.add_route('/', CORSOptionsResource())
+
+        res = client.simulate_options(
+            '/',
+            headers=(
+                ('Origin', 'localhost'),
+                ('Access-Control-Request-Method', 'GET'),
+                ('Access-Control-Request-Private-Network', 'true'),
+            ),
+        )
+
+        assert 'Access-Control-Allow-Private-Network' not in res.headers
+        assert 'Access-Control-Allow-Methods' not in res.headers
+        assert 'Access-Control-Allow-Headers' not in res.headers
+        assert 'Access-Control-Max-Age' not in res.headers
+        assert 'Access-Control-Allow-Origin' not in res.headers
+
+    def test_enabled_cors_private_network_disallowed_origin(self, make_cors_client):
+        # NOTE: When the request origin is not allowed, the middleware must not
+        #   emit any CORS headers, including the private network header.
+        client = make_cors_client(
+            falcon.CORSMiddleware(
+                allow_origins='allowed.example.com', allow_private_network=True
+            )
+        )
+        client.app.add_route('/', CORSHeaderResource())
+
+        res = client.simulate_options(
+            '/',
+            headers=(
+                ('Origin', 'denied.example.com'),
+                ('Access-Control-Request-Method', 'GET'),
+                ('Access-Control-Request-Private-Network', 'true'),
+            ),
+        )
+
+        assert 'Access-Control-Allow-Private-Network' not in res.headers
+        assert 'Access-Control-Allow-Origin' not in res.headers

@@ -162,10 +162,14 @@ class CORSMiddleware(UniversalMiddlewareWithProcessResponse[_AReqT, _ARespT]):
                 resp.set_header('Access-Control-Allow-Headers', allow_headers)
                 resp.set_header('Access-Control-Max-Age', '86400')  # 24 hours
 
-            if self.allow_private_network and (
-                req.get_header('Access-Control-Request-Private-Network') == 'true'
-            ):
-                resp.set_header('Access-Control-Allow-Private-Network', 'true')
+                # NOTE: Only advertise private network access when the preflight
+                #   is actually accepted. If the preflight is denied (no Allow
+                #   header), every other CORS header is stripped above, so the
+                #   PNA header must not be left behind either.
+                if self.allow_private_network and (
+                    req.get_header('Access-Control-Request-Private-Network') == 'true'
+                ):
+                    resp.set_header('Access-Control-Allow-Private-Network', 'true')
 
     async def process_response_async(
         self,
