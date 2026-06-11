@@ -374,6 +374,59 @@ test("Prerelease branches", (t) => {
   );
 });
 
+test("Maintenance branches - sort multi-digit version branches numerically", (t) => {
+  const maintenance = [
+    { name: "2.x", tags: toTags(["2.0.0", "2.1.0"]) },
+    { name: "10.x", tags: toTags(["2.0.0", "2.1.0", "10.0.0", "10.1.0", "10.2.0"]) },
+    { name: "10.1.x", tags: toTags(["2.0.0", "2.1.0", "10.0.0", "10.1.0"]) },
+  ];
+  const release = [
+    {
+      name: "master",
+      tags: toTags(["2.0.0", "2.1.0", "10.0.0", "10.1.0", "10.2.0", "11.0.0"]),
+    },
+  ];
+
+  t.deepEqual(
+    normalize
+      .maintenance({ maintenance, release })
+      .map(({ type, name, range, accept, channel, mergeRange }) => ({
+        type,
+        name,
+        range,
+        accept,
+        channel,
+        mergeRange,
+      })),
+    [
+      {
+        type: "maintenance",
+        name: "2.x",
+        range: ">=2.1.0 <3.0.0",
+        accept: ["patch", "minor"],
+        channel: "2.x",
+        mergeRange: ">=2.0.0 <3.0.0",
+      },
+      {
+        type: "maintenance",
+        name: "10.1.x",
+        range: ">=10.1.0 <10.2.0",
+        accept: ["patch"],
+        channel: "10.1.x",
+        mergeRange: ">=10.1.0 <10.2.0",
+      },
+      {
+        type: "maintenance",
+        name: "10.x",
+        range: ">=10.2.0 <11.0.0",
+        accept: ["patch", "minor"],
+        channel: "10.x",
+        mergeRange: ">=10.2.0 <11.0.0",
+      },
+    ]
+  );
+});
+
 test('Allow to set channel to "false" to prevent default', (t) => {
   const maintenance = [{ name: "1.x", channel: false, tags: [] }];
   const release = [
