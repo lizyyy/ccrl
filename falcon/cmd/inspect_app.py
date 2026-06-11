@@ -24,8 +24,6 @@ from falcon.inspect import inspect_app
 from falcon.inspect import inspect_routes
 from falcon.inspect import StringVisitor
 
-sys.path.append(os.getcwd())
-
 
 def make_parser():
     """Create the parser or the application."""
@@ -64,23 +62,38 @@ def load_app(parser, args):
         parser.error(
             'The app_module must include a colon between the module and instance'
         )
-    try:
-        app = getattr(importlib.import_module(module), instance)
-    except AttributeError:
-        parser.error('{!r} not found in module {!r}'.format(instance, module))
 
-    if not isinstance(app, falcon.App):
-        if callable(app):
-            app = app()
-            if not isinstance(app, falcon.App):
+    # NOTE(falcon): Resolve the module relative to the directory the command is
+    #   actually invoked from, and make sure that directory shadows any
+    #   installed package of the same name. Doing this here (rather than once at
+    #   import time) keeps resolution correct even when the current working
+    #   directory differs from the one that was active when this module was
+    #   first imported. The original sys.path is restored afterwards so that
+    #   importing the CLI does not permanently mutate it.
+    saved_path = list(sys.path)
+    sys.path.insert(0, os.getcwd())
+    try:
+        try:
+            app = getattr(importlib.import_module(module), instance)
+        except AttributeError:
+            parser.error('{!r} not found in module {!r}'.format(instance, module))
+
+        if not isinstance(app, falcon.App):
+            if callable(app):
+                app = app()
+                if not isinstance(app, falcon.App):
+                    parser.error(
+                        '{} did not return a falcon.App instance'.format(
+                            args.app_module
+                        )
+                    )
+            else:
                 parser.error(
-                    '{} did not return a falcon.App instance'.format(args.app_module)
+                    'The instance must be of falcon.App or be '
+                    'a callable without args that returns falcon.App'
                 )
-        else:
-            parser.error(
-                'The instance must be of falcon.App or be '
-                'a callable without args that returns falcon.App'
-            )
+    finally:
+        sys.path[:] = saved_path
     return app
 
 

@@ -148,6 +148,49 @@ class TestLoadApp:
         with pytest.raises(SystemExit):
             inspect_app.load_app(parser, args)
 
+    def test_load_app_across_working_directories(self, tmp_path, monkeypatch):
+        # Regression test: when falcon-inspect-app is invoked from a directory
+        # other than the one that was current when this CLI module was first
+        # imported, the ``module:app`` target must still be resolved relative to
+        # the *current* working directory. In addition, a module living in that
+        # directory must take precedence over an installed module of the same
+        # name (previously ``sys.path.append(os.getcwd())`` placed the cwd last,
+        # so a same-named module earlier on sys.path would shadow it).
+        module_name = 'falcon_inspect_app_regression'
+
+        # A decoy module of the same name, placed earlier on sys.path to
+        # emulate an unrelated installed package. With the old behaviour this
+        # decoy would win and load_app would fail.
+        decoy_dir = tmp_path / 'decoy'
+        decoy_dir.mkdir()
+        (decoy_dir / f'{module_name}.py').write_text('app = object()\n')
+        monkeypatch.syspath_prepend(str(decoy_dir))
+
+        # The real application, discoverable only via the current working dir.
+        app_dir = tmp_path / 'app_dir'
+        app_dir.mkdir()
+        (app_dir / f'{module_name}.py').write_text(
+            'import falcon\n'
+            'class _Resource:\n'
+            '    def on_get(self, req, resp):\n'
+            '        pass\n'
+            'app = falcon.App()\n'
+            "app.add_route('/regression', _Resource())\n"
+        )
+        monkeypatch.chdir(app_dir)
+        monkeypatch.delitem(sys.modules, module_name, raising=False)
+
+        parser = inspect_app.make_parser()
+        args = Namespace(
+            app_module=f'{module_name}:app', route_only=False, verbose=False
+        )
+        try:
+            app = inspect_app.load_app(parser, args)
+            assert isinstance(app, App)
+            assert app._router.find('/regression') is not None
+        finally:
+            sys.modules.pop(module_name, None)
+
 
 @pytest.mark.skipif(sys.version_info < (3, 6), reason='dict order is not stable')
 @pytest.mark.parametrize('verbose', (True, False), ids=['verbose', 'not-verbose'])
