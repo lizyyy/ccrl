@@ -25,8 +25,9 @@ Bats is most useful when testing software written in Bash, but you can use it to
 %setup -q -n %{repo}-%{version}
 
 %install
-mkdir -p ${RPM_BUILD_ROOT}%{_prefix} ${RPM_BUILD_ROOT}%{_libexecdir} ${RPM_BUILD_ROOT}%{_mandir}
-./install.sh ${RPM_BUILD_ROOT}%{_prefix}
+# Stage into the RPM build root via DESTDIR; install.sh creates the directory
+# tree and the installed bin/bats still resolves the final %{_prefix} at runtime.
+DESTDIR=${RPM_BUILD_ROOT} ./install.sh %{_prefix}
 
 %clean
 rm -rf $RPM_BUILD_ROOT

@@ -64,6 +64,15 @@ install Bats into ``/usr/local``\ ,
 **Note:** You may need to run ``install.sh`` with ``sudo`` if you do not have
 permission to write to the installation prefix.
 
+**Note for package maintainers:** ``install.sh`` honors the ``DESTDIR``
+environment variable so the installation can be staged into a packaging
+directory. Files are written to ``$DESTDIR<prefix>``, while the generated
+``bin/bats`` still resolves its paths relative to the final ``<prefix>`` at
+runtime (``DESTDIR`` is never baked into the installed files). For example, to
+stage an install for ``/usr/local`` under ``/tmp/stage``::
+
+   $ DESTDIR=/tmp/stage ./install.sh /usr/local
+
 Windows: Installing Bats from source via Git Bash
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

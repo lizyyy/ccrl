@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog][kac] and this project adheres to
 
 * `--errexit` flag to enable errexit (set -e) behavior for commands run in `run` (#1118)
 * pretty formatter: add non-interactive, color-only mode for CI environments (#1191)
+* `install.sh` now honors the `DESTDIR` environment variable to stage installations into a packaging directory, while the generated `bin/bats` keeps resolving paths relative to the final prefix at runtime
 
 ### Fixed
 

@@ -147,6 +147,44 @@ setup() {
   [ "${output%% *}" == 'Bats' ]
 }
 
+@test "install.sh honors DESTDIR for staged (packaging) installation" {
+  local stage="$BATS_TEST_TMPDIR/stage"
+  local prefix="/usr/local"
+  local staged="$stage$prefix"
+
+  DESTDIR="$stage" run "$PATH_TO_INSTALL_SHELL" "$prefix" "$BATS_LIBDIR"
+  [ "$status" -eq 0 ]
+  [ "$output" == "Installed Bats to $staged/bin/bats (staged for prefix $prefix/bin/bats)" ]
+
+  # Files are installed under $DESTDIR<prefix> ...
+  [ -x "$staged/bin/bats" ]
+  [ -x "$staged/$BATS_LIBDIR/bats-core/test_functions.bash" ]
+  [ -x "$staged/libexec/bats-core/bats" ]
+  [ -f "$staged/share/man/man1/bats.1" ]
+  [ -f "$staged/share/man/man7/bats.7" ]
+
+  # ... but DESTDIR must NOT leak into the installed bats: at runtime it has to
+  # resolve the final <prefix> relative to its own location, not the staging dir.
+  run grep -F -- "$stage" "$staged/bin/bats"
+  [ "$status" -ne 0 ]
+
+  # The staged bats still runs because it self-locates relative to its own path.
+  reentrant_run "$staged/bin/bats" -v
+  [ "$status" -eq 0 ]
+  [ "${output%% *}" == 'Bats' ]
+}
+
+@test "install.sh handles a trailing slash in DESTDIR" {
+  local stage="$BATS_TEST_TMPDIR/stage"
+  local prefix="/usr/local"
+
+  DESTDIR="$stage/" run "$PATH_TO_INSTALL_SHELL" "$prefix" "$BATS_LIBDIR"
+  [ "$status" -eq 0 ]
+  # The trailing slash is normalized: no doubled slash in the reported path.
+  [ "$output" == "Installed Bats to $stage$prefix/bin/bats (staged for prefix $prefix/bin/bats)" ]
+  [ -x "$stage$prefix/bin/bats" ]
+}
+
 teardown() {
   rm -rf "$INSTALL_DIR"
 }
