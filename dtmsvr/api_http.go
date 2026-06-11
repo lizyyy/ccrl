@@ -19,6 +19,32 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
+// parsePositiveInt safely parses s as a positive integer.
+// Returns defaultVal if s is not a valid integer or is <= 0.
+func parsePositiveInt(s string, defaultVal int) int {
+	if s == "" {
+		return defaultVal
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil || v <= 0 {
+		return defaultVal
+	}
+	return v
+}
+
+// parseNonNegInt safely parses s as a non-negative integer.
+// Returns defaultVal if s is not a valid integer or is < 0.
+func parseNonNegInt(s string, defaultVal int) int {
+	if s == "" {
+		return defaultVal
+	}
+	v, err := strconv.Atoi(s)
+	if err != nil || v < 0 {
+		return defaultVal
+	}
+	return v
+}
+
 func addRoute(engine *gin.Engine) {
 	engine.GET("/api/dtmsvr/version", dtmutil.WrapHandler2(func(c *gin.Context) interface{} {
 		return gin.H{"version": Version}
@@ -108,7 +134,7 @@ func prepareWorkflow(c *gin.Context) interface{} {
 func all(c *gin.Context) interface{} {
 	gid := c.Query("gid")
 	position := c.Query("position")
-	sLimit := dtmimp.OrString(c.Query("limit"), "100")
+	limit := parsePositiveInt(c.Query("limit"), 100)
 
 	var globals interface{}
 	if len(gid) > 0 {
@@ -123,7 +149,7 @@ func all(c *gin.Context) interface{} {
 			CreateTimeStart: stringTotime(c.Query("createTimeStart")),
 			CreateTimeEnd:   stringTotime(c.Query("createTimeEnd")),
 		}
-		globals = GetStore().ScanTransGlobalStores(&position, int64(dtmimp.MustAtoi(sLimit)), condition)
+		globals = GetStore().ScanTransGlobalStores(&position, int64(limit), condition)
 	}
 	return map[string]interface{}{"transactions": globals, "next_position": position}
 }
@@ -132,16 +158,21 @@ func stringTotime(timeStr string) time.Time {
 	if timeStr == "" {
 		return time.Time{}
 	}
-	return time.Unix(int64(dtmimp.MustAtoi(timeStr))/1000, 0)
+	v, err := strconv.ParseInt(timeStr, 10, 64)
+	if err != nil || v < 0 {
+		return time.Time{}
+	}
+	return time.Unix(v/1000, 0)
 }
 
 // unfinished transactions need to be retried as soon as possible after business downtime is recovered
 func resetCronTime(c *gin.Context) interface{} {
-	sTimeoutSecond := dtmimp.OrString(c.Query("timeout"), strconv.FormatInt(3*conf.TimeoutToFail, 10))
-	sLimit := dtmimp.OrString(c.Query("limit"), "100")
-	timeout := time.Duration(dtmimp.MustAtoi(sTimeoutSecond)) * time.Second
+	defaultTimeout := int(3 * conf.TimeoutToFail)
+	timeoutSecond := parseNonNegInt(c.Query("timeout"), defaultTimeout)
+	limit := parsePositiveInt(c.Query("limit"), 100)
+	timeout := time.Duration(timeoutSecond) * time.Second
 
-	succeedCount, hasRemaining, err := GetStore().ResetCronTime(timeout, int64(dtmimp.MustAtoi(sLimit)))
+	succeedCount, hasRemaining, err := GetStore().ResetCronTime(timeout, int64(limit))
 	if err != nil {
 		return err
 	}
@@ -151,8 +182,8 @@ func resetCronTime(c *gin.Context) interface{} {
 func scanKV(c *gin.Context) interface{} {
 	cat := c.DefaultQuery("cat", "")
 	position := c.Query("position")
-	sLimit := dtmimp.OrString(c.Query("limit"), "100")
-	kv := GetStore().ScanKV(cat, &position, int64(dtmimp.MustAtoi(sLimit)))
+	limit := parsePositiveInt(c.Query("limit"), 100)
+	kv := GetStore().ScanKV(cat, &position, int64(limit))
 	return map[string]interface{}{"kv": kv, "next_position": position}
 }
 
