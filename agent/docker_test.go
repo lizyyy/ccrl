@@ -242,6 +242,84 @@ func TestGetPodmanContainerHealth(t *testing.T) {
 	assert.Equal(t, container.DockerHealthHealthy, health)
 }
 
+func TestGetPodmanContainerHealthBackoffOnFailure(t *testing.T) {
+	requestCount := 0
+	dm := &dockerManager{
+		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			requestCount++
+			return nil, fmt.Errorf("connection refused")
+		})},
+	}
+
+	// First call should hit the endpoint and trigger backoff.
+	_, err := dm.getPodmanContainerHealth("0123456789ab")
+	require.Error(t, err)
+	assert.Equal(t, 1, requestCount)
+	assert.False(t, dm.podmanInspectBackoffUntil.IsZero(), "backoff should be set after failure")
+
+	// Second call should be skipped (no additional HTTP request).
+	_, err = dm.getPodmanContainerHealth("0123456789ab")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "backoff")
+	assert.Equal(t, 1, requestCount, "no new request should be made during backoff")
+}
+
+func TestGetPodmanContainerHealthBackoffClearedOnSuccess(t *testing.T) {
+	dm := &dockerManager{
+		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Status:     "200 OK",
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"State":{"Health":{"Status":"healthy"}}}`)),
+				Request:    req,
+			}, nil
+		})},
+		// Simulate an active backoff from a prior failure.
+		podmanInspectBackoffUntil: time.Now().Add(-1 * time.Second),
+	}
+
+	// Backoff has expired; call should succeed and clear the backoff.
+	health, err := dm.getPodmanContainerHealth("0123456789ab")
+	require.NoError(t, err)
+	assert.Equal(t, container.DockerHealthHealthy, health)
+	assert.True(t, dm.podmanInspectBackoffUntil.IsZero(), "backoff should be cleared after success")
+}
+
+func TestGetPodmanContainerHealthBackoffExpiresAndRetries(t *testing.T) {
+	callCount := 0
+	dm := &dockerManager{
+		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			callCount++
+			if callCount == 1 {
+				return nil, fmt.Errorf("connection refused")
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Status:     "200 OK",
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(`{"State":{"Health":{"Status":"unhealthy"}}}`)),
+				Request:    req,
+			}, nil
+		})},
+	}
+
+	// First call fails and activates backoff.
+	_, err := dm.getPodmanContainerHealth("0123456789ab")
+	require.Error(t, err)
+	assert.Equal(t, 1, callCount)
+
+	// Manually expire the backoff to simulate time passing.
+	dm.podmanInspectBackoffUntil = time.Now().Add(-1 * time.Second)
+
+	// Next call should reach the endpoint and succeed.
+	health, err := dm.getPodmanContainerHealth("0123456789ab")
+	require.NoError(t, err)
+	assert.Equal(t, 2, callCount, "should retry after backoff expires")
+	assert.Equal(t, container.DockerHealthUnhealthy, health)
+	assert.True(t, dm.podmanInspectBackoffUntil.IsZero(), "backoff cleared on success")
+}
+
 func TestValidateCpuPercentage(t *testing.T) {
 	tests := []struct {
 		name          string

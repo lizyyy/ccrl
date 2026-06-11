@@ -50,6 +50,9 @@ const (
 	// Maximum total log content size (5MB) to prevent memory exhaustion
 	// This provides a reasonable limit for network transfer and browser rendering
 	maxTotalLogSize = 5 * 1024 * 1024
+	// Duration to skip Podman container-inspect calls after a failure.
+	// Prevents repeated requests to a broken/unreachable endpoint every collection cycle.
+	podmanInspectBackoff = 5 * time.Minute
 )
 
 type dockerManager struct {
@@ -69,6 +72,7 @@ type dockerManager struct {
 	apiStats             *container.ApiStats         // Reusable API stats object
 	excludeContainers    []string                    // Patterns to exclude containers by name
 	usingPodman          bool                        // Whether the Docker Engine API is running on Podman
+	podmanInspectBackoffUntil time.Time              // Until when to skip Podman inspect fallback after failures
 
 	// Cache-time-aware tracking for CPU stats (similar to cpu.go)
 	// Maps cache time intervals to container-specific CPU usage tracking
@@ -444,14 +448,25 @@ func parseDockerHealthStatus(status string) (container.DockerHealth, bool) {
 // getPodmanContainerHealth fetches container health status from the container inspect endpoint.
 // Used for Podman which doesn't provide health status in the /containers/json endpoint as of March 2026.
 // https://github.com/containers/podman/issues/27786
+//
+// Includes a lightweight backoff: if a previous call failed, further calls are skipped for
+// podmanInspectBackoff to avoid hammering a broken endpoint every collection cycle.
+// A successful call clears the backoff so recovered endpoints resume immediately.
 func (dm *dockerManager) getPodmanContainerHealth(containerID string) (container.DockerHealth, error) {
+	// Skip if we are in backoff from a recent failure.
+	if !dm.podmanInspectBackoffUntil.IsZero() && time.Now().Before(dm.podmanInspectBackoffUntil) {
+		return container.DockerHealthNone, fmt.Errorf("podman inspect backoff active until %s", dm.podmanInspectBackoffUntil)
+	}
+
 	resp, err := dm.client.Get(fmt.Sprintf("http://localhost/containers/%s/json", url.PathEscape(containerID)))
 	if err != nil {
+		dm.podmanInspectBackoffUntil = time.Now().Add(podmanInspectBackoff)
 		return container.DockerHealthNone, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		dm.podmanInspectBackoffUntil = time.Now().Add(podmanInspectBackoff)
 		return container.DockerHealthNone, fmt.Errorf("container inspect request failed: %s", resp.Status)
 	}
 
@@ -463,8 +478,12 @@ func (dm *dockerManager) getPodmanContainerHealth(containerID string) (container
 		}
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&inspectInfo); err != nil {
+		dm.podmanInspectBackoffUntil = time.Now().Add(podmanInspectBackoff)
 		return container.DockerHealthNone, err
 	}
+
+	// Success — clear any active backoff so future calls proceed normally.
+	dm.podmanInspectBackoffUntil = time.Time{}
 
 	if health, ok := parseDockerHealthStatus(inspectInfo.State.Health.Status); ok {
 		return health, nil
