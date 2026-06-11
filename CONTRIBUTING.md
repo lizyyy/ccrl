@@ -46,4 +46,55 @@ Run `pnpm run test` in root folder or inside each examples folder after build `v
 
 ## Testing website docs changes
 
-`vite-plugin-pwa` docs website has been moved to [docs repository](https://github.com/vite-pwa/docs).
+The documentation site lives in the `docs/` directory and is built with [VitePress](https://vitepress.dev/).
+
+### How the build works
+
+The `docs build` script (`pnpm run docs:build`) runs two stages:
+
+1. **VitePress build** — `vitepress build` compiles the site into static HTML, CSS, and JS under `docs/.vitepress/dist/`.
+
+2. **Post-build processing** (`docs/scripts/build.ts`) — this is the non-obvious part. After VitePress finishes, a `buildEnd` hook runs two additional steps in order:
+
+   a. **HTML optimization** (`docs/scripts/assets.ts` → `optimizePages()`): rewrites every `.html` file in the dist folder to inject DNS-prefetch/preconnect hints for Google Fonts, convert stylesheets to preload-then-load patterns, add the PWA manifest link, prefetch theme icons, and fix `aria-hidden` accessibility attributes.
+
+   b. **Service worker regeneration** (`vite-plugin-pwa` API → `generateSW()`): creates a temporary Vite config with the PWA plugin (`docs/scripts/pwa.ts`), resolves the `vite-plugin-pwa` plugin instance, and calls its `generateSW()` method. This **must** run after step (a) because the HTML files have changed — the service worker's precache manifest needs hashes that match the optimized HTML, not the original VitePress output.
+
+### Local development
+
+Start the VitePress dev server with hot reload:
+
+```shell
+pnpm run docs
+```
+
+### Building and previewing locally
+
+Run a full production build (VitePress + post-processing):
+
+```shell
+pnpm run docs:build
+```
+
+Then serve the result locally to verify the optimized output and service worker behavior:
+
+```shell
+# Using VitePress's built-in server
+pnpm run docs:preview
+
+# Or using the `serve` package
+pnpm run docs:serve
+```
+
+### Build artifacts
+
+All output goes to `docs/.vitepress/dist/`. Key generated files:
+
+| Path | Description |
+|------|-------------|
+| `docs/.vitepress/dist/**/*.html` | Optimized HTML pages (with injected preload/prefetch hints) |
+| `docs/.vitepress/dist/sw.js` | Generated Workbox service worker |
+| `docs/.vitepress/dist/workbox-*.js` | Workbox runtime bundle |
+| `docs/.vitepress/dist/manifest.webmanifest` | PWA web app manifest |
+
+> **Note:** The `docs/.vitepress/dist/` directory is git-ignored. Do not commit build artifacts.
