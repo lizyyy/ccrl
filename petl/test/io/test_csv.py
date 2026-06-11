@@ -10,7 +10,9 @@ from petl.compat import PY2
 
 
 from petl.test.helpers import ieq, eq_
-from petl.io.csv import fromcsv, fromtsv, tocsv, appendcsv, totsv, appendtsv
+from petl.io.csv import fromcsv, fromtsv, tocsv, appendcsv, totsv, appendtsv, \
+    teecsv, teetsv
+from petl.io.sources import MemorySource
 
 
 logger = logging.getLogger(__name__)
@@ -307,5 +309,137 @@ def test_fromcsv_header():
               ('c', '2'))
     actual = fromcsv(f.name, encoding='ascii', header=header)
     debug(actual)
+    ieq(expect, actual)
+    ieq(expect, actual)  # verify can iterate twice
+
+
+def test_teecsv():
+
+    table = (('foo', 'bar'),
+             ('a', 1),
+             ('b', 2),
+             ('c', 2))
+    f = NamedTemporaryFile(delete=False)
+    f.close()
+    actual = teecsv(table, f.name, encoding='ascii', lineterminator='\n')
+
+    # iterating the tee'd table yields the original rows ...
+    ieq(table, actual)
+    ieq(table, actual)  # verify can iterate twice
+
+    # ... and writes them through to the file
+    with open(f.name, 'rb') as o:
+        data = [b'foo,bar',
+                b'a,1',
+                b'b,2',
+                b'c,2']
+        expect = b'\n'.join(data) + b'\n'
+        eq_(expect, o.read())
+
+
+def test_teetsv():
+
+    table = (('foo', 'bar'),
+             ('a', 1),
+             ('b', 2),
+             ('c', 2))
+    f = NamedTemporaryFile(delete=False)
+    f.close()
+    actual = teetsv(table, f.name, encoding='ascii', lineterminator='\n')
+
+    ieq(table, actual)
+    ieq(table, actual)  # verify can iterate twice
+
+    with open(f.name, 'rb') as o:
+        data = [b'foo\tbar',
+                b'a\t1',
+                b'b\t2',
+                b'c\t2']
+        expect = b'\n'.join(data) + b'\n'
+        eq_(expect, o.read())
+
+
+def test_teecsv_noheader():
+
+    # the header must still be yielded when iterating, but not written to file
+    table = (('foo', 'bar'),
+             ('a', 1),
+             ('b', 2),
+             ('c', 2))
+    f = NamedTemporaryFile(delete=False)
+    f.close()
+    actual = teecsv(table, f.name, encoding='ascii', lineterminator='\n',
+                    write_header=False)
+
+    ieq(table, actual)
+
+    with open(f.name, 'rb') as o:
+        data = [b'a,1',
+                b'b,2',
+                b'c,2']
+        expect = b'\n'.join(data) + b'\n'
+        eq_(expect, o.read())
+
+
+def test_fromcsv_explicit_dialect_preserved():
+
+    # an explicit dialect passed by the caller must not be overridden by the
+    # default 'excel' dialect applied internally
+    data = [b'foo\tbar',
+            b'a\t1',
+            b'b\t2',
+            b'c\t2']
+    f = NamedTemporaryFile(mode='wb', delete=False)
+    f.write(b'\n'.join(data))
+    f.close()
+
+    expect = (('foo', 'bar'),
+              ('a', '1'),
+              ('b', '2'),
+              ('c', '2'))
+    actual = fromcsv(f.name, encoding='ascii', dialect='excel-tab')
+    ieq(expect, actual)
+    ieq(expect, actual)  # verify can iterate twice
+
+
+def test_tocsv_explicit_dialect_preserved():
+
+    # an explicit dialect passed by the caller must not be overridden by the
+    # default 'excel' dialect applied internally
+    table = (('foo', 'bar'),
+             ('a', 1),
+             ('b', 2),
+             ('c', 2))
+    f = NamedTemporaryFile(delete=False)
+    f.close()
+    tocsv(table, f.name, encoding='ascii', dialect='excel-tab',
+          lineterminator='\n')
+
+    with open(f.name, 'rb') as o:
+        data = [b'foo\tbar',
+                b'a\t1',
+                b'b\t2',
+                b'c\t2']
+        expect = b'\n'.join(data) + b'\n'
+        eq_(expect, o.read())
+
+
+def test_csv_memorysource_roundtrip():
+
+    # exercise the source-opening path with an in-memory source for both
+    # writing and reading
+    table = (('foo', 'bar'),
+             ('a', 1),
+             ('b', 2),
+             ('c', 2))
+    sink = MemorySource()
+    tocsv(table, sink, encoding='ascii', lineterminator='\n')
+    eq_(b'foo,bar\na,1\nb,2\nc,2\n', sink.getvalue())
+
+    expect = (('foo', 'bar'),
+              ('a', '1'),
+              ('b', '2'),
+              ('c', '2'))
+    actual = fromcsv(MemorySource(sink.getvalue()), encoding='ascii')
     ieq(expect, actual)
     ieq(expect, actual)  # verify can iterate twice

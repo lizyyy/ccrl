@@ -17,7 +17,29 @@ else:
         teecsv_impl
 
 
-def fromcsv(source=None, encoding=None, errors='strict', header=None, 
+# Default CSV dialects used when the caller does not pass one explicitly.
+_DEFAULT_CSV_DIALECT = 'excel'
+_DEFAULT_TSV_DIALECT = 'excel-tab'
+
+
+def _apply_default_dialect(csvargs, dialect):
+    # N.B., use setdefault so that an explicit ``dialect`` passed by the caller
+    # (or the tab dialect injected by the TSV wrappers) always takes precedence
+    # over the default applied here.
+    csvargs.setdefault('dialect', dialect)
+
+
+def _prepare_read_source(source, csvargs):
+    _apply_default_dialect(csvargs, _DEFAULT_CSV_DIALECT)
+    return read_source_from_arg(source)
+
+
+def _prepare_write_source(source, csvargs, mode='wb'):
+    _apply_default_dialect(csvargs, _DEFAULT_CSV_DIALECT)
+    return write_source_from_arg(source, mode=mode)
+
+
+def fromcsv(source=None, encoding=None, errors='strict', header=None,
             **csvargs):
     """
     Extract a table from a delimited file. E.g.::
@@ -56,9 +78,8 @@ def fromcsv(source=None, encoding=None, errors='strict', header=None,
 
     """
 
-    source = read_source_from_arg(source)
-    csvargs.setdefault('dialect', 'excel')
-    return fromcsv_impl(source=source, encoding=encoding, errors=errors, 
+    source = _prepare_read_source(source, csvargs)
+    return fromcsv_impl(source=source, encoding=encoding, errors=errors,
                         header=header, **csvargs)
 
 
@@ -70,7 +91,7 @@ def fromtsv(source=None, encoding=None, errors='strict', header=None,
 
     """
 
-    csvargs.setdefault('dialect', 'excel-tab')
+    _apply_default_dialect(csvargs, _DEFAULT_TSV_DIALECT)
     return fromcsv(source, encoding=encoding, errors=errors, header=header, **csvargs)
 
 
@@ -103,8 +124,7 @@ def tocsv(table, source=None, encoding=None, errors='strict', write_header=True,
 
     """
 
-    source = write_source_from_arg(source)
-    csvargs.setdefault('dialect', 'excel')
+    source = _prepare_write_source(source, csvargs)
     tocsv_impl(table, source=source, encoding=encoding, errors=errors,
                write_header=write_header, **csvargs)
 
@@ -125,8 +145,7 @@ def appendcsv(table, source=None, encoding=None, errors='strict',
 
     """
 
-    source = write_source_from_arg(source, mode='ab')
-    csvargs.setdefault('dialect', 'excel')
+    source = _prepare_write_source(source, csvargs, mode='ab')
     appendcsv_impl(table, source=source, encoding=encoding, errors=errors,
                    write_header=write_header, **csvargs)
 
@@ -142,7 +161,7 @@ def totsv(table, source=None, encoding=None, errors='strict',
 
     """
 
-    csvargs.setdefault('dialect', 'excel-tab')
+    _apply_default_dialect(csvargs, _DEFAULT_TSV_DIALECT)
     return tocsv(table, source=source, encoding=encoding, errors=errors,
                  write_header=write_header, **csvargs)
 
@@ -158,7 +177,7 @@ def appendtsv(table, source=None, encoding=None, errors='strict',
 
     """
 
-    csvargs.setdefault('dialect', 'excel-tab')
+    _apply_default_dialect(csvargs, _DEFAULT_TSV_DIALECT)
     return appendcsv(table, source=source, encoding=encoding, errors=errors,
                      write_header=write_header, **csvargs)
 
@@ -173,8 +192,7 @@ def teecsv(table, source=None, encoding=None, errors='strict', write_header=True
 
     """
 
-    source = write_source_from_arg(source)
-    csvargs.setdefault('dialect', 'excel')
+    source = _prepare_write_source(source, csvargs)
     return teecsv_impl(table, source=source, encoding=encoding,
                        errors=errors, write_header=write_header,
                        **csvargs)
@@ -191,7 +209,7 @@ def teetsv(table, source=None, encoding=None, errors='strict', write_header=True
 
     """
 
-    csvargs.setdefault('dialect', 'excel-tab')
+    _apply_default_dialect(csvargs, _DEFAULT_TSV_DIALECT)
     return teecsv(table, source=source, encoding=encoding, errors=errors,
                   write_header=write_header, **csvargs)
 
