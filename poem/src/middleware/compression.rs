@@ -8,6 +8,7 @@ use crate::{
     web::{Compress, CompressionAlgo, CompressionLevel},
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ContentCoding {
     Brotli,
     Deflate,
@@ -55,6 +56,7 @@ impl ContentCoding {
     fn to_compression_algo(
         &self,
         enabled_algorithms: &HashSet<CompressionAlgo>,
+        forbidden: &[ContentCoding],
     ) -> Option<CompressionAlgo> {
         match *self {
             ContentCoding::Gzip => Some(CompressionAlgo::GZIP),
@@ -63,19 +65,20 @@ impl ContentCoding {
             ContentCoding::Zstd => Some(CompressionAlgo::ZSTD),
             ContentCoding::Star => {
                 let candidates = [
-                    CompressionAlgo::ZSTD,
-                    CompressionAlgo::BR,
-                    CompressionAlgo::GZIP,
-                    CompressionAlgo::DEFLATE,
+                    (ContentCoding::Zstd, CompressionAlgo::ZSTD),
+                    (ContentCoding::Brotli, CompressionAlgo::BR),
+                    (ContentCoding::Gzip, CompressionAlgo::GZIP),
+                    (ContentCoding::Deflate, CompressionAlgo::DEFLATE),
                 ];
-                if enabled_algorithms.is_empty() {
-                    return candidates.first().copied();
+                for (coding, algo) in &candidates {
+                    if forbidden.contains(coding) {
+                        continue;
+                    }
+                    if enabled_algorithms.is_empty() || enabled_algorithms.contains(algo) {
+                        return Some(*algo);
+                    }
                 }
-
-                candidates
-                    .iter()
-                    .find(|algo| enabled_algorithms.contains(algo))
-                    .copied()
+                None
             }
             ContentCoding::Identity => None,
         }
@@ -85,8 +88,8 @@ impl ContentCoding {
 fn parse_accept_encoding(
     headers: &HeaderMap,
     enabled_algorithms: &HashSet<CompressionAlgo>,
-) -> Option<ContentCoding> {
-    headers
+) -> Option<CompressionAlgo> {
+    let parsed: Vec<(ContentCoding, i32)> = headers
         .get_all(header::ACCEPT_ENCODING)
         .iter()
         .filter_map(|hval| hval.to_str().ok())
@@ -99,6 +102,19 @@ fn parse_accept_encoding(
             let coding: ContentCoding = e.parse().ok()?;
             Some((coding, q))
         })
+        .collect();
+
+    // Per RFC 7231 §5.3.1: a q-value of 0 means the encoding is "not acceptable".
+    // Collect these so that wildcard (`*`) resolution can skip them.
+    let forbidden: Vec<ContentCoding> = parsed
+        .iter()
+        .filter(|(_, q)| *q == 0)
+        .map(|(coding, _)| *coding)
+        .collect();
+
+    parsed
+        .into_iter()
+        .filter(|(_, q)| *q > 0) // drop "not acceptable" entries
         .filter(|(encoding, _)| {
             if !enabled_algorithms.is_empty() {
                 match encoding {
@@ -116,6 +132,7 @@ fn parse_accept_encoding(
         })
         .max_by_key(|(coding, q)| (*q, coding.priority()))
         .map(|(coding, _)| coding)
+        .and_then(|coding| coding.to_compression_algo(enabled_algorithms, &forbidden))
 }
 
 /// Middleware to decompress the request body and compress the response body.
@@ -194,8 +211,7 @@ impl<E: Endpoint> Endpoint for CompressionEndpoint<E> {
         }
 
         // negotiate content-encoding
-        let compress_algo = parse_accept_encoding(req.headers(), &self.algorithms)
-            .and_then(|coding| coding.to_compression_algo(&self.algorithms));
+        let compress_algo = parse_accept_encoding(req.headers(), &self.algorithms);
 
         let resp = self.ep.call(req).await?;
         match compress_algo {
@@ -379,5 +395,180 @@ mod tests {
             .await;
         resp.assert_status_is_ok();
         resp.assert_header("Content-Encoding", "br");
+    }
+
+    // ---- RFC 7231 q=0 tests ----
+
+    /// `q=0` means "not acceptable" — a disabled encoding must not be selected
+    /// even when it is the only one listed.
+    #[tokio::test]
+    async fn test_q0_disables_encoding() {
+        let ep = index.with(Compression::default());
+        let cli = TestClient::new(ep);
+
+        // gzip is explicitly forbidden with q=0, br is acceptable.
+        let resp = cli
+            .post("/")
+            .header("Accept-Encoding", "gzip;q=0, br")
+            .body(DATA)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        resp.assert_header("Content-Encoding", "br");
+    }
+
+    /// When the only listed encoding has `q=0`, no compression should be applied.
+    #[tokio::test]
+    async fn test_q0_only_encoding_falls_back_to_identity() {
+        let ep = index.with(Compression::default());
+        let cli = TestClient::new(ep);
+
+        let resp = cli
+            .post("/")
+            .header("Accept-Encoding", "gzip;q=0")
+            .body(DATA)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        resp.assert_header_is_not_exist("Content-Encoding");
+    }
+
+    /// When every listed encoding has `q=0`, no compression should be applied.
+    #[tokio::test]
+    async fn test_all_q0_falls_back_to_identity() {
+        let ep = index.with(Compression::default());
+        let cli = TestClient::new(ep);
+
+        let resp = cli
+            .post("/")
+            .header("Accept-Encoding", "gzip;q=0, br;q=0, deflate;q=0")
+            .body(DATA)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        resp.assert_header_is_not_exist("Content-Encoding");
+    }
+
+    /// `identity;q=0` means the client does not want an uncompressed response.
+    /// The server should pick a compressed encoding.
+    #[tokio::test]
+    async fn test_identity_q0() {
+        let ep = index.with(Compression::default());
+        let cli = TestClient::new(ep);
+
+        let resp = cli
+            .post("/")
+            .header("Accept-Encoding", "identity;q=0, gzip")
+            .body(DATA)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        resp.assert_header("Content-Encoding", "gzip");
+    }
+
+    // ---- Star wildcard + q=0 tests ----
+
+    /// `*;q=0` means "no encoding is acceptable except those explicitly listed".
+    /// With an explicit gzip entry, gzip should be selected.
+    #[tokio::test]
+    async fn test_star_q0_with_explicit_encoding() {
+        let ep = index.with(Compression::default());
+        let cli = TestClient::new(ep);
+
+        let resp = cli
+            .post("/")
+            .header("Accept-Encoding", "*;q=0, gzip")
+            .body(DATA)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        resp.assert_header("Content-Encoding", "gzip");
+    }
+
+    /// `*;q=0` alone means the client accepts nothing — fall back to identity.
+    #[tokio::test]
+    async fn test_star_q0_alone() {
+        let ep = index.with(Compression::default());
+        let cli = TestClient::new(ep);
+
+        let resp = cli
+            .post("/")
+            .header("Accept-Encoding", "*;q=0")
+            .body(DATA)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        resp.assert_header_is_not_exist("Content-Encoding");
+    }
+
+    /// `gzip;q=0, *` — star should resolve to the best available algorithm
+    /// that is NOT forbidden (i.e., not gzip).
+    #[tokio::test]
+    async fn test_star_resolves_around_forbidden() {
+        let ep = index.with(Compression::default());
+        let cli = TestClient::new(ep);
+
+        let resp = cli
+            .post("/")
+            .header("Accept-Encoding", "gzip;q=0, *")
+            .body(DATA)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        // star should skip gzip (forbidden) and pick zstd (highest priority)
+        resp.assert_header("Content-Encoding", "zstd");
+    }
+
+    /// `gzip;q=0, *` with only gzip enabled on the server — star cannot
+    /// resolve to anything, so no compression is applied.
+    #[tokio::test]
+    async fn test_star_q0_with_only_forbidden_algo_enabled() {
+        let ep = index.with(Compression::default().algorithms([CompressionAlgo::GZIP]));
+        let cli = TestClient::new(ep);
+
+        let resp = cli
+            .post("/")
+            .header("Accept-Encoding", "gzip;q=0, *")
+            .body(DATA)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        resp.assert_header_is_not_exist("Content-Encoding");
+    }
+
+    /// `gzip;q=0, *` with gzip and br enabled — star should resolve to br
+    /// because gzip is forbidden.
+    #[tokio::test]
+    async fn test_star_resolves_with_forbidden_and_enabled_algorithms() {
+        let ep = index.with(
+            Compression::default().algorithms([CompressionAlgo::GZIP, CompressionAlgo::BR]),
+        );
+        let cli = TestClient::new(ep);
+
+        let resp = cli
+            .post("/")
+            .header("Accept-Encoding", "gzip;q=0, *")
+            .body(DATA)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        resp.assert_header("Content-Encoding", "br");
+    }
+
+    /// Mixed q-values with q=0: `br;q=0, gzip;q=0.5, deflate;q=0.3`
+    /// — gzip should win (br is forbidden, gzip has highest remaining q).
+    #[tokio::test]
+    async fn test_mixed_q_values_with_q0() {
+        let ep = index.with(Compression::default());
+        let cli = TestClient::new(ep);
+
+        let resp = cli
+            .post("/")
+            .header("Accept-Encoding", "br;q=0, gzip;q=0.5, deflate;q=0.3")
+            .body(DATA)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+        resp.assert_header("Content-Encoding", "gzip");
     }
 }
