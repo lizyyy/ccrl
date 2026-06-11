@@ -33,6 +33,11 @@ import (
 // ansiEscapePattern matches ANSI escape sequences (colors, cursor movement, etc.)
 // This includes CSI sequences like \x1b[...m and simple escapes like \x1b[K
 var ansiEscapePattern = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[@-Z\\-_]`)
+
+// controlCharPattern matches non-printable control characters (0x00–0x08, 0x0B, 0x0C, 0x0E–0x1F, 0x7F)
+// but deliberately preserves tab (0x09), newline (0x0A), and carriage return (0x0D)
+var controlCharPattern = regexp.MustCompile(`[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]`)
+
 var dockerContainerIDPattern = regexp.MustCompile(`^[a-fA-F0-9]{12,64}$`)
 
 const (
@@ -878,6 +883,8 @@ func (dm *dockerManager) getLogs(ctx context.Context, containerID string) (strin
 	if strings.Contains(logs, "\x1b") {
 		logs = ansiEscapePattern.ReplaceAllString(logs, "")
 	}
+	// Strip non-printable control characters while preserving tab, newline, and carriage return
+	logs = controlCharPattern.ReplaceAllString(logs, "")
 	return logs, nil
 }
 

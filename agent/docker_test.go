@@ -1159,7 +1159,8 @@ func TestGetLogsDoesNotMisclassifyRawStreamAsMultiplexed(t *testing.T) {
 
 	logs, err := dm.getLogs(context.Background(), "abcdef123456")
 	require.NoError(t, err)
-	assert.Equal(t, raw, []byte(logs))
+	// Control characters (0x01-0x04) are stripped; printable content passes through.
+	assert.Equal(t, "raw", logs)
 }
 
 func TestEdgeCasesWithRealData(t *testing.T) {
@@ -1894,6 +1895,247 @@ func TestConvertContainerPortsToString(t *testing.T) {
 			assert.Equal(t, tt.expected, result)
 			// Ports slice must be cleared to prevent bleed-over into the next response
 			assert.Nil(t, ctr.Ports, "ctr.Ports should be nil after formatContainerPorts")
+		})
+	}
+}
+
+// ─── Regression: container ID validation rejects illegal inputs ───────────
+
+func TestValidateContainerIDRejectsIllegalInputs(t *testing.T) {
+	illegalIDs := []struct {
+		name string
+		id   string
+	}{
+		{"empty string", ""},
+		{"too short hex (6 chars)", "abc123"},
+		{"path traversal", "../version"},
+		{"shell injection", "$(curl evil)"},
+		{"trailing space", "abcdef123456 "},
+		{"embedded newline", "abc\ndef123456"},
+		{"contains slash", "abc/def123456"},
+		{"too long hex (65 chars)", "a" + strings.Repeat("b", 64)},
+		{"non-hex characters", "ghijklmnopqr"},
+		{"backtick injection", "`id`abcdef12"},
+	}
+
+	for _, tc := range illegalIDs {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateContainerID(tc.id)
+			require.Error(t, err, "validateContainerID should reject %q", tc.id)
+			assert.Contains(t, err.Error(), "invalid container id")
+		})
+	}
+}
+
+func TestIllegalContainerIDDoesNotReachDockerAPI(t *testing.T) {
+	illegalIDs := []string{
+		"",
+		"abc123",
+		"../version",
+		"$(curl evil)",
+		"abcdef123456 ",
+		"abc/def123456",
+		"ghijklmnopqr",
+	}
+
+	for _, id := range illegalIDs {
+		t.Run("getContainerInfo/"+id, func(t *testing.T) {
+			rt := &recordingRoundTripper{statusCode: 200, body: `{}`}
+			dm := &dockerManager{client: &http.Client{Transport: rt}}
+			_, err := dm.getContainerInfo(context.Background(), id)
+			require.Error(t, err)
+			assert.False(t, rt.called, "getContainerInfo must not call Docker API for illegal ID %q", id)
+		})
+
+		t.Run("getLogs/"+id, func(t *testing.T) {
+			rt := &recordingRoundTripper{statusCode: 200, body: "ok"}
+			dm := &dockerManager{client: &http.Client{Transport: rt}}
+			_, err := dm.getLogs(context.Background(), id)
+			require.Error(t, err)
+			assert.False(t, rt.called, "getLogs must not call Docker API for illegal ID %q", id)
+		})
+	}
+}
+
+func TestValidateContainerIDAcceptsLegalInputs(t *testing.T) {
+	legalIDs := []struct {
+		name string
+		id   string
+	}{
+		{"12 char hex", "abcdef123456"},
+		{"64 char full SHA", strings.Repeat("a", 64)},
+		{"mixed case hex", "AbCdEf123456"},
+		{"all digits", "123456789012"},
+	}
+
+	for _, tc := range legalIDs {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateContainerID(tc.id)
+			assert.NoError(t, err, "validateContainerID should accept %q", tc.id)
+		})
+	}
+}
+
+// ─── Regression: container info sanitizes sensitive config ────────────────
+
+func TestContainerInfoSanitizesSensitiveConfig(t *testing.T) {
+	t.Run("removes Env but preserves other Config fields", func(t *testing.T) {
+		dockerResponse := `{
+			"Id": "abcdef123456",
+			"Name": "/my-container",
+			"Config": {
+				"Hostname": "abc123",
+				"Env": ["DB_PASSWORD=s3cret", "API_KEY=sk-1234", "HOME=/root"],
+				"Cmd": ["/bin/sh", "-c", "echo hello"],
+				"Image": "my-image:latest",
+				"Labels": {"app": "myapp", "env": "prod"},
+				"Entrypoint": ["/docker-entrypoint.sh"]
+			},
+			"State": {"Status": "running"}
+		}`
+		rt := &recordingRoundTripper{statusCode: 200, body: dockerResponse}
+		dm := &dockerManager{client: &http.Client{Transport: rt}}
+
+		body, err := dm.getContainerInfo(context.Background(), "abcdef123456")
+		require.NoError(t, err)
+
+		result := string(body)
+		// Env must be completely removed
+		assert.NotContains(t, result, "DB_PASSWORD", "DB_PASSWORD should be removed")
+		assert.NotContains(t, result, "API_KEY", "API_KEY should be removed")
+		assert.NotContains(t, result, "s3cret", "secret value should be removed")
+		assert.NotContains(t, result, "sk-1234", "api key value should be removed")
+		// Env key itself should not appear in Config
+		var parsed map[string]any
+		require.NoError(t, json.Unmarshal(body, &parsed))
+		config := parsed["Config"].(map[string]any)
+		_, hasEnv := config["Env"]
+		assert.False(t, hasEnv, "Config.Env field should be deleted entirely")
+
+		// Other Config fields must be preserved
+		assert.Equal(t, "my-image:latest", config["Image"])
+		assert.Equal(t, "abc123", config["Hostname"])
+		assert.NotNil(t, config["Cmd"], "Config.Cmd should be preserved")
+		assert.NotNil(t, config["Labels"], "Config.Labels should be preserved")
+		assert.NotNil(t, config["Entrypoint"], "Config.Entrypoint should be preserved")
+
+		// Top-level fields must be preserved
+		assert.Equal(t, "abcdef123456", parsed["Id"])
+		assert.Equal(t, "/my-container", parsed["Name"])
+	})
+
+	t.Run("does not panic when Config field is absent", func(t *testing.T) {
+		dockerResponse := `{"Id": "abcdef123456", "Name": "/bare"}`
+		rt := &recordingRoundTripper{statusCode: 200, body: dockerResponse}
+		dm := &dockerManager{client: &http.Client{Transport: rt}}
+
+		body, err := dm.getContainerInfo(context.Background(), "abcdef123456")
+		require.NoError(t, err)
+		assert.Contains(t, string(body), "abcdef123456")
+	})
+
+	t.Run("does not panic when Config is not a map", func(t *testing.T) {
+		dockerResponse := `{"Id": "abcdef123456", "Config": "unexpected-string"}`
+		rt := &recordingRoundTripper{statusCode: 200, body: dockerResponse}
+		dm := &dockerManager{client: &http.Client{Transport: rt}}
+
+		body, err := dm.getContainerInfo(context.Background(), "abcdef123456")
+		require.NoError(t, err)
+		assert.Contains(t, string(body), "unexpected-string")
+	})
+}
+
+// ─── Regression: log proxy strips control characters ──────────────────────
+
+func TestGetLogsStripsControlCharacters(t *testing.T) {
+	// Construct log content with various control characters embedded
+	logWithControlChars := "Hello\x00World" + // NUL
+		"\x07 beep" + // BEL
+		"\x08 backspace" + // BS
+		"\x0B vertical tab" + // VT
+		"\x0C form feed" + // FF
+		"\x7F delete" + // DEL
+		"\x01\x02\x03 start of heading" + // SOH, STX, ETX
+		"\x1A sub" + // SUB
+		"\nNormal line with\ttab\n" + // These should be PRESERVED
+		"Another\r\nline" // CR should be PRESERVED
+
+	rt := &recordingRoundTripper{statusCode: 200, body: logWithControlChars}
+	dm := &dockerManager{client: &http.Client{Transport: rt}}
+
+	logs, err := dm.getLogs(context.Background(), "abcdef123456")
+	require.NoError(t, err)
+
+	// Control characters must be removed
+	for _, ch := range []byte{0x00, 0x01, 0x02, 0x03, 0x07, 0x08, 0x0B, 0x0C, 0x1A, 0x7F} {
+		assert.NotContains(t, logs, string([]byte{ch}),
+			"control character 0x%02X should be stripped", ch)
+	}
+
+	// Tab, newline, and carriage return must be preserved
+	assert.Contains(t, logs, "\t", "tab should be preserved")
+	assert.Contains(t, logs, "\n", "newline should be preserved")
+	assert.Contains(t, logs, "\r", "carriage return should be preserved")
+
+	// Content around control characters should remain
+	assert.Contains(t, logs, "HelloWorld", "content around NUL should be joined")
+	assert.Contains(t, logs, "Normal line with\ttab")
+}
+
+func TestGetLogsStripsAnsiAndControlCharsSimultaneously(t *testing.T) {
+	// Mix of ANSI sequences and bare control characters
+	input := "\x1b[31mERROR\x1b[0m:\x00 critical\x07 failure\n\x1b[32mOK\x1b[0m"
+	rt := &recordingRoundTripper{statusCode: 200, body: input}
+	dm := &dockerManager{client: &http.Client{Transport: rt}}
+
+	logs, err := dm.getLogs(context.Background(), "abcdef123456")
+	require.NoError(t, err)
+	assert.Equal(t, "ERROR: critical failure\nOK", logs)
+}
+
+// ─── Regression: Docker API error propagation ─────────────────────────────
+
+func TestGetLogsReturnsErrorOnDockerApiFailure(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		body       string
+	}{
+		{"500 internal server error", 500, "internal error"},
+		{"404 not found", 404, "no such container"},
+		{"403 forbidden", 403, "permission denied"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := &recordingRoundTripper{statusCode: tc.statusCode, body: tc.body}
+			dm := &dockerManager{client: &http.Client{Transport: rt}}
+
+			_, err := dm.getLogs(context.Background(), "abcdef123456")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "logs request failed")
+		})
+	}
+}
+
+func TestGetContainerInfoReturnsErrorOnDockerApiFailure(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		body       string
+	}{
+		{"500 internal server error", 500, "daemon error"},
+		{"404 not found", 404, "container not found"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := &recordingRoundTripper{statusCode: tc.statusCode, body: tc.body}
+			dm := &dockerManager{client: &http.Client{Transport: rt}}
+
+			_, err := dm.getContainerInfo(context.Background(), "abcdef123456")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "container info request failed")
 		})
 	}
 }
