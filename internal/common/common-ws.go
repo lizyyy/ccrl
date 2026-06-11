@@ -74,3 +74,7 @@ type ContainerInfoRequest struct {
 type SystemdInfoRequest struct {
 	ServiceName string `cbor:"0,keyasint"`
 }
+
+type SmartDataRequest struct {
+	ForceScan bool `cbor:"0,keyasint"`
+}

@@ -357,6 +357,42 @@ func TestScanDevicesWithEnvOverrideEmpty(t *testing.T) {
 	assert.Empty(t, sm.SmartDevices)
 }
 
+func TestRefreshForceScanBypassesCache(t *testing.T) {
+	// Regression test: Refresh(true) must force a device re-scan even when
+	// the 30-minute cache has not expired. Previously the forceScan parameter
+	// was accepted but ignored (always passed false to ScanDevices), so newly
+	// inserted or configured devices would not appear until the cache expired.
+
+	t.Setenv("SMART_DEVICES", "/dev/sda:sat")
+
+	sm := &SmartManager{
+		SmartDataMap: make(map[string]*smart.SmartData),
+	}
+
+	// Initial scan: should discover 1 device.
+	err := sm.ScanDevices(true)
+	require.NoError(t, err)
+	require.Len(t, sm.SmartDevices, 1, "initial scan should find 1 device")
+
+	// Simulate a new device being configured while the 30-min cache is still warm.
+	t.Setenv("SMART_DEVICES", "/dev/sda:sat, /dev/nvme0:nvme")
+
+	// Non-forced refresh should NOT pick up the new device (cache still warm).
+	_ = sm.Refresh(false)
+	assert.Len(t, sm.SmartDevices, 1, "non-forced refresh within cache window should not discover new devices")
+
+	// Forced refresh SHOULD pick up the new device.
+	_ = sm.Refresh(true)
+	assert.Len(t, sm.SmartDevices, 2, "forced refresh should bypass cache and discover new devices")
+
+	foundNames := make(map[string]bool)
+	for _, d := range sm.SmartDevices {
+		foundNames[d.Name] = true
+	}
+	assert.True(t, foundNames["/dev/sda"], "should still have /dev/sda")
+	assert.True(t, foundNames["/dev/nvme0"], "should now have /dev/nvme0")
+}
+
 func TestSmartctlArgsWithoutType(t *testing.T) {
 	device := &DeviceInfo{Name: "/dev/sda"}
 

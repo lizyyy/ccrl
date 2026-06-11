@@ -383,7 +383,7 @@ func (h *Hub) refreshSmartData(e *core.RequestEvent) error {
 		return e.NotFoundError("", nil)
 	}
 
-	if err := system.FetchAndSaveSmartDevices(); err != nil {
+	if err := system.FetchAndSaveSmartDevices(true); err != nil {
 		return e.InternalServerError("", err)
 	}
 

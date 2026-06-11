@@ -16,8 +16,8 @@ type smartFetchState struct {
 }
 
 // FetchAndSaveSmartDevices fetches SMART data from the agent and saves it to the database
-func (sys *System) FetchAndSaveSmartDevices() error {
-	smartData, err := sys.FetchSmartDataFromAgent()
+func (sys *System) FetchAndSaveSmartDevices(forceScan bool) error {
+	smartData, err := sys.FetchSmartDataFromAgent(forceScan)
 	if err != nil {
 		sys.recordSmartFetchResult(err, 0)
 		return err
