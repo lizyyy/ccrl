@@ -29,6 +29,7 @@ import org.apache.flink.streaming.api.windowing.time.Time;
 import org.apache.flink.types.Row;
 import org.apache.flink.util.Preconditions;
 import java.sql.Timestamp;
+import java.util.Arrays;
 /**
  * define watermarker
  * Date: 2018/6/29
@@ -64,8 +65,9 @@ public class WaterMarkerAssigner {
             }
         }
 
-        Preconditions.checkState(pos != -1, "can not find specified eventTime field:" +
-                eventTimeFieldName + " in defined fields.");
+        Preconditions.checkState(pos != -1, "Table '" + sourceTableInfo.getName()
+                + "': eventTime field '" + eventTimeFieldName
+                + "' not found. Available fields: " + Arrays.toString(fieldNames));
 
         TypeInformation fieldType = fieldTypes[pos];
 
@@ -75,7 +77,10 @@ public class WaterMarkerAssigner {
         }else if(fieldType.getTypeClass().isAssignableFrom(Long.class)){
             waterMarker = new CustomerWaterMarkerForLong(Time.milliseconds(maxOutOrderness), pos, timeZone);
         }else{
-            throw new IllegalArgumentException("not support type of " + fieldType + ", current only support(timestamp, long).");
+            throw new IllegalArgumentException("Table '" + sourceTableInfo.getName()
+                    + "': eventTime field '" + eventTimeFieldName
+                    + "' has unsupported type '" + fieldType
+                    + "'. Supported types: [Timestamp, Long]");
         }
 
         String fromTag = "Source:" + sourceTableInfo.getName();

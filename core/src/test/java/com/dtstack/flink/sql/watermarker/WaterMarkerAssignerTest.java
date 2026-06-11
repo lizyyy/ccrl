@@ -47,4 +47,64 @@ public class WaterMarkerAssignerTest {
 
         waterMarkerAssigner.assignWaterMarker(dataStream, typeInfo, sourceTableInfo);
     }
+
+    @Test
+    public void assignWaterMarker_fieldNotFound() {
+        WaterMarkerAssigner waterMarkerAssigner = new WaterMarkerAssigner();
+        AbstractSourceTableInfo sourceTableInfo = mock(AbstractSourceTableInfo.class);
+        DataStream<Row> dataStream = mock(DataStream.class);
+        RowTypeInfo typeInfo = mock(RowTypeInfo.class);
+
+        when(sourceTableInfo.getEventTimeField()).thenReturn("nonExistField");
+        when(sourceTableInfo.getMaxOutOrderness()).thenReturn(10);
+        when(sourceTableInfo.getName()).thenReturn("myTable");
+
+        String[] fieldNames = new String[]{"ts", "id", "value"};
+        TypeInformation<?>[] fieldTypes = new TypeInformation[3];
+        when(typeInfo.getFieldNames()).thenReturn(fieldNames);
+        when(typeInfo.getFieldTypes()).thenReturn(fieldTypes);
+
+        try {
+            waterMarkerAssigner.assignWaterMarker(dataStream, typeInfo, sourceTableInfo);
+            Assert.fail("Expected IllegalStateException");
+        } catch (IllegalStateException e) {
+            String msg = e.getMessage();
+            Assert.assertTrue(msg.contains("myTable"));
+            Assert.assertTrue(msg.contains("nonExistField"));
+            Assert.assertTrue(msg.contains("ts"));
+            Assert.assertTrue(msg.contains("id"));
+            Assert.assertTrue(msg.contains("value"));
+        }
+    }
+
+    @Test
+    public void assignWaterMarker_unsupportedType() {
+        WaterMarkerAssigner waterMarkerAssigner = new WaterMarkerAssigner();
+        AbstractSourceTableInfo sourceTableInfo = mock(AbstractSourceTableInfo.class);
+        DataStream<Row> dataStream = mock(DataStream.class);
+        RowTypeInfo typeInfo = mock(RowTypeInfo.class);
+
+        when(sourceTableInfo.getEventTimeField()).thenReturn("aa");
+        when(sourceTableInfo.getMaxOutOrderness()).thenReturn(10);
+        when(sourceTableInfo.getName()).thenReturn("myTable");
+        when(sourceTableInfo.getTimeZone()).thenReturn("UTC");
+
+        String[] fieldNames = new String[]{"aa"};
+        TypeInformation typeInformation = mock(TypeInformation.class);
+        when(typeInformation.getTypeClass()).thenReturn(String.class);
+        TypeInformation<?>[] fieldTypes = new TypeInformation[]{typeInformation};
+        when(typeInfo.getFieldNames()).thenReturn(fieldNames);
+        when(typeInfo.getFieldTypes()).thenReturn(fieldTypes);
+
+        try {
+            waterMarkerAssigner.assignWaterMarker(dataStream, typeInfo, sourceTableInfo);
+            Assert.fail("Expected IllegalArgumentException");
+        } catch (IllegalArgumentException e) {
+            String msg = e.getMessage();
+            Assert.assertTrue(msg.contains("myTable"));
+            Assert.assertTrue(msg.contains("aa"));
+            Assert.assertTrue(msg.contains("Supported types"));
+            Assert.assertTrue(msg.contains("unsupported type"));
+        }
+    }
 }
