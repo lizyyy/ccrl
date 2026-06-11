@@ -3,7 +3,9 @@ name: Release
   push:
     branches:
       - master
+      - main
       - next
+      - next-major
       - beta
       - alpha
       - "*.x"
