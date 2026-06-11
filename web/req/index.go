@@ -30,3 +30,12 @@ type IndexSubjectInfo struct {
 	SortKey uint32 `json:"sort"`
 	Comment string `json:"comment"`
 }
+
+type IndexSubjectSortItem struct {
+	SubjectID model.SubjectID `json:"subject_id"`
+	SortKey   uint32          `json:"sort"`
+}
+
+type IndexBatchReorderSubjects struct {
+	Subjects []IndexSubjectSortItem `json:"subjects"`
+}

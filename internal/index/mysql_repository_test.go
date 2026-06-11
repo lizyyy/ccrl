@@ -538,3 +538,78 @@ func TestMysqlRepo_DeleteIndexCollect(t *testing.T) {
 	err = repo.DeleteIndexCollect(ctx, 15465, 322)
 	require.NoError(t, err)
 }
+
+func TestMysqlRepo_BatchUpdateSubjectOrder(t *testing.T) {
+	test.RequireEnv(t, test.EnvMysql)
+	t.Parallel()
+
+	repo := getRepo(t)
+	ctx := context.Background()
+
+	idx := &model.Index{
+		Title:       "test batch reorder",
+		Description: "Test Index",
+		CreatorID:   382951,
+		CreatedAt:   time.Now(),
+	}
+	err := repo.New(ctx, idx)
+	require.NoError(t, err)
+	defer func() { _ = repo.Delete(ctx, idx.ID) }()
+
+	// add 3 subjects with initial order
+	_, err = repo.AddOrUpdateIndexSubject(ctx, idx.ID, 3, 10, "c3")
+	require.NoError(t, err)
+	_, err = repo.AddOrUpdateIndexSubject(ctx, idx.ID, 4, 20, "c4")
+	require.NoError(t, err)
+	_, err = repo.AddOrUpdateIndexSubject(ctx, idx.ID, 5, 30, "c5")
+	require.NoError(t, err)
+
+	// batch reorder: reverse the order
+	err = repo.BatchUpdateSubjectOrder(ctx, idx.ID, []index.SubjectSortItem{
+		{SubjectID: 5, Sort: 1},
+		{SubjectID: 4, Sort: 2},
+		{SubjectID: 3, Sort: 3},
+	})
+	require.NoError(t, err)
+
+	// verify order
+	subjects, err := repo.ListSubjects(ctx, idx.ID, model.SubjectTypeAll, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, subjects, 3)
+	require.EqualValues(t, 5, subjects[0].Subject.ID)
+	require.EqualValues(t, 4, subjects[1].Subject.ID)
+	require.EqualValues(t, 3, subjects[2].Subject.ID)
+}
+
+func TestMysqlRepo_BatchUpdateSubjectOrder_SubjectNotInIndex(t *testing.T) {
+	test.RequireEnv(t, test.EnvMysql)
+	t.Parallel()
+
+	repo := getRepo(t)
+	ctx := context.Background()
+
+	idx := &model.Index{
+		Title:       "test batch reorder fail",
+		Description: "Test Index",
+		CreatorID:   382951,
+		CreatedAt:   time.Now(),
+	}
+	err := repo.New(ctx, idx)
+	require.NoError(t, err)
+	defer func() { _ = repo.Delete(ctx, idx.ID) }()
+
+	_, err = repo.AddOrUpdateIndexSubject(ctx, idx.ID, 3, 10, "c3")
+	require.NoError(t, err)
+
+	// try to reorder with a subject that is not in the index
+	err = repo.BatchUpdateSubjectOrder(ctx, idx.ID, []index.SubjectSortItem{
+		{SubjectID: 3, Sort: 1},
+		{SubjectID: 999, Sort: 2},
+	})
+	require.ErrorIs(t, err, gerr.ErrSubjectNotFound)
+
+	// verify original order is preserved (atomic rollback)
+	subjects, err := repo.ListSubjects(ctx, idx.ID, model.SubjectTypeAll, 10, 0)
+	require.NoError(t, err)
+	require.Len(t, subjects, 1)
+}

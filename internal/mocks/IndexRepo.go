@@ -188,6 +188,69 @@ func (_c *IndexRepo_AddOrUpdateIndexSubject_Call) RunAndReturn(run func(ctx cont
 	return _c
 }
 
+// BatchUpdateSubjectOrder provides a mock function for the type IndexRepo
+func (_mock *IndexRepo) BatchUpdateSubjectOrder(ctx context.Context, id model.IndexID, items []index.SubjectSortItem) error {
+	ret := _mock.Called(ctx, id, items)
+
+	if len(ret) == 0 {
+		panic("no return value specified for BatchUpdateSubjectOrder")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, model.IndexID, []index.SubjectSortItem) error); ok {
+		r0 = returnFunc(ctx, id, items)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// IndexRepo_BatchUpdateSubjectOrder_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BatchUpdateSubjectOrder'
+type IndexRepo_BatchUpdateSubjectOrder_Call struct {
+	*mock.Call
+}
+
+// BatchUpdateSubjectOrder is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id model.IndexID
+//   - items []index.SubjectSortItem
+func (_e *IndexRepo_Expecter) BatchUpdateSubjectOrder(ctx interface{}, id interface{}, items interface{}) *IndexRepo_BatchUpdateSubjectOrder_Call {
+	return &IndexRepo_BatchUpdateSubjectOrder_Call{Call: _e.mock.On("BatchUpdateSubjectOrder", ctx, id, items)}
+}
+
+func (_c *IndexRepo_BatchUpdateSubjectOrder_Call) Run(run func(ctx context.Context, id model.IndexID, items []index.SubjectSortItem)) *IndexRepo_BatchUpdateSubjectOrder_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 model.IndexID
+		if args[1] != nil {
+			arg1 = args[1].(model.IndexID)
+		}
+		var arg2 []index.SubjectSortItem
+		if args[2] != nil {
+			arg2 = args[2].([]index.SubjectSortItem)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *IndexRepo_BatchUpdateSubjectOrder_Call) Return(err error) *IndexRepo_BatchUpdateSubjectOrder_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *IndexRepo_BatchUpdateSubjectOrder_Call) RunAndReturn(run func(ctx context.Context, id model.IndexID, items []index.SubjectSortItem) error) *IndexRepo_BatchUpdateSubjectOrder_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CountSubjects provides a mock function for the type IndexRepo
 func (_mock *IndexRepo) CountSubjects(ctx context.Context, id model.IndexID, subjectType model.SubjectType) (int64, error) {
 	ret := _mock.Called(ctx, id, subjectType)

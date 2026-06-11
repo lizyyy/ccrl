@@ -22,6 +22,8 @@ import (
 	"github.com/trim21/errgo"
 
 	"github.com/bangumi/server/domain/gerr"
+	"github.com/bangumi/server/internal/index"
+	"github.com/bangumi/server/internal/model"
 	"github.com/bangumi/server/web/req"
 	"github.com/bangumi/server/web/res"
 )
@@ -90,4 +92,46 @@ func (h Handler) RemoveIndexSubject(c *echo.Context) error {
 		return errgo.Wrap(err, "failed to delete subject from index")
 	}
 	return nil
+}
+
+func (h Handler) BatchUpdateIndexSubjects(c *echo.Context) error {
+	var reqData req.IndexBatchReorderSubjects
+	if err := c.Echo().JSONSerializer.Deserialize(c, &reqData); err != nil {
+		return res.JSONError(c, err)
+	}
+
+	if len(reqData.Subjects) == 0 {
+		return res.BadRequest("subjects must not be empty")
+	}
+
+	seen := make(map[model.SubjectID]struct{}, len(reqData.Subjects))
+	for _, item := range reqData.Subjects {
+		if _, ok := seen[item.SubjectID]; ok {
+			return res.BadRequest("duplicate subject_id in request")
+		}
+		seen[item.SubjectID] = struct{}{}
+	}
+
+	indexID, err := req.ParseID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+	idx, err := h.ensureIndexPermission(c, indexID)
+	if err != nil {
+		return err
+	}
+
+	items := make([]index.SubjectSortItem, len(reqData.Subjects))
+	for i, s := range reqData.Subjects {
+		items[i] = index.SubjectSortItem{SubjectID: s.SubjectID, Sort: s.SortKey}
+	}
+
+	if err := h.i.BatchUpdateSubjectOrder(c.Request().Context(), idx.ID, items); err != nil {
+		if errors.Is(err, gerr.ErrSubjectNotFound) {
+			return res.NotFound("subject not found in this index")
+		}
+		return errgo.Wrap(err, "failed to batch update subject order")
+	}
+
+	return c.NoContent(http.StatusNoContent)
 }

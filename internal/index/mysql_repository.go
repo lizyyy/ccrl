@@ -279,6 +279,45 @@ func (r mysqlRepo) DeleteIndexSubject(
 	return r.countSubjectTotal(ctx, id)
 }
 
+func (r mysqlRepo) BatchUpdateSubjectOrder(
+	ctx context.Context, id model.IndexID, items []SubjectSortItem,
+) error {
+	if _, err := r.Get(ctx, id); err != nil {
+		return err
+	}
+
+	return r.q.Transaction(func(tx *query.Query) error {
+		// fetch all valid (non-deleted) subject IDs for this index
+		rows, err := tx.IndexSubject.WithContext(ctx).
+			Select(tx.IndexSubject.SubjectID).
+			Where(tx.IndexSubject.IndexID.Eq(id), tx.IndexSubject.Cat.Eq(0)).
+			Find()
+		if err != nil {
+			return errgo.Wrap(err, "dal")
+		}
+
+		valid := make(map[model.SubjectID]struct{}, len(rows))
+		for _, row := range rows {
+			valid[row.SubjectID] = struct{}{}
+		}
+
+		for _, item := range items {
+			if _, ok := valid[item.SubjectID]; !ok {
+				return gerr.ErrSubjectNotFound
+			}
+
+			result, err := tx.IndexSubject.WithContext(ctx).
+				Where(tx.IndexSubject.IndexID.Eq(id), tx.IndexSubject.SubjectID.Eq(item.SubjectID)).
+				UpdateColumnSimple(tx.IndexSubject.Order.Value(item.Sort))
+			if err = r.WrapResult(result, err, "failed to update index subject order"); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+}
+
 func (r mysqlRepo) GetIndexCollect(ctx context.Context, id model.IndexID, uid model.UserID) (*IndexCollect, error) {
 	collect, err := r.q.IndexCollect.WithContext(ctx).
 		Where(

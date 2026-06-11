@@ -35,6 +35,11 @@ type IndexRepo interface {
 	Delete(ctx context.Context, id model.IndexID) error
 }
 
+type SubjectSortItem struct {
+	SubjectID model.SubjectID
+	Sort      uint32
+}
+
 type SubjectRepo interface {
 	CountSubjects(ctx context.Context, id model.IndexID, subjectType model.SubjectType) (int64, error)
 	ListSubjects(
@@ -45,6 +50,9 @@ type SubjectRepo interface {
 	) (*Subject, error)
 	DeleteIndexSubject(
 		ctx context.Context, id model.IndexID, subjectID model.SubjectID,
+	) error
+	BatchUpdateSubjectOrder(
+		ctx context.Context, id model.IndexID, items []SubjectSortItem,
 	) error
 }
 
