@@ -10,6 +10,53 @@ An Android library providing APIs to interact with beacons.  Please visit the
 
 If you want this library to work with proprietary or custom beacons, see the [BeaconParser](http://altbeacon.github.io/android-beacon-library/javadoc/org/altbeacon/beacon/BeaconParser.html) class.
 
+### Custom BeaconParser quick reference
+
+A `BeaconParser` layout string describes where each field lives in the advertisement bytes.
+Register your parser **before** you start ranging or monitoring:
+
+```java
+BeaconManager.getBeaconParsers().add(
+    new BeaconParser("my-beacon")
+        .setBeaconLayout("m:2-3=cafe,i:4-19,i:20-21,i:22-23,p:24-24,d:25-25"));
+```
+
+**Layout term prefixes:**
+
+| Prefix | Syntax | Description |
+|--------|--------|-------------|
+| `m` | `m:START-END=HEX` | Matching type code (exactly one; big-endian hex) |
+| `s` | `s:START-END=HEX` | GATT service UUID – 2, 4, or 16 bytes (write big-endian; matched little-endian on air) |
+| `i` | `i:START-END[l][v]` | Identifier – at least one; `l` = little-endian, `v` = variable length |
+| `d` | `d:START-END[l]` | Data field – optional, multiple allowed; `l` = little-endian |
+| `p` | `p:START-END[:CORR]` | TX power – signed byte(s); optional `:CORR` dBm correction |
+| `x` | `x` (standalone) | Extra frame flag for multi-frame beacons (no `i`/`p` required) |
+
+**Key rules:**
+- For manufacturer-data beacons (AD type 0xFF), offsets start from the 2-byte company code at bytes 0-1. The company code is auto-parsed into `Beacon.getManufacturer()` — **do not match on bytes 0-1** or you restrict to one manufacturer.
+- For GATT service-data beacons (AD type 0x16), use `s` to match the service UUID. Write the UUID big-endian in the layout; the library handles the little-endian conversion.
+- Append `l` to `i` or `d` terms for little-endian fields; append `v` to `i` terms if the identifier may be shorter than declared (e.g. encoded URLs).
+
+**Examples:**
+
+```java
+// Manufacturer-data beacon with type code 0xCAFE
+new BeaconParser("custom-mfr")
+    .setBeaconLayout("m:2-3=cafe,i:4-19,i:20-21,i:22-23,p:24-24");
+
+// GATT service-data beacon (16-bit UUID 0xFE9A) with little-endian counter
+new BeaconParser("custom-gatt")
+    .setBeaconLayout("s:0-1=fe9a,m:2-2=01,i:3-8,d:9-12l,p:13-13:-20");
+
+// Eddystone-UID with TLM extra frame
+BeaconParser uidParser = new BeaconParser("eddystone-uid")
+    .setBeaconLayout("s:0-1=feaa,m:2-2=00,p:3-3:-41,i:4-13,i:14-19");
+uidParser.addExtraDataParser(new BeaconParser("eddystone-tlm")
+    .setBeaconLayout("x,s:0-1=feaa,m:2-2=20,d:3-3,d:4-5,d:6-7,d:8-11,d:12-15"));
+```
+
+See the [`BeaconParser.setBeaconLayout()` Javadoc](http://altbeacon.github.io/android-beacon-library/javadoc/org/altbeacon/beacon/BeaconParser.html#setBeaconLayout-java.lang.String-) for full syntax details, endianness rules, and variable-length identifier behavior.
+
 ## What does this library do?
 
 It allows Android devices to use beacons much like iOS devices do.  An app can request to get notifications when one

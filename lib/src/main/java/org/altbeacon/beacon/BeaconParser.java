@@ -19,23 +19,77 @@ import java.util.regex.Pattern;
 /**
  * Created by dyoung on 7/21/14.
  *
- * <p>A <code>BeaconParser</code> may be used to tell the library how to decode a beacon's fields
- * from a Bluetooth LE advertisement by specifying what byte offsets match what fields, and what
- * byte sequence signifies the beacon.  Defining a parser for a specific beacon type may be handled
- * via subclassing ({@link AltBeaconParser see AltBeaconParser}) or by simply constructing an instance and calling the
- * <code>setLayout</code> method.  Either way, you will then need to tell the BeaconManager about
- * it like so:</p>
+ * <p>A {@code BeaconParser} tells the library how to decode (and encode) a beacon's fields
+ * from a Bluetooth LE advertisement.  You describe the wire format with a short
+ * <em>layout string</em> that maps byte offsets to identifiers, data fields, a power
+ * calibration value, and an optional matching byte sequence that distinguishes this beacon
+ * type from others.</p>
+ *
+ * <h3>Quick start</h3>
+ *
+ * <p>Register a parser with {@link BeaconManager} before starting to range or monitor:</p>
  *
  * <pre><code>
- * BeaconManager.getBeaconParsers().add(new BeaconParser()
- *   .setBeaconLayout("m:2-3=beac,i:4-19,i:20-21,i:22-23,p:24-24,d:25-25"));
- * </pre></code>
+ * // Manufacturer-data beacon (e.g. AltBeacon)
+ * BeaconManager.getBeaconParsers().add(new BeaconParser("my-custom-beacon")
+ *     .setBeaconLayout("m:2-3=beac,i:4-19,i:20-21,i:22-23,p:24-24,d:25-25"));
  *
- * <p>
- * For more information on how to set up parsing of a beacon,
- * {@link #setBeaconLayout(String) see setBeaconLayout(String)}
- * </p>
+ * // GATT service-data beacon (e.g. Eddystone-UID)
+ * BeaconManager.getBeaconParsers().add(new BeaconParser("eddystone-uid")
+ *     .setBeaconLayout("s:0-1=feaa,m:2-2=00,p:3-3:-41,i:4-13,i:14-19"));
+ * </code></pre>
  *
+ * <h3>Two advertisement styles</h3>
+ *
+ * <p>BLE beacons use one of two PDU types, and offsets in the layout string are relative to
+ * different starting points depending on which type is used:</p>
+ *
+ * <ul>
+ *   <li><b>Manufacturer Specific Data (AD type 0xFF)</b> &ndash; offsets are relative to
+ *       the first byte of the two-byte <em>company code</em>.  Bytes 0-1 are therefore the
+ *       company code (transmitted in little-endian order per the Bluetooth Core Spec) and are
+ *       automatically stored in {@link Beacon#getManufacturer()}.  Your matching expression
+ *       ({@code m}) should normally start at offset 2 or later so that the parser is not
+ *       restricted to a single manufacturer.</li>
+ *   <li><b>GATT Service Data (AD types 0x16 / 0x20 / 0x21)</b> &ndash; offsets are relative
+ *       to the first byte of the service UUID inside the PDU.  Use the {@code s} prefix to
+ *       match the service UUID (e.g. {@code s:0-1=feaa} for Eddystone's 16-bit UUID).  The
+ *       service UUID is always transmitted little-endian on the wire; in the layout you write
+ *       it in <em>big-endian</em> (natural reading order).</li>
+ * </ul>
+ *
+ * <h3>Predefined layouts</h3>
+ *
+ * <p>The following constants are provided for common beacon types:</p>
+ * <ul>
+ *   <li>{@link #ALTBEACON_LAYOUT} &ndash; AltBeacon</li>
+ *   <li>{@link #EDDYSTONE_UID_LAYOUT} &ndash; Eddystone-UID</li>
+ *   <li>{@link #EDDYSTONE_URL_LAYOUT} &ndash; Eddystone-URL (variable-length identifier)</li>
+ *   <li>{@link #EDDYSTONE_TLM_LAYOUT} &ndash; Eddystone-TLM (extra frame, data-only)</li>
+ *   <li>{@link #URI_BEACON_LAYOUT} &ndash; UriBeacon</li>
+ * </ul>
+ *
+ * <h3>Custom parser example &ndash; hypothetical manufacturer beacon</h3>
+ *
+ * <p>Suppose a proprietary beacon puts a 2-byte type code {@code 0xABCD} at offsets 2-3,
+ * followed by an 8-byte identifier, a 2-byte counter (little-endian), and a 1-byte TX power
+ * at offset 13.  The layout and registration would be:</p>
+ *
+ * <pre><code>
+ * //                      type code    identifier   counter(LE)   TX power
+ * //                      |            |            |             |
+ * String layout = "m:2-3=abcd,i:4-11,d:12-13l,p:14-14";
+ *
+ * BeaconManager.getBeaconParsers().add(
+ *     new BeaconParser("my-mfr-beacon")
+ *         .setBeaconLayout(layout));
+ * </code></pre>
+ *
+ * <p>For full layout syntax details, see {@link #setBeaconLayout(String)}.</p>
+ *
+ * @see #setBeaconLayout(String)
+ * @see #addExtraDataParser(BeaconParser)
+ * @see AltBeaconParser
  */
 public class BeaconParser implements Serializable {
     private static final String TAG = "BeaconParser";
@@ -100,72 +154,214 @@ public class BeaconParser implements Serializable {
      * <p>Defines a beacon field parsing algorithm based on a string designating the zero-indexed
      * offsets to bytes within a BLE advertisement.</p>
      *
-     * <p>If you want to see examples of how other folks have set up BeaconParsers for different
-     * kinds of beacons, try doing a Google search for "getBeaconParsers" (include the quotes in
-     * the search.)</p>
+     * <h3>Layout string grammar</h3>
      *
-     * <p>Four prefixes are allowed in the string:</p>
+     * <p>A layout string is a comma-separated list of <em>terms</em>.  Each term starts with a
+     * single-letter prefix that declares its role:</p>
+     *
+     * <table border="1" cellpadding="4">
+     *   <tr><th>Prefix</th><th>Syntax</th><th>Required?</th><th>Description</th></tr>
+     *   <tr>
+     *     <td>{@code m}</td>
+     *     <td>{@code m:START-END=HEX}</td>
+     *     <td>Exactly one (unless {@code x} is present)</td>
+     *     <td>Matching beacon type code.  The parser only fires when the bytes at offsets
+     *         {@code START} through {@code END} (inclusive) equal the big-endian hex value
+     *         {@code HEX}.  Example: {@code m:2-3=beac}</td>
+     *   </tr>
+     *   <tr>
+     *     <td>{@code s}</td>
+     *     <td>{@code s:START-END=HEX}</td>
+     *     <td>Optional (only for GATT service-data beacons)</td>
+     *     <td>Service UUID to match.  Write the UUID in big-endian (natural reading order) in the
+     *         layout; the library automatically converts to little-endian for on-air matching
+     *         as required by the Bluetooth Core Spec.  Supported lengths:
+     *         <b>2 bytes</b> (16-bit UUID, e.g. {@code s:0-1=feaa}),
+     *         <b>4 bytes</b> (32-bit UUID, e.g. {@code s:0-3=0000feaa}), and
+     *         <b>16 bytes</b> (128-bit UUID, e.g. {@code s:0-15=01020304-0506-0708-090a-0b0c0d0e0f10}).
+     *         Dashes in 128-bit UUIDs are allowed and stripped before parsing.</td>
+     *   </tr>
+     *   <tr>
+     *     <td>{@code i}</td>
+     *     <td>{@code i:START-END[l][v]}</td>
+     *     <td>At least one (unless {@code x} is present)</td>
+     *     <td>Identifier field.  Multiple {@code i} terms are allowed; they populate
+     *         {@link Beacon#getIdentifiers()} in declaration order.  Optional suffixes:
+     *         {@code l} = little-endian, {@code v} = variable length (see below).</td>
+     *   </tr>
+     *   <tr>
+     *     <td>{@code p}</td>
+     *     <td>{@code p:START-END[:CORRECTION]}</td>
+     *     <td>Exactly one (unless {@code x} is present)</td>
+     *     <td>Signed TX power calibration byte(s).  The optional {@code :CORRECTION} is an
+     *         integer (positive or negative) added to the parsed value.  Use this when the
+     *         beacon's power byte represents a reference distance other than 1&nbsp;m; for
+     *         example Eddystone calibrates at 0&nbsp;m, so a correction of {@code -41} converts
+     *         it to an approximate 1&nbsp;m value: {@code p:3-3:-41}.</td>
+     *   </tr>
+     *   <tr>
+     *     <td>{@code d}</td>
+     *     <td>{@code d:START-END[l]}</td>
+     *     <td>Optional, multiple allowed</td>
+     *     <td>Data field.  Parsed as an unsigned integer and stored in
+     *         {@link Beacon#getDataFields()} in declaration order.  Optional suffix:
+     *         {@code l} = little-endian.</td>
+     *   </tr>
+     *   <tr>
+     *     <td>{@code x}</td>
+     *     <td>{@code x} (standalone, no colon)</td>
+     *     <td>Optional</td>
+     *     <td>Marks this layout as an <em>extra frame</em>: a secondary advertisement from a
+     *         multi-frame beacon (e.g.&nbsp;Eddystone-TLM).  Extra-frame layouts do not
+     *         require {@code i} or {@code p} terms and produce {@link Beacon} objects that
+     *         carry only data fields.  Register them with
+     *         {@link #addExtraDataParser(BeaconParser)} on the primary parser.</td>
+     *   </tr>
+     * </table>
+     *
+     * <h3>Byte offsets &amp; manufacturer code (offsets 0-1)</h3>
+     *
+     * <p><b>Manufacturer-data beacons (AD type 0xFF):</b> all offsets are relative to the first
+     * byte of the two-byte company code inside the Manufacturer Specific Data PDU.  Bytes 0-1
+     * are therefore the company code, transmitted <em>little-endian</em> per the Bluetooth Core
+     * Spec.  The library reads bytes 0-1 automatically and stores the result in
+     * {@link Beacon#getManufacturer()}.</p>
+     *
+     * <p><b>Do not match on bytes 0-1</b> unless you intentionally want to restrict to a single
+     * manufacturer.  Start your {@code m} expression at offset 2 or later:</p>
      *
      * <pre>
-     *   m - matching byte sequence for this beacon type to parse (exactly one required)
-     *   s - ServiceUuid for this beacon type to parse (optional, only for Gatt-based beacons)
-     *   i - identifier (at least one required, multiple allowed)
-     *   p - power calibration field (exactly one required)
-     *   d - data field (optional, multiple allowed)
-     *   x - extra layout.  Signifies that the layout is secondary to a primary layout with the same
-     *       matching byte sequence (or ServiceUuid).  Extra layouts do not require power or
-     *       identifier fields and create Beacon objects without identifiers.
+     *   Good:  "m:2-3=beac, ..."   &larr; matches any manufacturer that uses type code 0xBEAC
+     *   Bad:   "m:0-3=4c00beac,..."  &larr; only matches manufacturer 0x004C (Apple)
      * </pre>
      *
-     * <p>Each prefix is followed by a colon, then an inclusive decimal byte offset for the field from
-     * the beginning of the advertisement.  In the case of the m prefix, an = sign follows the byte
-     * offset, followed by a big endian hex representation of the bytes that must be matched for
-     * this beacon type.  When multiple i or d entries exist in the string, they will be added in
-     * order of definition to the identifier or data array for the beacon when parsing the beacon
-     * advertisement.  Terms are separated by commas.</p>
+     * <p><b>GATT service-data beacons (AD types 0x16 / 0x20 / 0x21):</b> offsets are relative
+     * to the first byte of the service UUID inside the Service Data PDU.  Use the {@code s}
+     * prefix to declare and match the service UUID (e.g. {@code s:0-1=feaa}); remaining fields
+     * follow sequentially after the UUID bytes.</p>
      *
-     * <p>All offsets from the start of the advertisement are relative to the first byte of the
-     * two byte manufacturer code.  The manufacturer code is therefore always at position 0-1</p>
+     * <h3>Endianness (the {@code l} suffix)</h3>
      *
-     * <p>All data field and identifier expressions may be optionally suffixed with the letter l, which
-     * indicates the field should be parsed as little endian.  If not present, the field will be presumed
-     * to be big endian.  Note: serviceUuid fields are always little endian.
+     * <p>By default every {@code i} and {@code d} field is parsed as <b>big-endian</b> (most
+     * significant byte first).  Append the letter {@code l} (lowercase L) to parse the field
+     * as <b>little-endian</b> (least significant byte first):</p>
      *
-     * <p>Identifier fields may be optionally suffixed with the letter v, which
-     * indicates the field is variable length, and may be shorter than the declared length if the
-     * parsed PDU for the advertisement is shorter than needed to parse the full identifier.
-     *
-     * <p>If the expression cannot be parsed, a <code>BeaconLayoutException</code> is thrown.</p>
-     *
-     * <p>Example of a parser string for AltBeacon:</p>
-     *
-     * </pre>
-     *   "m:2-3=beac,i:4-19,i:20-21,i:22-23,p:24-24,d:25-25"
+     * <pre>
+     *   "i:4-5"   &rarr; big-endian:    bytes [0x01, 0x02] &rarr; 0x0102
+     *   "i:4-5l"  &rarr; little-endian: bytes [0x01, 0x02] &rarr; 0x0201
      * </pre>
      *
-     * <p>This signifies that the beacon type will be decoded when an advertisement is found with
-     * 0xbeac in bytes 2-3, and a three-part identifier will be pulled out of bytes 4-19, bytes
-     * 20-21 and bytes 22-23, respectively.  A signed power calibration value will be pulled out of
-     * byte 24, and a data field will be pulled out of byte 25.</p>
+     * <p>The {@code l} suffix applies only to {@code i} and {@code d} terms.  The {@code s}
+     * (service UUID) field is <em>always</em> matched in little-endian order because the
+     * Bluetooth Core Spec mandates that service UUIDs are transmitted little-endian.  You still
+     * write the UUID value in big-endian (natural reading order) in the layout string; the
+     * library handles the byte-swap internally.</p>
      *
-     * Note: bytes 0-1 of the BLE manufacturer advertisements are the two byte manufacturer code.
-     * Generally you should not match on these two bytes when using a BeaconParser, because it will
-     * limit your parser to matching only a transmitter made by a specific manufacturer.  Software
-     * and operating systems that scan for beacons typically ignore these two bytes, allowing beacon
-     * manufacturers to use their own company code assigned by Bluetooth SIG.  The default parser
-     * implementation will already pull out this company code and store it in the
-     * beacon.mManufacturer field.  Matcher expressions should therefore start with "m2-3:" followed
-     * by the multi-byte hex value that signifies the beacon type.
+     * <p>The {@code m} (matching type code) value is always compared big-endian as written in
+     * the layout.  The {@code p} (power) field is always read big-endian.</p>
      *
-     * <p>
-     * Extra layouts can also be added by using:
+     * <h3>Variable-length identifiers (the {@code v} suffix)</h3>
+     *
+     * <p>Append the letter {@code v} to an {@code i} term to declare a variable-length
+     * identifier (may be combined with {@code l}, e.g. {@code i:4-21lv}):</p>
+     *
+     * <pre>
+     *   "s:0-1=feaa,m:2-2=10,p:3-3:-41,i:4-21v"
+     * </pre>
+     *
+     * <p>Here, identifier 0 is declared to span offsets 4 through 21 (up to 18 bytes), but if
+     * the actual PDU is shorter, the identifier is silently truncated to whatever bytes are
+     * available.  If the PDU is so short that even the start offset is beyond the PDU end, the
+     * packet is rejected as malformed and {@code fromScanData} returns {@code null}.</p>
+     *
+     * <p>Without the {@code v} suffix, a PDU that is too short for a declared identifier is
+     * either zero-padded (when {@link #setAllowPduOverflow(Boolean)} is {@code true}, the
+     * default) or causes the packet to be rejected entirely (when set to {@code false}).</p>
+     *
+     * <h3>Extra frames / multi-frame beacons</h3>
+     *
+     * <p>Some beacon protocols transmit more than one advertisement type.  For example,
+     * Eddystone beacons can transmit UID frames and TLM (telemetry) frames on the same service
+     * UUID.  To decode both:</p>
+     *
+     * <ol>
+     *   <li>Register the primary parser (the one with identifiers) normally.</li>
+     *   <li>Create a second parser whose layout starts with {@code x,} and register it via
+     *       {@link #addExtraDataParser(BeaconParser)} on the primary parser.</li>
+     * </ol>
+     *
+     * <pre><code>
+     * BeaconParser uidParser = new BeaconParser("eddystone-uid")
+     *     .setBeaconLayout("s:0-1=feaa,m:2-2=00,p:3-3:-41,i:4-13,i:14-19");
+     *
+     * BeaconParser tlmParser = new BeaconParser("eddystone-tlm")
+     *     .setBeaconLayout("x,s:0-1=feaa,m:2-2=20,d:3-3,d:4-5,d:6-7,d:8-11,d:12-15");
+     *
+     * uidParser.addExtraDataParser(tlmParser);
+     * BeaconManager.getBeaconParsers().add(uidParser);
+     * </code></pre>
+     *
+     * <p>The extra parser's data fields are merged into the {@link Beacon} that was identified
+     * by the primary parser.  Only the primary parser needs to be added to
+     * {@link BeaconManager}.</p>
+     *
+     * <h3>Complete examples</h3>
+     *
+     * <h4>1. Custom manufacturer-data beacon</h4>
+     *
+     * <p>A hypothetical beacon uses manufacturer-specific data (AD type 0xFF) with a 2-byte
+     * type code {@code 0xCAFE} at offsets 2-3, a 16-byte UUID identifier, a 2-byte major
+     * (big-endian), a 2-byte minor (big-endian), and 1-byte TX power:</p>
+     *
+     * <pre><code>
+     * // Byte map (offsets within manufacturer data PDU):
+     * //   0-1   Company code (auto-parsed, do NOT include in 'm')
+     * //   2-3   Type code 0xCAFE
+     * //   4-19  UUID (16 bytes, big-endian)
+     * //  20-21  Major (2 bytes, big-endian)
+     * //  22-23  Minor (2 bytes, big-endian)
+     * //  24     TX power (signed byte)
+     *
+     * BeaconManager.getBeaconParsers().add(
+     *     new BeaconParser("custom-mfr")
+     *         .setBeaconLayout("m:2-3=cafe,i:4-19,i:20-21,i:22-23,p:24-24"));
+     * </code></pre>
+     *
+     * <h4>2. Custom GATT service-data beacon with little-endian data</h4>
+     *
+     * <p>A beacon advertises on 16-bit GATT service UUID {@code 0xFE9A} with a 1-byte frame
+     * type {@code 0x01} at offset 2, a 6-byte identifier, a 4-byte little-endian counter, and
+     * TX power at offset 12 with a -20&nbsp;dBm correction:</p>
+     *
+     * <pre><code>
+     * // Byte map (offsets within service data PDU):
+     * //   0-1   Service UUID 0xFE9A (write big-endian; matched little-endian on air)
+     * //   2     Frame type 0x01
+     * //   3-8   Identifier (6 bytes)
+     * //   9-12  Counter (4 bytes, little-endian)
+     * //  13     TX power (correction: -20)
+     *
+     * BeaconManager.getBeaconParsers().add(
+     *     new BeaconParser("custom-gatt")
+     *         .setBeaconLayout("s:0-1=fe9a,m:2-2=01,i:3-8,d:9-12l,p:13-13:-20"));
+     * </code></pre>
+     *
+     * <h4>3. Variable-length identifier (URL-style beacon)</h4>
+     *
+     * <pre><code>
+     * // The identifier occupies up to 18 bytes but may be shorter if the URL is short.
+     * BeaconManager.getBeaconParsers().add(
+     *     new BeaconParser("url-style")
+     *         .setBeaconLayout("s:0-1=feaa,m:2-2=10,p:3-3:-41,i:4-21v"));
+     * </code></pre>
+     *
+     * <p>If the expression cannot be parsed, a {@link BeaconLayoutException} is thrown.</p>
+     *
+     * @param beaconLayout the layout string (e.g. {@code "m:2-3=beac,i:4-19,i:20-21,i:22-23,p:24-24,d:25-25"})
+     * @return this {@code BeaconParser} instance for method chaining
+     * @throws BeaconLayoutException if the layout string cannot be parsed
      * @see #addExtraDataParser(BeaconParser)
-     * This is the preferred method and matching BeaconLayouts by serviceUUID will be deprecated in
-     * the future.
-     * </p>
-     *
-     * @param beaconLayout
-     * @return the BeaconParser instance
+     * @see #setAllowPduOverflow(Boolean)
      */
     public BeaconParser setBeaconLayout(String beaconLayout) {
         LogManager.d(TAG, "API setBeaconLayout "+beaconLayout);
