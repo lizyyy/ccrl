@@ -185,5 +185,5 @@ func deleteTopic(c *gin.Context) interface{} {
 		return errors.New("empty topic")
 	}
 
-	return GetStore().DeleteKV(topicsCat, topic)
+	return DeleteTopic(topic)
 }

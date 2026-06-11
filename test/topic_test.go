@@ -3,6 +3,7 @@ package test
 import (
 	"context"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -10,7 +11,9 @@ import (
 	"github.com/dtm-labs/dtm/client/dtmcli/dtmimp"
 	"github.com/dtm-labs/dtm/client/dtmgrpc/dtmgimp"
 	"github.com/dtm-labs/dtm/client/dtmgrpc/dtmgpb"
+	"github.com/dtm-labs/dtm/dtmsvr"
 	"github.com/dtm-labs/dtm/dtmutil"
+	"github.com/dtm-labs/dtm/test/busi"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
 )
@@ -148,4 +151,76 @@ func grpcDeleteTopic(topic string) error {
 		&dtmgpb.DtmTopicRequest{
 			Topic: topic})
 	return err
+}
+
+// TestTopicDeleteClearsCache verifies that after a topic is deleted, the
+// in-memory cache is cleared (both immediately and after the cron refresh),
+// so that msg transactions are NOT dispatched to stale subscriber URLs.
+func TestTopicDeleteClearsCache(t *testing.T) {
+	const topicName = "test_topic_DeleteClearsCache"
+	const fakeURL = "http://localhost:9999/should_never_be_called"
+
+	// Step 1: Subscribe and populate the cache.
+	assert.Nil(t, httpSubscribe(topicName, fakeURL))
+	dtmsvr.CronUpdateTopicsMapOnce()
+
+	// Step 2: Verify the cache has the subscriber.
+	urls := dtmsvr.Topic2URLs(topicName)
+	assert.Equal(t, []string{fakeURL}, urls, "cache should contain the subscriber before deletion")
+
+	// Step 3: Delete via HTTP and verify the cache is cleared immediately.
+	assert.Nil(t, httpDeleteTopic(topicName))
+	urls = dtmsvr.Topic2URLs(topicName)
+	assert.Empty(t, urls, "cache should be empty immediately after DeleteTopic")
+
+	// Step 4: After a cron refresh, the cache must still be empty
+	// (this was the original bug: the stale entry persisted across cron ticks).
+	dtmsvr.CronUpdateTopicsMapOnce()
+	urls = dtmsvr.Topic2URLs(topicName)
+	assert.Empty(t, urls, "cache should remain empty after cron refresh")
+
+	// Step 5: A msg transaction targeting the deleted topic must fail.
+	req := busi.GenReqHTTP(30, false, false)
+	msg := dtmcli.NewMsg(dtmutil.DefaultHTTPServer, dtmimp.GetFuncName()).
+		AddTopic(topicName, &req)
+	msg.QueryPrepared = busi.Busi + "/QueryPrepared"
+	err := msg.Submit()
+	assert.Error(t, err)
+	assert.True(t, strings.Contains(err.Error(), "topic not found"),
+		"submitting to a deleted topic should fail with 'topic not found', got: %v", err)
+}
+
+// TestTopicDeleteClearsCacheGrpc is the same as TestTopicDeleteClearsCache
+// but exercises the gRPC delete path.
+func TestTopicDeleteClearsCacheGrpc(t *testing.T) {
+	const topicName = "test_topic_DeleteClearsCacheGrpc"
+	const fakeURL = "http://localhost:9999/should_never_be_called_grpc"
+
+	// Step 1: Subscribe and populate the cache.
+	assert.Nil(t, grpcSubscribe(topicName, fakeURL))
+	dtmsvr.CronUpdateTopicsMapOnce()
+
+	// Step 2: Verify the cache has the subscriber.
+	urls := dtmsvr.Topic2URLs(topicName)
+	assert.Equal(t, []string{fakeURL}, urls, "cache should contain the subscriber before deletion")
+
+	// Step 3: Delete via gRPC and verify the cache is cleared immediately.
+	assert.Nil(t, grpcDeleteTopic(topicName))
+	urls = dtmsvr.Topic2URLs(topicName)
+	assert.Empty(t, urls, "cache should be empty immediately after gRPC DeleteTopic")
+
+	// Step 4: After a cron refresh, the cache must still be empty.
+	dtmsvr.CronUpdateTopicsMapOnce()
+	urls = dtmsvr.Topic2URLs(topicName)
+	assert.Empty(t, urls, "cache should remain empty after cron refresh")
+
+	// Step 5: A msg transaction targeting the deleted topic must fail.
+	req := busi.GenReqHTTP(30, false, false)
+	msg := dtmcli.NewMsg(dtmutil.DefaultHTTPServer, dtmimp.GetFuncName()).
+		AddTopic(topicName, &req)
+	msg.QueryPrepared = busi.Busi + "/QueryPrepared"
+	err := msg.Submit()
+	assert.Error(t, err)
+	assert.True(t, strings.Contains(err.Error(), "topic not found"),
+		"submitting to a deleted topic should fail with 'topic not found', got: %v", err)
 }

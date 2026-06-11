@@ -79,5 +79,5 @@ func (s *dtmServer) Unsubscribe(ctx context.Context, in *pb.DtmTopicRequest) (*e
 }
 
 func (s *dtmServer) DeleteTopic(ctx context.Context, in *pb.DtmTopicRequest) (*emptypb.Empty, error) {
-	return &emptypb.Empty{}, dtmgrpc.DtmError2GrpcError(GetStore().DeleteKV(topicsCat, in.Topic))
+	return &emptypb.Empty{}, dtmgrpc.DtmError2GrpcError(DeleteTopic(in.Topic))
 }
