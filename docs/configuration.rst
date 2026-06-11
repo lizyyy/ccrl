@@ -1531,7 +1531,8 @@ above constraints and additions.
 
 Adding ``rpcinterface:x`` settings in the configuration file is only
 useful for people who wish to extend supervisor with additional custom
-behavior.
+behavior.  For a comprehensive guide to writing your own plugin, see
+:ref:`rpcinterface_factories`.
 
 In the sample config file (see :ref:`create_config`), there is a section
 which is named ``[rpcinterface:supervisor]``.  By default it looks like the
@@ -1542,51 +1543,84 @@ following.
    [rpcinterface:supervisor]
    supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
 
-The ``[rpcinterface:supervisor]`` section *must* remain in the
+The ``[rpcinterface:supervisor]`` section **must** remain in the
 configuration for the standard setup of supervisor to work properly.
+It registers the built-in ``supervisor.*`` XML-RPC namespace that
+both ``supervisorctl`` and the web interface depend on for every
+management operation (starting/stopping processes, reading logs,
+querying state, etc.).  Removing it will cause ``supervisorctl``
+and the web UI to fail.  See
+:ref:`rpcinterface_supervisor_required` for details.
+
 If you don't want supervisor to do anything it doesn't already do out
 of the box, this is all you need to know about this type of section.
 
 However, if you wish to add rpc interface namespaces in order to
 customize supervisor, you may add additional ``[rpcinterface:foo]``
-sections, where "foo" represents the namespace of the interface (from
-the web root), and the value named by
-``supervisor.rpcinterface_factory`` is a factory callable which should
-have a function signature that accepts a single positional argument
-``supervisord`` and as many keyword arguments as required to perform
-configuration.  Any extra key/value pairs defined within the
-``[rpcinterface:x]`` section will be passed as keyword arguments to
-the factory.
+sections, where ``foo`` becomes the XML-RPC namespace of the
+interface (from the web root).
 
-Here's an example of a factory function, created in the
-``__init__.py`` file of the Python package ``my.package``.
+The ``supervisor.rpcinterface_factory`` value uses an entry-point
+object reference of the form ``dotted.module.name:callable_name``.
+The part before the colon is a Python module path; the part after
+the colon is the callable attribute inside that module.
+
+The factory callable must accept a single positional argument
+``supervisord`` and any number of keyword arguments.  All other
+key/value pairs in the section (everything except
+``supervisor.rpcinterface_factory``) are passed to the factory
+as keyword arguments.
+
+.. important::
+
+   **All configuration values are passed as strings.**  Your factory
+   is responsible for converting them to the appropriate types (e.g.
+   ``int()``, ``float()``, parsing booleans).
+
+Here is an example of a factory function, created in the file
+``my/package/rpc.py``:
 
 .. code-block:: python
 
    from my.package.rpcinterface import AnotherRPCInterface
 
    def make_another_rpcinterface(supervisord, **config):
-       retries = int(config.get('retries', 0))
+       retries = int(config.get('retries', '0'))
        another_rpc_interface = AnotherRPCInterface(supervisord, retries)
        return another_rpc_interface
 
-And a section in the config file meant to configure it.
+And a section in the config file meant to configure it:
 
 .. code-block:: ini
 
    [rpcinterface:another]
-   supervisor.rpcinterface_factory = my.package:make_another_rpcinterface
+   supervisor.rpcinterface_factory = my.package.rpc:make_another_rpcinterface
    retries = 1
+
+Configuration values support ``%(key)s``-style variable expansion,
+the same mechanism used by other Supervisor configuration sections.
 
 ``[rpcinterface:x]`` Section Values
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``supervisor.rpcinterface_factory``
 
-  ``entry point object reference`` dotted name to your RPC interface's
-  factory function.
+  An entry-point object reference (``dotted.module:callable``) that
+  points to the factory callable for this RPC interface.  The factory
+  is called as ``factory(supervisord, **config)`` where ``config``
+  contains all other key/value pairs from this section, as strings.
 
   *Default*: N/A
+
+  *Required*:  Yes.
+
+  *Introduced*: 3.0
+
+Extra key/value pairs
+
+  Any other keys in the section are collected into a ``dict`` and
+  passed to the factory as keyword arguments.  All values are
+  strings; the factory must perform its own type conversion.
 
   *Required*:  No.
 
@@ -1598,5 +1632,5 @@ And a section in the config file meant to configure it.
 .. code-block:: ini
 
    [rpcinterface:another]
-   supervisor.rpcinterface_factory = my.package:make_another_rpcinterface
+   supervisor.rpcinterface_factory = my.package.rpc:make_another_rpcinterface
    retries = 1
