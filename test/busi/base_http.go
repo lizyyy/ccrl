@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/ioutil"
 	"strings"
+	"sync/atomic"
 
 	"github.com/dtm-labs/dtm/client/dtmcli"
 	"github.com/dtm-labs/dtm/client/dtmcli/dtmimp"
@@ -223,6 +224,22 @@ func BaseAddRoute(app *gin.Engine) {
 			return fmt.Errorf(("should be retried"))
 		}
 		retryNums = 3
+		return nil
+	}))
+	// TransOutRetryN: fails MainSwitch.TransOutRetryRemain times then succeeds (atomic, test-controllable)
+	app.POST(BusiAPI+"/TransOutRetryN", dtmutil.WrapHandler(func(c *gin.Context) interface{} {
+		remain := atomic.AddInt32(&MainSwitch.TransOutRetryRemain, -1)
+		if remain >= 0 {
+			return fmt.Errorf("TransOutRetryN: should be retried (remain: %d)", remain)
+		}
+		return nil
+	}))
+	// TransInRetryN: fails MainSwitch.TransInRetryRemain times then succeeds (atomic, test-controllable)
+	app.POST(BusiAPI+"/TransInRetryN", dtmutil.WrapHandler(func(c *gin.Context) interface{} {
+		remain := atomic.AddInt32(&MainSwitch.TransInRetryRemain, -1)
+		if remain >= 0 {
+			return fmt.Errorf("TransInRetryN: should be retried (remain: %d)", remain)
+		}
 		return nil
 	}))
 	app.POST(BusiAPI+"/AlertWebHook", dtmutil.WrapHandler(func(ctx *gin.Context) interface{} {

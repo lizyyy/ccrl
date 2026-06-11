@@ -166,5 +166,47 @@ func TestSagaGlobalTransWithRetryLimitNo(t *testing.T) {
 	waitTransProcessed(gid)
 	assert.Equal(t, StatusFailed, getTransStatus(saga.Gid))
 	assert.Equal(t, []string{StatusSucceed, StatusSucceed, StatusSucceed, StatusPrepared}, getBranchesStatus(saga.Gid))
-	assert.Equal(t, `RetryCount is greater than RetryLimit, RetryLimit: 1`, getTrans(gid).RollbackReason)
+	assert.Contains(t, getTrans(gid).RollbackReason, "RetryCount is greater than RetryLimit, RetryLimit: 1")
+}
+
+// TestSagaRetryLimitPerBranch tests that RetryLimit is applied per-branch, not globally.
+// With 2 concurrent branches each failing 2 times and RetryLimit=2, both should succeed
+// independently (each branch gets its own retry budget).
+func TestSagaRetryLimitPerBranch(t *testing.T) {
+	gid := dtmimp.GetFuncName()
+	saga := dtmcli.NewSaga(dtmutil.DefaultHTTPServer, gid)
+	req := busi.GenReqHTTP(30, false, false)
+	saga.Add(busi.Busi+"/TransOutRetryN", busi.Busi+"/TransOutRevert", &req)
+	saga.Add(busi.Busi+"/TransInRetryN", busi.Busi+"/TransInRevert", &req)
+	saga.SetConcurrent()
+	saga.WaitResult = true
+	saga.WithRetryLimit(2)
+	// Each branch will fail 2 times then succeed on the 3rd attempt
+	busi.MainSwitch.SetTransOutRetry(2)
+	busi.MainSwitch.SetTransInRetry(2)
+	err := saga.Submit()
+	assert.Nil(t, err)
+	waitTransProcessed(gid)
+	assert.Equal(t, StatusSucceed, getTransStatus(gid))
+	assert.Equal(t, []string{StatusPrepared, StatusSucceed, StatusPrepared, StatusSucceed}, getBranchesStatus(gid))
+}
+
+// TestSagaRetryLimitPerBranchExceeded tests that when a single branch exceeds its
+// per-branch RetryLimit, the entire transaction is aborted.
+func TestSagaRetryLimitPerBranchExceeded(t *testing.T) {
+	gid := dtmimp.GetFuncName()
+	saga := dtmcli.NewSaga(dtmutil.DefaultHTTPServer, gid)
+	req := busi.GenReqHTTP(30, false, false)
+	saga.Add(busi.Busi+"/TransOutRetryN", busi.Busi+"/TransOutRevert", &req)
+	saga.Add(busi.Busi+"/TransInRetryN", busi.Busi+"/TransInRevert", &req)
+	saga.WaitResult = true
+	saga.WithRetryLimit(2)
+	// TransOut will fail 3 times (exceeds RetryLimit=2), should abort
+	busi.MainSwitch.SetTransOutRetry(3)
+	busi.MainSwitch.SetTransInRetry(0)
+	err := saga.Submit()
+	assert.NotNil(t, err)
+	waitTransProcessed(gid)
+	assert.Equal(t, StatusFailed, getTransStatus(gid))
+	assert.Contains(t, getTrans(gid).RollbackReason, "RetryCount is greater than RetryLimit, RetryLimit: 2")
 }

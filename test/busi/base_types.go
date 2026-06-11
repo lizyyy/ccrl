@@ -9,6 +9,7 @@ package busi
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/dtm-labs/dtm/client/dtmcli"
 	"github.com/dtm-labs/dtm/client/dtmcli/dtmimp"
@@ -143,6 +144,20 @@ type mainSwitchType struct {
 	NextResult            AutoEmptyString
 	JrpcResult            AutoEmptyString
 	FailureReason         AutoEmptyString
+	// TransOutRetryRemain atomic counter: remaining number of times TransOutRetryN should fail
+	TransOutRetryRemain int32
+	// TransInRetryRemain atomic counter: remaining number of times TransInRetryN should fail
+	TransInRetryRemain int32
+}
+
+// SetTransOutRetry configures TransOutRetryN to fail n times before succeeding
+func (s *mainSwitchType) SetTransOutRetry(n int32) {
+	atomic.StoreInt32(&s.TransOutRetryRemain, n)
+}
+
+// SetTransInRetry configures TransInRetryN to fail n times before succeeding
+func (s *mainSwitchType) SetTransInRetry(n int32) {
+	atomic.StoreInt32(&s.TransInRetryRemain, n)
 }
 
 // MainSwitch controls busi success or fail

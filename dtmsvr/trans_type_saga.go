@@ -122,6 +122,7 @@ func (t *transSagaProcessor) ProcessOnce(ctx context.Context, branches []TransBr
 		return true
 	}
 	resultChan := make(chan branchResult, n)
+	branchRetryCounts := make([]int64, n) // per-branch retry counter
 	asyncExecBranch := func(ctx context.Context, i int) {
 		var err error
 		defer func() {
@@ -175,17 +176,17 @@ func (t *transSagaProcessor) ProcessOnce(ctx context.Context, branches []TransBr
 			if r.op == dtmimp.OpAction {
 				// if t.RetryLimit > 0, should check the retry count
 				if t.RetryLimit > 0 && (r.status == dtmcli.StatusPrepared || r.status == dtmcli.StatusSubmitted) {
-					// if t.RetryCount < t.RetryLimit, branch will be retried util RetryLimit = 0
-					if t.RetryCount < t.RetryLimit {
-						t.RetryCount++
-						logger.Infof("Retrying branch %s %s %s, t.RetryLimit: %d, t.RetryCount: %d",
-							branches[r.index].BranchID, branches[r.index].Op, branches[r.index].URL, t.RetryLimit, t.RetryCount)
+					// per-branch retry: each branch gets up to RetryLimit retries independently
+					if branchRetryCounts[r.index] < t.RetryLimit {
+						branchRetryCounts[r.index]++
+						logger.Infof("Retrying branch %s %s %s, RetryLimit: %d, branchRetryCount: %d",
+							branches[r.index].BranchID, branches[r.index].Op, branches[r.index].URL, t.RetryLimit, branchRetryCounts[r.index])
 						copyCtx := NewAsyncContext(ctx)
 						go asyncExecBranch(copyCtx, r.index)
 						break
 					}
-					// if t.RetryCount = t.RetryLimit, trans will be aborted
-					t.changeStatus(dtmcli.StatusAborting, withRollbackReason(fmt.Sprintf("RetryCount is greater than RetryLimit, RetryLimit: %v", t.RetryLimit)))
+					// branch retry limit exceeded, abort the transaction
+					t.changeStatus(dtmcli.StatusAborting, withRollbackReason(fmt.Sprintf("branch %s RetryCount is greater than RetryLimit, RetryLimit: %v", branches[r.index].BranchID, t.RetryLimit)))
 					break
 				}
 				rsADone++
