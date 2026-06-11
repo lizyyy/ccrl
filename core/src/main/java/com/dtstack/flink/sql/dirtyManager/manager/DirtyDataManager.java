@@ -84,10 +84,15 @@ public class DirtyDataManager implements Serializable {
     }
 
     /**
-     * 通过参数生成manager实例，并同时将consumer实例化
+     * 通过参数生成manager实例，并同时将consumer实例化。
+     * 每次调用会先关闭上一轮运行的资源并重置计数器，保证连续多次作业时状态互相隔离。
      */
     public static DirtyDataManager newInstance(Map<String, Object> properties) {
         try {
+            // 先关闭上一轮资源，保证连续初始化时状态隔离
+            INSTANCE.close();
+            INSTANCE.resetCounters();
+
             INSTANCE.setBlockingInterval(Long.parseLong(
                     String.valueOf(properties.getOrDefault(DIRTY_BLOCK_STR, DEFAULT_BLOCKING_INTERVAL))));
             INSTANCE.setErrorLimitRate(Double.parseDouble(
@@ -137,7 +142,8 @@ public class DirtyDataManager implements Serializable {
     }
 
     /**
-     * 脏数据收集任务停止，任务停止之前，需要将队列中所有的数据清空
+     * 脏数据收集任务停止，任务停止之前，需要将队列中所有的数据清空。
+     * 关闭后将线程池引用置空，使下一次 execute() 能重新创建线程池。
      */
     public void close() {
         if (consumer != null && checkConsumer()) {
@@ -147,7 +153,16 @@ public class DirtyDataManager implements Serializable {
 
         if (dirtyDataConsumer != null) {
             dirtyDataConsumer.shutdownNow();
+            dirtyDataConsumer = null;
         }
+    }
+
+    /**
+     * 重置计数器，使新一轮运行的统计从零开始
+     */
+    private void resetCounters() {
+        count.set(0);
+        errorCount.set(0);
     }
 
     /**
