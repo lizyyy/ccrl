@@ -145,6 +145,17 @@ impl<'a> FromRequest<'a> for Multipart {
         }
 
         let boundary = multer::parse_boundary(content_type.as_ref())
+            .map(|mut b| {
+                // Some browsers quote the boundary value per RFC 2046, e.g.
+                // `boundary="----WebKitFormBoundary..."`.  `multer::parse_boundary`
+                // does not strip those quotes, so the extracted boundary would
+                // include them and fail to match the actual delimiters in the
+                // body.  Handle that here.
+                if b.len() >= 2 && b.starts_with('"') && b.ends_with('"') {
+                    b = b[1..b.len() - 1].to_owned();
+                }
+                b
+            })
             .map_err(ParseMultipartError::Multipart)?;
         Ok(Self {
             inner: multer::Multipart::new(
@@ -211,6 +222,53 @@ mod tests {
         let resp = cli
             .post("/")
             .header("content-type", "multipart/form-data; boundary=X-BOUNDARY")
+            .body(data)
+            .send()
+            .await;
+        resp.assert_status_is_ok();
+    }
+
+    #[tokio::test]
+    async fn test_multipart_extractor_quoted_boundary() {
+        #[handler(internal)]
+        async fn index(mut multipart: Multipart) {
+            let field = multipart.next_field().await.unwrap().unwrap();
+            assert_eq!(field.name(), Some("my_text_field"));
+            assert_eq!(field.text().await.unwrap(), "abcd");
+
+            let field = multipart.next_field().await.unwrap().unwrap();
+            assert_eq!(field.name(), Some("my_file_field"));
+            assert_eq!(field.file_name(), Some("a-text-file.txt"));
+            assert_eq!(field.content_type(), Some("text/plain"));
+            assert_eq!(
+                field.text().await.unwrap(),
+                "Hello world\nHello\r\nWorld\rAgain"
+            );
+        }
+
+        // Some browsers (e.g. Chrome, Firefox) quote the boundary value in the
+        // Content-Type header per RFC 2046.  The body still uses the unquoted
+        // boundary string as the delimiter.
+        let boundary = "----WebKitFormBoundary7MA4YWxkTrZu0gW";
+        let data = format!(
+            "--{b}\r\n\
+             Content-Disposition: form-data; name=\"my_text_field\"\r\n\r\n\
+             abcd\r\n\
+             --{b}\r\n\
+             Content-Disposition: form-data; name=\"my_file_field\"; filename=\"a-text-file.txt\"\r\n\
+             Content-Type: text/plain\r\n\r\n\
+             Hello world\nHello\r\nWorld\rAgain\r\n\
+             --{b}--\r\n",
+            b = boundary,
+        );
+        let cli = TestClient::new(index);
+
+        let resp = cli
+            .post("/")
+            .header(
+                "content-type",
+                format!("multipart/form-data; boundary=\"{boundary}\""),
+            )
             .body(data)
             .send()
             .await;
