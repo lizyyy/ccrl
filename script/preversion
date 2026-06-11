@@ -3,19 +3,54 @@
 # Ensures repo is ready to release.
 #
 # Usage: script/preversion [-v] [--] [FILES...]
+#        script/preversion --check-sync
 #
 # Options:
-#   -v     Print log since last tag
-#   FILES  Files to check for changes.
-#          [default: package.json#files read via $npm_package_files_*]
+#   -v           Print log since last tag
+#   --check-sync Only check version sync across package.json,
+#                libexec/nodenv---version, and manpage; then exit
+#   FILES        Files to check for changes.
+#                [default: package.json#files read via $npm_package_files_*]
 #
 # - fetch from origin
 # - ensure it isn't already tagged
 # - ensure currently on main branch
+# - ensure version strings are in sync
 # - ensure there are bin or definition changes to release
 
 set -euo pipefail
 IFS=$'\n\t'
+
+check_version_sync() {
+  local pkg_version="${npm_package_version:-$(node -p "require('./package.json').version")}"
+  local bin_version man_version
+  bin_version="$(sed -n 's/^version=//p' libexec/nodenv---version)"
+  man_version="$(sed -n '/^\.TH /{s/.*"nodenv \([^"]*\)".*/\1/p;q;}' share/man/man1/nodenv.1)"
+
+  local mismatched=()
+  if [ "$bin_version" != "$pkg_version" ]; then
+    mismatched+=("libexec/nodenv---version has '${bin_version}'")
+  fi
+  if [ -z "$man_version" ]; then
+    mismatched+=("share/man/man1/nodenv.1 is missing or has no version")
+  elif [ "$man_version" != "$pkg_version" ]; then
+    mismatched+=("share/man/man1/nodenv.1 has '${man_version}'")
+  fi
+
+  if [ "${#mismatched[@]}" -gt 0 ]; then
+    echo "Aborting: Version mismatch (package.json has '${pkg_version}'):" >&2
+    printf '  - %s\n' "${mismatched[@]}" >&2
+    echo "Run 'npm run prepare' to sync versions." >&2
+    return 1
+  fi
+
+  echo "Versions in sync: ${pkg_version}"
+}
+
+if [ "${1-}" = --check-sync ]; then
+  check_version_sync
+  exit $?
+fi
 
 unset verbose
 while getopts "v" opt; do
@@ -52,6 +87,8 @@ if [ "$current_branch" != main ]; then
   echo "Aborting: Not currently on main branch" >&2
   exit 1
 fi
+
+check_version_sync
 
 previous_tag="$(git describe --tags --abbrev=0)"
 if git diff --quiet "${previous_tag}..HEAD" -- "${files[@]}"; then
