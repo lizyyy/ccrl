@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
@@ -123,11 +124,23 @@ func (d *DB) Tx(ctx context.Context) (*DB, error) {
 }
 
 func (d *DB) Commit() error {
-	return d.getDB().Commit()
+	client := d.getDB()
+	if !client.IsTx() {
+		return errors.New("plugins: cannot commit a non-transactional DB; " +
+			"start a transaction with db.Tx(ctx) and commit on the returned transaction")
+	}
+
+	return client.Commit()
 }
 
 func (d *DB) Rollback() error {
-	return d.getDB().Rollback()
+	client := d.getDB()
+	if !client.IsTx() {
+		return errors.New("plugins: cannot rollback a non-transactional DB; " +
+			"start a transaction with db.Tx(ctx) and roll back on the returned transaction")
+	}
+
+	return client.Rollback()
 }
 
 type Resource struct {
