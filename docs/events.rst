@@ -331,7 +331,7 @@ Event Listener Error Conditions
 +++++++++++++++++++++++++++++++
 
 If the event listener process dies while the event is being
-transmitted to its stdin, or if it dies before sending an result
+transmitted to its stdin, or if it dies before sending a result
 structure back to supervisord, the event is assumed to not be
 processed and will be rebuffered by supervisord and sent again later.
 
@@ -341,6 +341,261 @@ event listener is in, the event listener will be placed into the
 ``UNKNOWN`` state, and no further event notifications will be sent to
 it.  If an event was being processed by the listener during this time,
 it will be rebuffered and sent again later.
+
+.. _event_listener_troubleshooting:
+
+Troubleshooting Event Listeners
++++++++++++++++++++++++++++++++
+
+This section describes common symptoms experienced when developing
+event listeners in Python and how to diagnose them.  Most problems
+fall into three categories: incorrect use of the stdout protocol,
+missing output flushing, or misconfiguration.
+
+.. _troubleshooting_general_checklist:
+
+General Debugging Checklist
+@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+Before investigating a specific symptom, verify the following:
+
+**stdout is reserved for the protocol.**  The only data an event
+listener may write to ``sys.stdout`` is the ``READY\n`` token and
+``RESULT <len>\n<data>`` responses.  Any other output (debug prints,
+log messages, tracebacks) written to stdout will cause
+:program:`supervisord` to place the listener in the ``UNKNOWN`` state.
+Use ``sys.stderr`` for all diagnostic output.
+
+**Flush stdout after every write.**  Python buffers stdout by default
+when it is not connected to a terminal (which is the case under
+:program:`supervisord`).  If you do not flush, the ``READY`` token or
+``RESULT`` response may remain in the buffer and never reach
+:program:`supervisord`.  Always call ``sys.stdout.flush()`` after
+writing protocol messages, or use ``python -u`` (unbuffered mode) as
+the ``command`` in your ``[eventlistener:x]`` section.  If using the
+:mod:`supervisor.childutils` helper, flushing is handled for you.
+
+**Do not set redirect_stderr=true.**  Unlike ``[program:x]`` sections,
+``[eventlistener:x]`` sections must not set ``redirect_stderr=true``.
+Doing so mixes stderr output into the stdout stream, which will
+corrupt the protocol and cause :program:`supervisord` to reject the
+configuration.  Supervisor validates this at configuration load time
+and will refuse to start.
+
+**Check the supervisord activity log.**  :program:`supervisord` logs
+listener state transitions at ``debug`` level and protocol violations
+at ``warn`` level.  Set ``loglevel=trace`` in the ``[supervisord]``
+section to see all event dispatch activity.  Key messages to look for:
+
+- ``has entered the UNKNOWN state and will no longer receive events``
+  — the listener violated the protocol.
+
+- ``bad result line`` — the ``RESULT`` response could not be parsed.
+
+- ``pool <name> event buffer overflowed, discarding event <serial>``
+  — events are arriving faster than listeners can consume them.
+
+**Check the listener's own stderr log.**  Configure
+``stderr_logfile`` in the ``[eventlistener:x]`` section so that
+Python tracebacks and your own diagnostic messages are captured.
+If a listener crashes on startup, the traceback will appear here.
+
+.. _troubleshooting_stuck_busy:
+
+Listener Stuck in BUSY — No New Events Received
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+**Symptom:** The listener receives one event but never receives
+another.  :program:`supervisord` shows the listener in the ``BUSY``
+state indefinitely.
+
+A listener enters the ``BUSY`` state as soon as :program:`supervisord`
+writes an event to its stdin.  It remains ``BUSY`` until
+:program:`supervisord` reads a valid ``RESULT <len>\n<data>`` response
+from the listener's stdout.  If that response never arrives, the
+listener stays ``BUSY`` forever and the pool stops dispatching events
+to it.
+
+**Common causes:**
+
+1. **Missing or delayed RESULT response.**  After processing the
+   event, the listener must write ``RESULT 2\nOK`` (or
+   ``RESULT 4\nFAIL``) to stdout.  If the processing code raises an
+   unhandled exception before writing the result, no response is sent.
+
+2. **stdout not flushed.**  The ``RESULT`` response was written but
+   remains in Python's internal buffer.  Call ``sys.stdout.flush()``
+   immediately after writing, or start Python with ``-u``.
+
+3. **Length mismatch.**  The integer following ``RESULT `` must exactly
+   equal the number of bytes in the payload that follows the line
+   feed.  A mismatch causes :program:`supervisord` to wait for more
+   data that will never arrive, or to read too little and enter the
+   ``UNKNOWN`` state on the next parse attempt.
+
+**What to check:**
+
+- Wrap your event-processing code in a ``try``/``except`` block and
+  send ``RESULT 4\nFAIL`` in the ``except`` handler so that the
+  listener always responds, even on error.
+
+- Verify that ``sys.stdout.flush()`` is called after the
+  ``RESULT`` write.
+
+- Use the :class:`~supervisor.childutils.EventListenerProtocol` helper
+  (``from supervisor.childutils import listener``).  Its ``ok()`` and
+  ``fail()`` methods produce correctly formatted responses and flush
+  automatically.
+
+.. _troubleshooting_unknown_state:
+
+Listener Enters UNKNOWN — Events Stop Permanently
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+**Symptom:** The :program:`supervisord` log shows a warning such as
+``<name>: has entered the UNKNOWN state and will no longer receive
+events, this usually indicates the process violated the eventlistener
+protocol``.  The listener process may still be running but will never
+receive another event.
+
+``UNKNOWN`` is a **fatal** state.  Once a listener enters it, the only
+recovery is to restart the listener process (e.g., via
+``supervisorctl restart``).  :program:`supervisord` enters the
+``UNKNOWN`` state when it reads unexpected data from the listener's
+stdout in any of the following situations:
+
+1. **Wrong output in ACKNOWLEDGED state.**  After starting (or after
+   sending a ``RESULT``), the listener is in the ``ACKNOWLEDGED``
+   state and :program:`supervisord` expects exactly the token
+   ``READY\n``.  Anything else — including a ``READY`` without the
+   trailing line feed, extra whitespace, a BOM character, or a debug
+   print statement — triggers a transition to ``UNKNOWN``.
+
+2. **Any output in READY state.**  Once the listener has sent
+   ``READY\n`` and is waiting for an event, it must not write anything
+   to stdout.  :program:`supervisord` treats any data received in
+   this state as spurious and immediately transitions to ``UNKNOWN``.
+
+3. **Malformed RESULT line in BUSY state.**  The response must begin
+   with ``RESULT `` (note the trailing space) followed by a decimal
+   integer and a line feed.  If the line cannot be parsed —
+   for instance ``RESULT OK\n`` instead of ``RESULT 2\nOK`` — the
+   listener enters ``UNKNOWN`` and the event is rebuffered.
+
+4. **result_handler exception.**  If a custom ``result_handler``
+   (configured via the ``result_handler`` key in the
+   ``[eventlistener:x]`` section) raises any exception other than
+   ``supervisor.dispatchers.RejectEvent``, the listener is placed
+   into the ``UNKNOWN`` state.
+
+**What to check:**
+
+- Ensure no code writes to ``sys.stdout`` outside of the
+  ``READY``/``RESULT`` protocol exchange.  Common culprits include
+  ``print()`` calls (which target stdout by default), logging
+  handlers configured with a ``StreamHandler(sys.stdout)``, and
+  third-party libraries that write to stdout.
+
+- Verify that the ``READY`` token is exactly the bytes ``READY\n``
+  (five ASCII characters plus a line feed) with no extra characters
+  before or after it.
+
+- Check that your ``RESULT`` line uses the correct format:
+  ``RESULT <len>\n<payload>``, where ``<len>`` is the byte length of
+  ``<payload>`` as a decimal integer.
+
+.. _troubleshooting_immediate_exit:
+
+Listener Exits Immediately After Starting
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+**Symptom:** The listener process starts, then exits within seconds.
+:program:`supervisord` may repeatedly restart it (if ``autorestart``
+is enabled), creating a rapid start/stop cycle.
+
+**Common causes:**
+
+1. **Uncaught exception at startup.**  An ``ImportError``, missing
+   environment variable, or configuration error may cause the listener
+   to crash before entering its main loop.  Check the
+   ``stderr_logfile`` for the traceback.
+
+2. **Missing main loop.**  A long-running event listener must loop
+   (e.g., ``while True:``) to process multiple events.  If the
+   listener processes one event and then falls through to the end of
+   the script, it will exit.  :program:`supervisord` will rebuffer
+   any in-flight event, but rapid restarts waste resources.
+
+3. **stdin EOF.**  If the listener tries to read from stdin before
+   sending ``READY\n``, or reads more bytes than specified in the
+   ``len`` header, it may consume the wrong data or block
+   indefinitely.  If :program:`supervisord` has not dispatched an
+   event, there is nothing to read and ``sys.stdin.readline()`` will
+   block until an event arrives.  This is normal behavior for the
+   :class:`~supervisor.childutils.EventListenerProtocol` ``wait()``
+   method.
+
+4. **Buffered READY token.**  If ``sys.stdout`` is not flushed (or
+   Python is not run with ``-u``), :program:`supervisord` never sees
+   the ``READY`` token.  From the pool's perspective the listener is
+   still in ``ACKNOWLEDGED`` and no event is dispatched.  The listener
+   then blocks forever on ``sys.stdin.readline()``.  While this does
+   not cause an exit, it makes the listener appear "stuck" without
+   processing anything.
+
+**What to check:**
+
+- Always configure ``stderr_logfile`` so crash tracebacks are
+  preserved.
+
+- Set ``startretries`` and ``autorestart`` appropriately.  If the
+  listener cannot start at all, a high ``startretries`` value will
+  cause :program:`supervisord` to keep trying and filling the log
+  with errors.
+
+- Consider running the listener command with ``python -u`` to
+  eliminate buffering issues.
+
+.. _troubleshooting_events_lost:
+
+Events Dropped — Buffer Overflow
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+**Symptom:** Some events are never delivered to a listener.  The
+:program:`supervisord` log contains messages like ``pool <name> event
+buffer overflowed, discarding event <serial>``.
+
+Each event listener pool maintains an in-memory event buffer.  When a
+new event arrives and the buffer is already at its maximum size, the
+**oldest** event in the buffer is discarded to make room.
+
+**Common causes:**
+
+1. **buffer_size too small.**  The default ``buffer_size`` is ``10``.
+   If events arrive faster than listeners can process them, the
+   buffer fills up and events are lost.  Increase ``buffer_size`` in
+   the ``[eventlistener:x]`` section.
+
+2. **Too few listener processes.**  Only listeners in the ``READY``
+   state can accept events.  If all listeners are ``BUSY`` processing
+   previous events, new events accumulate in the buffer.  Increase
+   ``numprocs`` to add more listener processes to the pool.
+
+3. **Slow event processing.**  If your listener performs
+   time-consuming work (network requests, database writes) while
+   processing each event, it will stay ``BUSY`` for a long time.
+   Consider offloading heavy work to a separate worker queue and
+   responding ``OK`` quickly.
+
+**What to check:**
+
+- Monitor the ``pool <name> event buffer overflowed`` error message
+  in the :program:`supervisord` log.
+
+- Increase ``buffer_size`` to accommodate expected bursts.
+
+- Increase ``numprocs`` to allow more events to be processed in
+  parallel.
 
 Miscellaneous
 +++++++++++++
