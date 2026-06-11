@@ -25,16 +25,48 @@ def natural_key(left, right):
     return key
 
 
-def keys_from_args(left, right, key, lkey, rkey):
+def _prefix_fields(fields, prefix):
+    # apply an optional field-name prefix to a sequence of fields
+    if prefix is None:
+        return list(fields)
+    return [text_type(prefix) + text_type(f) for f in fields]
 
-    if key is lkey is rkey is None:
+
+def _nonkey_indices(hdr, kind):
+    # indices of fields in `hdr` that are not key fields (i.e. not in `kind`);
+    # used to drop the right table's key fields from the join output so they
+    # are not duplicated
+    return [i for i in range(len(hdr)) if i not in kind]
+
+
+def _join_outhdr(lhdr, rvals, lprefix, rprefix):
+    # build a join output header: all left fields followed by the right
+    # table's non-key fields, each side optionally prefixed
+    outhdr = _prefix_fields(lhdr, lprefix)
+    outhdr.extend(_prefix_fields(rvals, rprefix))
+    return outhdr
+
+
+def keys_from_args(left, right, key, lkey, rkey):
+    # Resolve (lkey, rkey) from the mutually exclusive ways of specifying join
+    # keys. Exactly one form is allowed:
+    #   * nothing given       -> natural join on the common fields
+    #   * only `key`          -> same key field(s) on both sides
+    #   * only `lkey`+`rkey`  -> different key field(s) on each side
+    # Any other combination (e.g. only one of lkey/rkey, or `key` together
+    # with lkey/rkey) is ambiguous and rejected.
+    key_given = key is not None
+    lkey_given = lkey is not None
+    rkey_given = rkey is not None
+
+    if not key_given and not lkey_given and not rkey_given:
         # no keys specified, attempt natural join
         lkey = rkey = natural_key(left, right)
-    elif key is not None and lkey is rkey is None:
+    elif key_given and not lkey_given and not rkey_given:
         # common key specified
         lkey = rkey = key
-    elif key is None and lkey is not None and rkey is not None:
-        # left and right keys specified
+    elif not key_given and lkey_given and rkey_given:
+        # left and right keys specified separately
         pass
     else:
         raise ArgumentError(
@@ -357,19 +389,12 @@ def iterjoin(left, right, lkey, rkey, leftouter=False, rightouter=False,
     # determine indices of non-key fields in the right table
     # (in the output, we only include key fields from the left table - we
     # don't want to duplicate fields)
-    rvind = [i for i in range(len(rhdr)) if i not in rkind]
+    rvind = _nonkey_indices(rhdr, rkind)
     rgetv = rowgetter(*rvind)
 
-    # determine the output fields
-    if lprefix is None:
-        outhdr = list(lhdr)
-    else:
-        outhdr = [(text_type(lprefix) + text_type(f)) for f in lhdr]
-    if rprefix is None:
-        outhdr.extend(rgetv(rhdr))
-    else:
-        outhdr.extend([(text_type(rprefix) + text_type(f)) for f in rgetv(rhdr)])
-    yield tuple(outhdr)
+    # determine the output fields: left fields then right non-key fields,
+    # each side optionally prefixed
+    yield tuple(_join_outhdr(lhdr, rgetv(rhdr), lprefix, rprefix))
 
     # define a function to join two groups of rows
     def joinrows(_lrowgrp, _rrowgrp):
@@ -749,19 +774,12 @@ def iterlookupjoin(left, right, lkey, rkey, missing=None, lprefix=None,
     # determine indices of non-key fields in the right table
     # (in the output, we only include key fields from the left table - we
     # don't want to duplicate fields)
-    rvind = [i for i in range(len(rhdr)) if i not in rkind]
+    rvind = _nonkey_indices(rhdr, rkind)
     rgetv = rowgetter(*rvind)
 
-    # determine the output fields
-    if lprefix is None:
-        outhdr = list(lhdr)
-    else:
-        outhdr = [(text_type(lprefix) + text_type(f)) for f in lhdr]
-    if rprefix is None:
-        outhdr.extend(rgetv(rhdr))
-    else:
-        outhdr.extend([(text_type(rprefix) + text_type(f)) for f in rgetv(rhdr)])
-    yield tuple(outhdr)
+    # determine the output fields: left fields then right non-key fields,
+    # each side optionally prefixed
+    yield tuple(_join_outhdr(lhdr, rgetv(rhdr), lprefix, rprefix))
 
     # define a function to join two groups of rows
     def joinrows(_lrowgrp, _rrowgrp):
