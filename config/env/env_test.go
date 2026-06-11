@@ -42,11 +42,11 @@ func TestEnvWithPrefix(t *testing.T) {
 	}
 
 	// set env
-	prefix1, prefix2 := "KRATOS_", "FOO"
+	prefix1, prefix2 := "KRATOS", "FOO"
 	envs := map[string]string{
-		prefix1 + "SERVICE_NAME": "kratos_app",
-		prefix2 + "ADDR":         "192.168.0.1",
-		prefix1 + "AGE":          "20",
+		prefix1 + "_SERVICE_NAME": "kratos_app",
+		prefix2 + "_ADDR":         "192.168.0.1",
+		prefix1 + "_AGE":          "20",
 		// only prefix
 		prefix2:       "foo",
 		prefix2 + "_": "foo_",
@@ -332,7 +332,7 @@ func Test_env_load(t *testing.T) {
 		{
 			name: "with prefixes",
 			fields: fields{
-				prefixes: []string{"KRATOS_", "FOO"},
+				prefixes: []string{"KRATOS", "FOO"},
 			},
 			args: args{
 				envStrings: []string{
@@ -373,6 +373,24 @@ func Test_env_load(t *testing.T) {
 			},
 			want: nil,
 		},
+
+		{
+			name: "prefix APP should not match APPLICATION_NAME",
+			fields: fields{
+				prefixes: []string{"APP"},
+			},
+			args: args{
+				envStrings: []string{
+					"APP_NAME=myapp",
+					"APPLICATION_NAME=other_app",
+					"APP=exact_match_ignored",
+					"APPX=no_underscore_ignored",
+				},
+			},
+			want: []*config.KeyValue{
+				{Key: "NAME", Value: []byte("myapp"), Format: ""},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -399,11 +417,20 @@ func Test_matchPrefix(t *testing.T) {
 		wantOk bool
 	}{
 		{args: args{prefixes: nil, s: "foo=123"}, want: "", wantOk: false},
-		{args: args{prefixes: []string{""}, s: "foo=123"}, want: "", wantOk: true},
-		{args: args{prefixes: []string{"foo"}, s: "foo=123"}, want: "foo", wantOk: true},
-		{args: args{prefixes: []string{"foo=1"}, s: "foo=123"}, want: "foo=1", wantOk: true},
+		{args: args{prefixes: []string{""}, s: "foo=123"}, want: "", wantOk: false}, // rest "foo" has no '_' separator
+		{args: args{prefixes: []string{""}, s: "_foo=123"}, want: "", wantOk: true},
+		{args: args{prefixes: []string{"foo"}, s: "foo=123"}, want: "", wantOk: false},   // '=' is not '_'
+		{args: args{prefixes: []string{"foo"}, s: "foo_bar=123"}, want: "foo", wantOk: true},
+		{args: args{prefixes: []string{"foo"}, s: "foobar=123"}, want: "", wantOk: false}, // no '_' after prefix
+		{args: args{prefixes: []string{"foo=1"}, s: "foo=123"}, want: "", wantOk: false},  // rest "23" doesn't start with '_'
 		{args: args{prefixes: []string{"foo=1234"}, s: "foo=123"}, want: "", wantOk: false},
 		{args: args{prefixes: []string{"bar"}, s: "foo=123"}, want: "", wantOk: false},
+		// prefix "APP" must NOT match "APPLICATION_NAME" (regression: false positive)
+		{args: args{prefixes: []string{"APP"}, s: "APPLICATION_NAME=myapp"}, want: "", wantOk: false},
+		// prefix "APP" must match "APP_NAME" (underscore separator)
+		{args: args{prefixes: []string{"APP"}, s: "APP_NAME=myapp"}, want: "APP", wantOk: true},
+		// exact match is still returned by matchPrefix (caller filters it out)
+		{args: args{prefixes: []string{"APP"}, s: "APP"}, want: "APP", wantOk: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

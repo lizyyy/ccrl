@@ -55,7 +55,13 @@ func (e *env) Watch() (config.Watcher, error) {
 func matchPrefix(prefixes []string, s string) (string, bool) {
 	for _, p := range prefixes {
 		if strings.HasPrefix(s, p) {
-			return p, true
+			rest := s[len(p):]
+			// Require the prefix to be followed by "_" (separator) or
+			// be the entire key (exact match, handled by caller).
+			// This prevents "APP" from matching "APPLICATION_NAME".
+			if len(rest) == 0 || strings.HasPrefix(rest, "_") {
+				return p, true
+			}
 		}
 	}
 	return "", false
