@@ -81,6 +81,8 @@ func (app *App) RegisterCollectionRoutes(webapp *fiber.App, cfg *Config, backend
 	webapp.Post("/api/collections/:name/sources", app.registerExternalSource(backend))
 	webapp.Delete("/api/collections/:name/sources", app.removeExternalSource(backend))
 	webapp.Get("/api/collections/:name/sources", app.listSources(backend))
+	webapp.Post("/api/collections/:name/refresh", app.refreshSources(backend))
+	webapp.Get("/api/collections/:name/refresh", app.refreshStatus(backend))
 }
 
 func collectionErrStatus(err error, collection string) int {
@@ -358,5 +360,62 @@ func (app *App) listSources(backend CollectionsBackend) func(c *fiber.Ctx) error
 			"sources":    sourcesList,
 			"count":      len(sourcesList),
 		}))
+	}
+}
+
+func (app *App) refreshSources(backend CollectionsBackend) func(c *fiber.Ctx) error {
+	return func(c *fiber.Ctx) error {
+		name := c.Params("name")
+		if err := backend.RefreshSources(name); err != nil {
+			if status := collectionErrStatus(err, name); status == fiber.StatusNotFound {
+				return c.Status(status).JSON(collectionsErrorResponse(errCodeNotFound, "Collection not found", fmt.Sprintf("Collection '%s' does not exist", name)))
+			}
+			if strings.Contains(err.Error(), "not supported") {
+				return c.Status(fiber.StatusNotImplemented).JSON(collectionsErrorResponse(errCodeInternalError, "Not supported", err.Error()))
+			}
+			if strings.Contains(err.Error(), "already in progress") {
+				return c.Status(fiber.StatusConflict).JSON(collectionsErrorResponse(errCodeConflict, "Refresh already in progress", err.Error()))
+			}
+			return c.Status(fiber.StatusInternalServerError).JSON(collectionsErrorResponse(errCodeInternalError, "Failed to trigger refresh", err.Error()))
+		}
+
+		return c.Status(fiber.StatusAccepted).JSON(collectionsSuccessResponse("Source refresh triggered successfully", map[string]interface{}{
+			"collection":   name,
+			"triggered_at": time.Now().Format(time.RFC3339),
+		}))
+	}
+}
+
+func (app *App) refreshStatus(backend CollectionsBackend) func(c *fiber.Ctx) error {
+	return func(c *fiber.Ctx) error {
+		name := c.Params("name")
+		result, err := backend.RefreshStatus(name)
+		if err != nil {
+			if status := collectionErrStatus(err, name); status == fiber.StatusNotFound {
+				return c.Status(status).JSON(collectionsErrorResponse(errCodeNotFound, "Collection not found", fmt.Sprintf("Collection '%s' does not exist", name)))
+			}
+			if strings.Contains(err.Error(), "not supported") {
+				return c.Status(fiber.StatusNotImplemented).JSON(collectionsErrorResponse(errCodeInternalError, "Not supported", err.Error()))
+			}
+			return c.Status(fiber.StatusInternalServerError).JSON(collectionsErrorResponse(errCodeInternalError, "Failed to get refresh status", err.Error()))
+		}
+		if result == nil {
+			return c.Status(fiber.StatusNotFound).JSON(collectionsErrorResponse(errCodeNotFound, "No refresh found", fmt.Sprintf("No refresh has been triggered for collection '%s'", name)))
+		}
+
+		data := map[string]interface{}{
+			"collection":   name,
+			"status":       result.Status,
+			"started_at":   result.StartedAt.Format(time.RFC3339),
+			"source_count": result.SourceCount,
+		}
+		if result.CompletedAt != nil {
+			data["completed_at"] = result.CompletedAt.Format(time.RFC3339)
+		}
+		if result.Error != "" {
+			data["error"] = result.Error
+		}
+
+		return c.JSON(collectionsSuccessResponse("Refresh status retrieved successfully", data))
 	}
 }

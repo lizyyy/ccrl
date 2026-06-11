@@ -20,6 +20,16 @@ type SourceInfo struct {
 	LastUpdate     time.Time `json:"last_update"`
 }
 
+// RefreshResult holds the status and outcome of the most recent source refresh
+// for a collection.
+type RefreshResult struct {
+	Status      string     `json:"status"`                  // "running", "completed", "failed"
+	StartedAt   time.Time  `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	SourceCount int        `json:"source_count"`
+	Error       string     `json:"error,omitempty"`
+}
+
 // Backend is the interface used by REST handlers for collection operations.
 // It is implemented by in-process state (embedded) or by an HTTP client.
 type Backend interface {
@@ -38,6 +48,14 @@ type Backend interface {
 	// GetEntryFilePath returns the filesystem path of the stored file for the
 	// given entry. This is used to serve the original uploaded binary file.
 	GetEntryFilePath(collection, entry string) (string, error)
+	// RefreshSources triggers an immediate re-fetch of all external sources
+	// for the given collection. Returns an error if a refresh is already
+	// running or the collection does not exist.
+	RefreshSources(collection string) error
+	// RefreshStatus returns the status of the most recent source refresh for
+	// the given collection. Returns nil result when no refresh has been
+	// triggered yet.
+	RefreshStatus(collection string) (*RefreshResult, error)
 }
 
 // Config holds the configuration for the in-process collections backend.

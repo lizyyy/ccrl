@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/mudler/localrecall/rag"
@@ -12,6 +13,15 @@ import (
 	"github.com/mudler/xlog"
 	"github.com/sashabaranov/go-openai"
 )
+
+const refreshTimeout = 5 * time.Minute
+
+// refreshTracker is the internal state kept per collection to evaluate refresh
+// completion lazily (on the next RefreshStatus call).
+type refreshTracker struct {
+	result         RefreshResult
+	initialUpdates map[string]time.Time // source URL → LastUpdate at trigger time
+}
 
 // newVectorEngine creates the underlying RAG store for a collection.
 // Returns nil + logs on failure (engine misconfiguration or transient embedding/DB
@@ -59,6 +69,9 @@ type backendInProcess struct {
 	state        *State
 	cfg          *Config
 	openAIClient *openai.Client
+
+	refreshMu     sync.RWMutex
+	refreshStatus map[string]*refreshTracker
 }
 
 var _ Backend = (*backendInProcess)(nil)
@@ -252,6 +265,106 @@ func (b *backendInProcess) EntryExists(collection, entry string) bool {
 	return kb.EntryExists(entry)
 }
 
+func (b *backendInProcess) RefreshSources(collection string) error {
+	kb, exists := b.lookup(collection)
+	if !exists {
+		return fmt.Errorf("collection not found: %s", collection)
+	}
+
+	srcs := kb.GetExternalSources()
+
+	b.refreshMu.Lock()
+	defer b.refreshMu.Unlock()
+
+	if t, ok := b.refreshStatus[collection]; ok && t.result.Status == "running" {
+		return fmt.Errorf("refresh already in progress for collection: %s", collection)
+	}
+
+	if len(srcs) == 0 {
+		now := time.Now()
+		b.refreshStatus[collection] = &refreshTracker{
+			result: RefreshResult{
+				Status:      "completed",
+				StartedAt:   now,
+				CompletedAt: &now,
+				SourceCount: 0,
+			},
+		}
+		return nil
+	}
+
+	initial := make(map[string]time.Time, len(srcs))
+	for _, s := range srcs {
+		initial[s.URL] = s.LastUpdate
+	}
+
+	b.refreshStatus[collection] = &refreshTracker{
+		result: RefreshResult{
+			Status:      "running",
+			StartedAt:   time.Now(),
+			SourceCount: len(srcs),
+		},
+		initialUpdates: initial,
+	}
+
+	// RegisterCollection triggers an immediate updateSource goroutine for
+	// every persisted source of this collection.
+	b.state.SourceManager.RegisterCollection(collection, kb)
+	return nil
+}
+
+func (b *backendInProcess) RefreshStatus(collection string) (*RefreshResult, error) {
+	_, exists := b.lookup(collection)
+	if !exists {
+		return nil, fmt.Errorf("collection not found: %s", collection)
+	}
+
+	b.refreshMu.Lock()
+	defer b.refreshMu.Unlock()
+
+	t, ok := b.refreshStatus[collection]
+	if !ok {
+		return nil, nil
+	}
+
+	// Lazily evaluate completion when the status is still "running".
+	if t.result.Status == "running" {
+		b.evalRefreshLocked(collection, t)
+	}
+
+	out := t.result // copy
+	return &out, nil
+}
+
+// evalRefreshLocked checks whether a running refresh has completed or timed
+// out. It must be called while b.refreshMu is held.
+func (b *backendInProcess) evalRefreshLocked(collection string, t *refreshTracker) {
+	if time.Since(t.result.StartedAt) >= refreshTimeout {
+		now := time.Now()
+		t.result.Status = "failed"
+		t.result.CompletedAt = &now
+		t.result.Error = "refresh timed out"
+		return
+	}
+
+	kb, exists := b.lookup(collection)
+	if !exists {
+		return
+	}
+	srcs := kb.GetExternalSources()
+	for _, s := range srcs {
+		if initial, ok := t.initialUpdates[s.URL]; ok {
+			if !s.LastUpdate.After(initial) {
+				return // at least one source has not been updated yet
+			}
+		}
+	}
+
+	now := time.Now()
+	t.result.Status = "completed"
+	t.result.CompletedAt = &now
+}
+
 // NewInProcessBackend creates in-process state (load from disk, start sourceManager) and returns
 // a Backend and the State. The caller can use RAGProviderFromState to create a RAG provider.
 func NewInProcessBackend(cfg *Config) (Backend, *State) {
@@ -299,6 +412,6 @@ func NewInProcessBackend(cfg *Config) (Backend, *State) {
 
 	st.SourceManager.Start()
 
-	backend := &backendInProcess{state: st, cfg: cfg, openAIClient: openAIClient}
+	backend := &backendInProcess{state: st, cfg: cfg, openAIClient: openAIClient, refreshStatus: map[string]*refreshTracker{}}
 	return backend, st
 }

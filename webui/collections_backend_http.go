@@ -135,3 +135,11 @@ func (b *collectionsBackendHTTP) EntryExists(collection, entry string) bool {
 	}
 	return false
 }
+
+func (b *collectionsBackendHTTP) RefreshSources(collection string) error {
+	return fmt.Errorf("RefreshSources is not supported via HTTP backend")
+}
+
+func (b *collectionsBackendHTTP) RefreshStatus(collection string) (*CollectionRefreshResult, error) {
+	return nil, fmt.Errorf("RefreshStatus is not supported via HTTP backend")
+}
