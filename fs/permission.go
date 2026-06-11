@@ -35,19 +35,39 @@ func (p *Permission) IsDenied() bool {
 	return p.Value == "" || p.Value == PermissionTypeDeny.String()
 }
 
-func (p *Permission) Compile() (err error) {
+func (p *Permission) Compile() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.compileLocked()
+}
+
+// compileLocked compiles the permission rule into a runnable program.
+// The caller must hold p.mu.
+func (p *Permission) compileLocked() (err error) {
 	if p.Value == "" || p.Value == "allow" || p.Value == "deny" {
 		return nil
 	}
 
+	p.RuleProgram, err = expr.Compile[*Permission, bool](p.Value)
+	return err
+}
+
+// compiledProgram returns the compiled rule program for an expression-based
+// permission, compiling it on demand when it hasn't been compiled yet (for
+// example permissions constructed directly or hot-reloaded without an explicit
+// Compile call). It is safe for concurrent use: the lazy compilation is guarded
+// by p.mu so concurrent checks don't race when filling in RuleProgram.
+func (p *Permission) compiledProgram() (*expr.Program[*Permission, bool], error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.RuleProgram, err = expr.Compile[*Permission, bool](p.Value); err != nil {
-		return err
+	if p.RuleProgram == nil {
+		if err := p.compileLocked(); err != nil {
+			return nil, err
+		}
 	}
 
-	return nil
+	return p.RuleProgram, nil
 }
 
 func (p *Permission) Check(c context.Context, config expr.Config) error {
@@ -59,11 +79,16 @@ func (p *Permission) Check(c context.Context, config expr.Config) error {
 		return errors.Unauthorized("permission denied")
 	}
 
-	if p.RuleProgram == nil {
-		return errors.InternalServerError("permission rule is not compiled for permission: %v", p)
+	// The value is an expression. Ensure the rule program is compiled before
+	// running it so directly-constructed or hot-reloaded permissions can be
+	// checked safely. Compilation happens under p.mu; the returned program is
+	// immutable and safe to Run concurrently outside the lock.
+	program, err := p.compiledProgram()
+	if err != nil {
+		return fmt.Errorf("error compiling permission rule: %w", err)
 	}
 
-	result, err := p.RuleProgram.Run(c, p, config)
+	result, err := program.Run(c, p, config)
 	if err != nil {
 		return fmt.Errorf("error running permission rule: %w", err)
 	}

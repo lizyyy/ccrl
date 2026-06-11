@@ -3,6 +3,7 @@ package fs_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -365,9 +366,25 @@ func TestCheck(t *testing.T) {
 		assert.Error(t, err)
 	}
 
-	// Permission is not compiled
+	// Expression permission that was not pre-compiled is compiled lazily.
+	// A valid expression must be checked safely instead of returning an
+	// internal server error.
 	{
-		err := (&fs.Permission{Value: "true"}).Check(ctx, expr.Config{})
+		p := &fs.Permission{Value: "true"}
+		assert.NoError(t, p.Check(ctx, expr.Config{}))
+		// Lazy compilation must populate the rule program for reuse.
+		assert.NotNil(t, p.RuleProgram)
+	}
+
+	// An invalid expression that was not pre-compiled still returns an error.
+	{
+		err := (&fs.Permission{Value: "1 > "}).Check(ctx, expr.Config{})
+		assert.Error(t, err)
+	}
+
+	// A valid expression evaluating to false is denied (also lazily compiled).
+	{
+		err := (&fs.Permission{Value: "1 < 0"}).Check(ctx, expr.Config{})
 		assert.Error(t, err)
 	}
 
@@ -402,5 +419,103 @@ func TestCheck(t *testing.T) {
 		compiled := utils.Must(expr.Compile[*fs.Permission, bool](program))
 		p := &fs.Permission{Value: program, RuleProgram: compiled}
 		assert.NoError(t, p.Check(ctx, expr.Config{}))
+	}
+}
+
+// TestCheckLazyCompileConcurrent verifies that many concurrent checks of a
+// single, not-pre-compiled expression permission (as happens for hot-reloaded
+// permissions under load) all succeed and compile the rule program safely.
+// Run with -race to detect data races on RuleProgram.
+func TestCheckLazyCompileConcurrent(t *testing.T) {
+	ctx := context.Background()
+	p := &fs.Permission{Value: "1 > 0"}
+
+	const goroutines = 50
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for i := 0; i < goroutines; i++ {
+		go func() {
+			defer wg.Done()
+			assert.NoError(t, p.Check(ctx, expr.Config{}))
+		}()
+	}
+	wg.Wait()
+
+	// The lazy compilation must have populated the rule program exactly once.
+	assert.NotNil(t, p.RuleProgram)
+}
+
+// TestCheckConcurrentWithCompile simulates hot-reload (Compile) racing with
+// authorization (Check) on the same permission. Neither must panic or trip the
+// race detector, and once settled the permission must still check successfully.
+func TestCheckConcurrentWithCompile(t *testing.T) {
+	ctx := context.Background()
+	p := &fs.Permission{Value: "1 > 0"}
+
+	const goroutines = 50
+	var wg sync.WaitGroup
+	wg.Add(goroutines * 2)
+	for i := 0; i < goroutines; i++ {
+		go func() {
+			defer wg.Done()
+			_ = p.Compile()
+		}()
+		go func() {
+			defer wg.Done()
+			_ = p.Check(ctx, expr.Config{})
+		}()
+	}
+	wg.Wait()
+
+	assert.NoError(t, p.Check(ctx, expr.Config{}))
+}
+
+// TestCheckConcurrentInvalid ensures an invalid, not-pre-compiled expression
+// consistently returns an error under concurrent checks (never a panic, never
+// an internal-server-error masking the compile failure) and never leaves a
+// partially-compiled program behind.
+func TestCheckConcurrentInvalid(t *testing.T) {
+	ctx := context.Background()
+	p := &fs.Permission{Value: "1 > "}
+
+	const goroutines = 50
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for i := 0; i < goroutines; i++ {
+		go func() {
+			defer wg.Done()
+			assert.Error(t, p.Check(ctx, expr.Config{}))
+		}()
+	}
+	wg.Wait()
+
+	assert.Nil(t, p.RuleProgram)
+}
+
+// TestCheckRepeated verifies repeated checks of the same permission are
+// idempotent: the first call compiles the rule lazily, subsequent calls reuse
+// the same compiled program, and invalid expressions stay errors forever.
+func TestCheckRepeated(t *testing.T) {
+	ctx := context.Background()
+
+	p := &fs.Permission{Value: "1 > 0"}
+	assert.Nil(t, p.RuleProgram)
+
+	for i := 0; i < 5; i++ {
+		assert.NoError(t, p.Check(ctx, expr.Config{}))
+	}
+	compiled := p.RuleProgram
+	assert.NotNil(t, compiled)
+
+	// Further checks must reuse the same program instead of recompiling.
+	assert.NoError(t, p.Check(ctx, expr.Config{}))
+	assert.Same(t, compiled, p.RuleProgram)
+
+	// An invalid expression checked repeatedly stays an error and never
+	// populates a program.
+	bad := &fs.Permission{Value: "1 > "}
+	for i := 0; i < 5; i++ {
+		assert.Error(t, bad.Check(ctx, expr.Config{}))
+		assert.Nil(t, bad.RuleProgram)
 	}
 }
