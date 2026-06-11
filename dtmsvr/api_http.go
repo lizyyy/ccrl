@@ -8,6 +8,7 @@ package dtmsvr
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -18,6 +19,22 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
+
+// parseQueryInt parses an integer query parameter with a default value.
+// Returns an error if the raw value is non-empty but not a valid non-negative integer.
+func parseQueryInt(raw string, defaultVal int64) (int64, error) {
+	if raw == "" {
+		return defaultVal, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("invalid integer parameter %q: %w", raw, err)
+	}
+	if v < 0 {
+		return 0, fmt.Errorf("integer parameter must not be negative: %d", v)
+	}
+	return int64(v), nil
+}
 
 func addRoute(engine *gin.Engine) {
 	engine.GET("/api/dtmsvr/version", dtmutil.WrapHandler2(func(c *gin.Context) interface{} {
@@ -108,7 +125,11 @@ func prepareWorkflow(c *gin.Context) interface{} {
 func all(c *gin.Context) interface{} {
 	gid := c.Query("gid")
 	position := c.Query("position")
-	sLimit := dtmimp.OrString(c.Query("limit"), "100")
+
+	limit, err := parseQueryInt(c.Query("limit"), 100)
+	if err != nil {
+		return err
+	}
 
 	var globals interface{}
 	if len(gid) > 0 {
@@ -123,7 +144,7 @@ func all(c *gin.Context) interface{} {
 			CreateTimeStart: stringTotime(c.Query("createTimeStart")),
 			CreateTimeEnd:   stringTotime(c.Query("createTimeEnd")),
 		}
-		globals = GetStore().ScanTransGlobalStores(&position, int64(dtmimp.MustAtoi(sLimit)), condition)
+		globals = GetStore().ScanTransGlobalStores(&position, limit, condition)
 	}
 	return map[string]interface{}{"transactions": globals, "next_position": position}
 }
@@ -132,7 +153,11 @@ func stringTotime(timeStr string) time.Time {
 	if timeStr == "" {
 		return time.Time{}
 	}
-	return time.Unix(int64(dtmimp.MustAtoi(timeStr))/1000, 0)
+	ms, err := strconv.ParseInt(timeStr, 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(ms/1000, 0)
 }
 
 // unfinished transactions need to be retried as soon as possible after business downtime is recovered
