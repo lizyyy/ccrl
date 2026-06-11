@@ -20,6 +20,14 @@ type config struct {
 	Systems []systemConfig `yaml:"systems"`
 }
 
+// systemKey builds a collision-free map key from the three identity fields.
+// A NUL byte (\x00) separator is used so that different (name, host, port)
+// tuples can never produce the same key — e.g. ("srv","1",23) and
+// ("sr","v1",23) yield "srv\x001\x0023" vs "sr\x00v1\x0023".
+func systemKey(name, host string, port uint16) string {
+	return fmt.Sprintf("%s\x00%s\x00%d", name, host, port)
+}
+
 type systemConfig struct {
 	Name  string   `yaml:"name"`
 	Host  string   `yaml:"host"`
@@ -92,16 +100,16 @@ func SyncSystems(e *core.ServeEvent) error {
 		return err
 	}
 
-	// Create a map of existing systems
+	// Create a map of existing systems using a collision-free key
 	existingSystemsMap := make(map[string]*core.Record)
 	for _, system := range existingSystems {
-		key := system.GetString("name") + system.GetString("host") + system.GetString("port")
+		key := systemKey(system.GetString("name"), system.GetString("host"), cast.ToUint16(system.Get("port")))
 		existingSystemsMap[key] = system
 	}
 
 	// Process systems from config
 	for _, sysConfig := range config.Systems {
-		key := sysConfig.Name + sysConfig.Host + cast.ToString(sysConfig.Port)
+		key := systemKey(sysConfig.Name, sysConfig.Host, sysConfig.Port)
 		if existingSystem, ok := existingSystemsMap[key]; ok {
 			// Update existing system
 			existingSystem.Set("name", sysConfig.Name)

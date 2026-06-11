@@ -11,6 +11,7 @@ import (
 
 	"github.com/henrygd/beszel/internal/hub/config"
 
+	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/core"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -243,4 +244,189 @@ func TestConfigMigrationScenario(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "migrated-server", updatedSystem.GetString("name"))
 	assert.Equal(t, "migrated.example.com", updatedSystem.GetString("host"))
+}
+
+// TestConfigSyncNoKeyCollision verifies that systems whose (name, host, port)
+// fields would produce the same key under naive string concatenation are
+// treated as distinct systems.
+//
+// Under the OLD concatenation scheme (name + host + port with no separator):
+//
+//	System A: name="srv" host="10.0.0.1" port=23 → "srv10.0.0.123"
+//	System B: name="sr"  host="v10.0.0.1" port=23 → "srv10.0.0.123"  ← collision!
+//
+// With the NUL-separated key the two tuples produce different keys, so
+// updating/deleting one must never affect the other.
+func TestConfigSyncNoKeyCollision(t *testing.T) {
+	// Helper that creates two collision-prone systems and their fingerprints.
+	// Returns (testHub, user, systemA, systemB).
+	setup := func(t *testing.T) (*tests.TestHub, *core.Record, *core.Record, *core.Record) {
+		t.Helper()
+		testHub, err := tests.NewTestHub(t.TempDir())
+		require.NoError(t, err)
+
+		user, err := tests.CreateUser(testHub.App, "admin@example.com", "testtesttest")
+		require.NoError(t, err)
+
+		// "srv" + "10.0.0.1" + "23"  ==  "sr" + "v10.0.0.1" + "23"  ==  "srv10.0.0.123"
+		systemA, err := tests.CreateRecord(testHub.App, "systems", map[string]any{
+			"name": "srv", "host": "10.0.0.1", "port": 23,
+			"users": []string{user.Id}, "status": "up",
+		})
+		require.NoError(t, err)
+
+		systemB, err := tests.CreateRecord(testHub.App, "systems", map[string]any{
+			"name": "sr", "host": "v10.0.0.1", "port": 23,
+			"users": []string{user.Id}, "status": "up",
+		})
+		require.NoError(t, err)
+
+		_, err = createConfigTestFingerprint(testHub.App, systemA.Id, "token-aaaaaa", "fingerprint-aaaaaa")
+		require.NoError(t, err)
+		_, err = createConfigTestFingerprint(testHub.App, systemB.Id, "token-bbbbbb", "fingerprint-bbbbbb")
+		require.NoError(t, err)
+
+		return testHub, user, systemA, systemB
+	}
+
+	syncConfig := func(t *testing.T, testHub *tests.TestHub, yaml string) {
+		t.Helper()
+		configPath := filepath.Join(testHub.DataDir(), "config.yml")
+		err := os.WriteFile(configPath, []byte(yaml), 0644)
+		require.NoError(t, err)
+		err = config.SyncSystems(&core.ServeEvent{App: testHub.App})
+		require.NoError(t, err)
+	}
+
+	t.Run("both systems in config are independently updated", func(t *testing.T) {
+		testHub, _, systemA, systemB := setup(t)
+		defer testHub.Cleanup()
+
+		syncConfig(t, testHub, `systems:
+  - name: "srv"
+    host: "10.0.0.1"
+    port: 23
+    users:
+      - "admin@example.com"
+    token: "updated-token-a"
+  - name: "sr"
+    host: "v10.0.0.1"
+    port: 23
+    users:
+      - "admin@example.com"
+    token: "updated-token-b"`)
+
+		// Each system's token should be updated to its own value, not the other's.
+		fpA, err := testHub.FindRecordsByFilter("fingerprints", "system = {:system}", "", -1, 0,
+			map[string]any{"system": systemA.Id})
+		require.NoError(t, err)
+		require.Len(t, fpA, 1)
+		assert.Equal(t, "updated-token-a", fpA[0].GetString("token"),
+			"System A should get its own token, not System B's")
+
+		fpB, err := testHub.FindRecordsByFilter("fingerprints", "system = {:system}", "", -1, 0,
+			map[string]any{"system": systemB.Id})
+		require.NoError(t, err)
+		require.Len(t, fpB, 1)
+		assert.Equal(t, "updated-token-b", fpB[0].GetString("token"),
+			"System B should get its own token, not System A's")
+
+		// Both systems must still exist with correct fields.
+		updatedA, err := testHub.FindRecordById("systems", systemA.Id)
+		require.NoError(t, err)
+		assert.Equal(t, "srv", updatedA.GetString("name"))
+		assert.Equal(t, "10.0.0.1", updatedA.GetString("host"))
+
+		updatedB, err := testHub.FindRecordById("systems", systemB.Id)
+		require.NoError(t, err)
+		assert.Equal(t, "sr", updatedB.GetString("name"))
+		assert.Equal(t, "v10.0.0.1", updatedB.GetString("host"))
+
+		// Exactly two systems — no duplicates created by collision.
+		allSystems, err := testHub.FindAllRecords("systems", dbx.NewExp("id != ''"))
+		require.NoError(t, err)
+		assert.Len(t, allSystems, 2, "Exactly two systems should exist — no duplicates from collision")
+	})
+
+	t.Run("update one and delete the other without cross-contamination", func(t *testing.T) {
+		testHub, _, systemA, systemB := setup(t)
+		defer testHub.Cleanup()
+
+		// Only System A in config → A gets updated, B gets deleted.
+		// Under old code the collision could cause B to be updated instead of A.
+		syncConfig(t, testHub, `systems:
+  - name: "srv"
+    host: "10.0.0.1"
+    port: 23
+    users:
+      - "admin@example.com"
+    token: "new-token-for-a"`)
+
+		// System A should exist with updated token.
+		updatedA, err := testHub.FindRecordById("systems", systemA.Id)
+		require.NoError(t, err, "System A must still exist (it's in the config)")
+		assert.Equal(t, "srv", updatedA.GetString("name"))
+
+		fpA, err := testHub.FindRecordsByFilter("fingerprints", "system = {:system}", "", -1, 0,
+			map[string]any{"system": systemA.Id})
+		require.NoError(t, err)
+		require.Len(t, fpA, 1)
+		assert.Equal(t, "new-token-for-a", fpA[0].GetString("token"),
+			"System A token should be updated to the config value")
+
+		// System B should be deleted (not in config) — this is correct behavior.
+		_, err = testHub.FindRecordById("systems", systemB.Id)
+		assert.Error(t, err, "System B should be deleted because it is absent from the config")
+
+		// Exactly one system should remain.
+		allSystems, err := testHub.FindAllRecords("systems", dbx.NewExp("id != ''"))
+		require.NoError(t, err)
+		assert.Len(t, allSystems, 1, "Exactly one system should remain")
+		assert.Equal(t, "srv", allSystems[0].GetString("name"),
+			"The surviving system must be A (srv), not B (sr)")
+	})
+
+	t.Run("different port only is still a distinct system", func(t *testing.T) {
+		testHub, user, _, _ := setup(t)
+		defer testHub.Cleanup()
+
+		// Add a third system that differs only by port from system A.
+		systemC, err := tests.CreateRecord(testHub.App, "systems", map[string]any{
+			"name": "srv", "host": "10.0.0.1", "port": 2222,
+			"users": []string{user.Id}, "status": "pending",
+		})
+		require.NoError(t, err)
+		_, err = createConfigTestFingerprint(testHub.App, systemC.Id, "token-cccccc", "fingerprint-cccccc")
+		require.NoError(t, err)
+
+		syncConfig(t, testHub, `systems:
+  - name: "srv"
+    host: "10.0.0.1"
+    port: 23
+    users:
+      - "admin@example.com"
+  - name: "sr"
+    host: "v10.0.0.1"
+    port: 23
+    users:
+      - "admin@example.com"
+  - name: "srv"
+    host: "10.0.0.1"
+    port: 2222
+    users:
+      - "admin@example.com"
+    token: "token-for-c-only"`)
+
+		// System C should keep its own identity and get its token updated.
+		fpC, err := testHub.FindRecordsByFilter("fingerprints", "system = {:system}", "", -1, 0,
+			map[string]any{"system": systemC.Id})
+		require.NoError(t, err)
+		require.Len(t, fpC, 1)
+		assert.Equal(t, "token-for-c-only", fpC[0].GetString("token"),
+			"System C (different port) must be independently matched")
+
+		allSystems, err := testHub.FindAllRecords("systems", dbx.NewExp("id != ''"))
+		require.NoError(t, err)
+		assert.Len(t, allSystems, 3, "All three systems should survive")
+	})
 }
