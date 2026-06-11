@@ -160,6 +160,9 @@ func DefaultDeliverer(
 				}
 				return &d, nil
 			}
+			if !autoAck {
+				d.Nack(false, true) //multiple, requeue
+			}
 
 		case <-ctx.Done():
 			return nil, ctx.Err()
