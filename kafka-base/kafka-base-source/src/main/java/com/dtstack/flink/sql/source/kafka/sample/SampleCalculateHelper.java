@@ -90,12 +90,26 @@ public class SampleCalculateHelper {
                 }
             }
         } else {
-            // 样本数大于分区数
+            // 样本数大于分区数：先均分并按分区可消费量截断
+            long distributed = 0;
             for (KafkaTopicPartition partition : latest.keySet()) {
-                if (offsetMap.getDifference(partition) >= eachSampleSize) {
-                    sampleSizeOfPartition.put(partition, eachSampleSize);
-                } else {
-                    sampleSizeOfPartition.put(partition, offsetMap.getDifference(partition));
+                long share = Math.min(eachSampleSize, offsetMap.getDifference(partition));
+                sampleSizeOfPartition.put(partition, share);
+                distributed += share;
+            }
+
+            // 将剩余样本数（含余数和被截断部分）稳定分配给仍有容量的分区
+            long remaining = sampleSize - distributed;
+            for (KafkaTopicPartition partition : latest.keySet()) {
+                if (remaining <= 0) {
+                    break;
+                }
+                long current = sampleSizeOfPartition.get(partition);
+                long capacity = offsetMap.getDifference(partition) - current;
+                if (capacity > 0) {
+                    long extra = Math.min(remaining, capacity);
+                    sampleSizeOfPartition.put(partition, current + extra);
+                    remaining -= extra;
                 }
             }
         }
