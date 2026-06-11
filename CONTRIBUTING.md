@@ -46,4 +46,50 @@ Run `pnpm run test` in root folder or inside each examples folder after build `v
 
 ## Testing website docs changes
 
-`vite-plugin-pwa` docs website has been moved to [docs repository](https://github.com/vite-pwa/docs).
+The docs site lives in the `docs/` folder and is built with VitePress. A full build runs through three stages — understanding this pipeline helps when you change docs content, PWA config, or the post-build scripts.
+
+### Build pipeline
+
+Running `pnpm docs:build` from the repo root (or `pnpm run build` inside `docs/`) executes:
+
+1. **VitePress static build** — `vitepress build` compiles all Markdown into static HTML under `docs/.vitepress/dist/`. The PWA Vite plugin (`docs/scripts/pwa.ts`) is registered during this step so the manifest and icon assets are copied to the output directory.
+
+2. **HTML post-processing** — `optimizePages()` in `docs/scripts/assets.ts` rewrites every generated `.html` file to inject font preconnect/preload hints, convert stylesheets to async-loading, add `<link rel="manifest">`, prefetch icons, and apply an accessibility fix (`tabindex="-1"` on `aria-hidden` elements).
+
+3. **Service worker regeneration** — `buildEnd()` in `docs/scripts/build.ts` resolves a fresh Vite config with the `pwa()` plugin and calls the `vite-plugin-pwa` API's `generateSW()` to produce the final `sw.js` and Workbox precache manifest against the complete set of HTML files. This step runs via VitePress's `buildEnd` hook, ensuring the service worker sees the fully-rendered site.
+
+Steps 2 and 3 are orchestrated by `docs/scripts/build.ts`, which is invoked both by the `buildEnd` hook during VitePress build and as a standalone `esno scripts/build.ts` call in the npm script.
+
+### Build output
+
+All build artifacts land in `docs/.vitepress/dist/`:
+
+- Static HTML pages (post-processed)
+- `sw.js` and `workbox-*.js` — service worker and precache manifest
+- `manifest.webmanifest` — PWA manifest
+- Bundled CSS/JS assets from VitePress
+
+### Local verification
+
+```bash
+# Install dependencies (from repo root)
+pnpm i
+
+# Build the plugin first (docs depend on workspace package)
+pnpm run build
+
+# Dev server with hot reload — for content edits
+pnpm docs
+
+# Full production build
+pnpm docs:build
+
+# Build and serve locally to verify the output (including service worker)
+pnpm docs:serve
+# or
+pnpm docs:preview
+```
+
+> **Tip**: The dev server (`pnpm docs`) does **not** run the post-build pipeline (HTML optimization and service worker generation). To verify PWA behavior or the final HTML output, use a full build (`pnpm docs:build`) followed by `pnpm docs:serve`.
+
+> No credentials or environment variables are required to build the docs site locally. Algolia search is configured but will gracefully no-op without valid keys.
