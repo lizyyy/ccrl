@@ -2,6 +2,7 @@ package connectors
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ type GithubPRs struct {
 	agent            *agent.Agent
 	pollInterval     time.Duration
 	client           *github.Client
+	eventStore       *GitHubEventStore
 }
 
 // NewGithubIssueWatcher creates a new GithubPRs connector
@@ -42,6 +44,12 @@ func NewGithubPRWatcher(config map[string]string) *GithubPRs {
 		interval = 10 * time.Minute
 	}
 
+	var store *GitHubEventStore
+	if stateDir := config["stateDir"]; stateDir != "" {
+		storePath := filepath.Join(stateDir, fmt.Sprintf("github-events-prs-%s-%s.json", config["owner"], config["repository"]))
+		store = NewGitHubEventStore(storePath)
+	}
+
 	return &GithubPRs{
 		client:           client,
 		token:            config["token"],
@@ -49,6 +57,7 @@ func NewGithubPRWatcher(config map[string]string) *GithubPRs {
 		owner:            config["owner"],
 		replyIfNoReplies: replyIfNoReplies,
 		pollInterval:     interval,
+		eventStore:       store,
 	}
 }
 
@@ -137,6 +146,7 @@ func (g *GithubPRs) prService() {
 
 		mustAnswer := false
 		botAnsweredAlready := false
+		eventKey := ""
 		for i, comment := range comments {
 			role := "user"
 			if comment.GetUser().GetLogin() == user.GetLogin() {
@@ -153,6 +163,7 @@ func (g *GithubPRs) prService() {
 				if strings.Contains(comment.GetBody(), fmt.Sprintf("@%s", user.GetLogin())) {
 					xlog.Info("Bot was mentioned in the last comment")
 					mustAnswer = true
+					eventKey = fmt.Sprintf("%d:mention:%d", issue.GetNumber(), comment.GetID())
 				}
 			}
 		}
@@ -165,6 +176,7 @@ func (g *GithubPRs) prService() {
 				"agent", g.agent.Character.Name,
 			)
 			mustAnswer = true
+			eventKey = fmt.Sprintf("%d:unanswered", issue.GetNumber())
 		}
 
 		if len(comments) != 0 && g.replyIfNoReplies {
@@ -173,6 +185,11 @@ func (g *GithubPRs) prService() {
 		}
 
 		if !mustAnswer {
+			continue
+		}
+
+		if g.eventStore != nil && g.eventStore.HasProcessed(eventKey) {
+			xlog.Info("Skipping already-processed event", "key", eventKey, "agent", g.agent.Character.Name)
 			continue
 		}
 
@@ -193,6 +210,10 @@ func (g *GithubPRs) prService() {
 		)
 		if err != nil {
 			xlog.Error("Error creating comment", "error", err, "agent", g.agent.Character.Name)
+		} else if g.eventStore != nil {
+			if markErr := g.eventStore.MarkProcessed(eventKey); markErr != nil {
+				xlog.Error("Failed to persist event state", "error", markErr, "key", eventKey)
+			}
 		}
 	}
 }

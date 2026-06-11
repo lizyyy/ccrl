@@ -76,7 +76,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 			services.ConfigStateDir:        env.StateDir,
 			services.CustomActionsDir:      env.CustomActionsDir,
 		}),
-		services.Connectors,
+		services.Connectors(map[string]string{
+			services.ConfigStateDir: env.StateDir,
+		}),
 		services.DynamicPrompts(map[string]string{
 			services.ConfigStateDir:   env.StateDir,
 			services.CustomActionsDir: env.CustomActionsDir,
