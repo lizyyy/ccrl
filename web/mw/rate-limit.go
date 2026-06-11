@@ -36,6 +36,28 @@ import (
 //go:embed ban.lua
 var rateLimitLua string
 
+// rateLimiter abstracts the Redis Lua script execution for testability.
+type rateLimiter interface {
+	exec(ctx context.Context, longBanKey, rateLimitKey string) (banned int64, current int64, ttl int64, err error)
+}
+
+type luaRateLimiter struct {
+	script *rueidis.Lua
+	r      rueidis.Client
+	args   []string
+}
+
+func (l *luaRateLimiter) exec(ctx context.Context, longBanKey, rateLimitKey string) (int64, int64, int64, error) {
+	result, err := l.script.Exec(ctx, l.r, []string{longBanKey, rateLimitKey}, l.args).AsIntSlice()
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	if len(result) != 3 {
+		return 0, 0, 0, fmt.Errorf("rate-limit lua returned %d values, expected 3", len(result))
+	}
+	return result[0], result[1], result[2], nil
+}
+
 func RateLimit(cfg config.AppConfig, r rueidis.Client) echo.MiddlewareFunc {
 	script := rueidis.NewLuaScript(rateLimitLua)
 
@@ -44,6 +66,14 @@ func RateLimit(cfg config.AppConfig, r rueidis.Client) echo.MiddlewareFunc {
 		fmt.Sprintf("%d", cfg.RateLimit.LimitWindow/time.Second),
 		fmt.Sprintf("%d", cfg.RateLimit.LimitCount),
 	}
+
+	limiter := &luaRateLimiter{script: script, r: r, args: args}
+
+	return rateLimitHandler(cfg, limiter)
+}
+
+func rateLimitHandler(cfg config.AppConfig, limiter rateLimiter) echo.MiddlewareFunc {
+	limitCount := cfg.RateLimit.LimitCount
 
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
@@ -61,7 +91,7 @@ func RateLimit(cfg config.AppConfig, r rueidis.Client) echo.MiddlewareFunc {
 				rateLimitKey = "chii:rate-limit:rate:3:ip:" + ip
 			}
 
-			banned, err := script.Exec(c.Request().Context(), r, []string{longBanKey, rateLimitKey}, args).ToInt64()
+			banned, current, ttl, err := limiter.exec(c.Request().Context(), longBanKey, rateLimitKey)
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
 					logger.Error("failed to apply rate limit", zap.Error(err))
@@ -69,7 +99,22 @@ func RateLimit(cfg config.AppConfig, r rueidis.Client) echo.MiddlewareFunc {
 				return err
 			}
 
+			// Set rate limit headers on every response.
+			header := c.Response().Header()
+			header.Set("X-RateLimit-Limit", strconv.FormatUint(uint64(limitCount), 10))
+
+			remaining := int64(limitCount) - current
+			if remaining < 0 {
+				remaining = 0
+			}
+			header.Set("X-RateLimit-Remaining", strconv.FormatInt(remaining, 10))
+
+			resetAt := time.Now().Add(time.Duration(ttl) * time.Second).Unix()
+			header.Set("X-RateLimit-Reset", strconv.FormatInt(resetAt, 10))
+
 			if banned != 0 {
+				header.Set("Retry-After", strconv.FormatInt(ttl, 10))
+
 				return c.JSON(http.StatusTooManyRequests,
 					res.Error{
 						Title:       "Too Many Request",
