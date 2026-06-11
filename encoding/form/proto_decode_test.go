@@ -1,6 +1,8 @@
 package form
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -172,6 +174,29 @@ func TestParseField(t *testing.T) {
 				t.Errorf("want: %s, got: %s", test.targetProtoReflectValue, val)
 			}
 		})
+	}
+}
+
+func TestParseFieldBytes(t *testing.T) {
+	// Bytes fields must decode values produced by either the URL-safe alphabet
+	// (what the encoder emits) or the standard alphabet (legacy values).
+	token := []byte{0xff, 0xff, 0xff, 0xbe, 0xef, 0x10, 0x3f}
+	comp := &complex.Complex{}
+	field := getFieldDescriptor(comp.ProtoReflect(), "byte")
+	if field.Kind() != protoreflect.BytesKind {
+		t.Fatalf("want %v, got %v", protoreflect.BytesKind, field.Kind())
+	}
+	for _, enc := range []string{
+		base64.URLEncoding.EncodeToString(token),
+		base64.StdEncoding.EncodeToString(token),
+	} {
+		val, err := parseField(field, enc)
+		if err != nil {
+			t.Fatalf("parseField(%q) unexpected error: %v", enc, err)
+		}
+		if !bytes.Equal(token, val.Bytes()) {
+			t.Errorf("parseField(%q): want %x, got %x", enc, token, val.Bytes())
+		}
 	}
 }
 

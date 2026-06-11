@@ -90,5 +90,8 @@ func marshalBytes(m protoreflect.Message) (string, error) {
 	fdBytes := fds.ByNumber(bytesValueFieldNumber)
 	bytesVal := m.Get(fdBytes)
 	val := bytesVal.Bytes()
-	return base64.StdEncoding.EncodeToString(val), nil
+	// Use the URL-safe alphabet to match the encoding used for plain bytes
+	// fields (see EncodeField) so the form codec is internally consistent and
+	// safe to embed in query strings.
+	return base64.URLEncoding.EncodeToString(val), nil
 }

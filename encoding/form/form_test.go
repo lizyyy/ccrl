@@ -1,8 +1,10 @@
 package form
 
 import (
+	"bytes"
 	"encoding/base64"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -259,6 +261,37 @@ func TestDecodeBytesValuePb(t *testing.T) {
 	}
 	if url != string(in2.Bytes.Value) {
 		t.Errorf("except %s, got %s", val, in2.Bytes.Value)
+	}
+}
+
+func TestProtoBytesRoundTrip(t *testing.T) {
+	// A binary token whose URL-safe base64 contains characters ('-'/'_') that
+	// the standard base64 alphabet rejects. This reproduces a production failure
+	// where query params carrying a binary token could not be decoded because
+	// bytes fields were encoded URL-safe but decoded with the standard alphabet.
+	token := []byte{0xff, 0xff, 0xff, 0xbe, 0xef, 0x10, 0x3f}
+	if enc := base64.URLEncoding.EncodeToString(token); !strings.ContainsAny(enc, "-_") {
+		t.Fatalf("token %q is not a meaningful regression case (no URL-specific chars)", enc)
+	}
+
+	in := &complex.Complex{
+		Byte:  token,
+		Bytes: wrapperspb.Bytes(token),
+	}
+	content, err := encoding.GetCodec(Name).Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out := &complex.Complex{}
+	if err := encoding.GetCodec(Name).Unmarshal(content, out); err != nil {
+		t.Fatalf("decoding binary token query failed: %v", err)
+	}
+	if !bytes.Equal(token, out.Byte) {
+		t.Errorf("bytes field round-trip mismatch: want %x, got %x", token, out.Byte)
+	}
+	if !bytes.Equal(token, out.GetBytes().GetValue()) {
+		t.Errorf("BytesValue round-trip mismatch: want %x, got %x", token, out.GetBytes().GetValue())
 	}
 }
 

@@ -154,6 +154,23 @@ func populateMapField(fd protoreflect.FieldDescriptor, mp protoreflect.Map, fiel
 	return nil
 }
 
+// decodeBytes decodes a base64-encoded form value into raw bytes. The form
+// encoder emits the URL-safe alphabet, which is required so that binary values
+// (e.g. tokens) survive transport in a query string without being mangled. For
+// backward compatibility we also accept the standard alphabet for values that
+// were encoded before this was unified.
+//
+// The URL-safe and standard alphabets differ only in two characters ('-'/'_'
+// vs '+'/'/'), and those two sets are mutually exclusive. So trying URL-safe
+// first and falling back to standard is unambiguous: any given input decodes
+// under at most one alphabet, or under both with an identical result.
+func decodeBytes(value string) ([]byte, error) {
+	if v, err := base64.URLEncoding.DecodeString(value); err == nil {
+		return v, nil
+	}
+	return base64.StdEncoding.DecodeString(value)
+}
+
 func parseField(fd protoreflect.FieldDescriptor, value string) (protoreflect.Value, error) {
 	switch fd.Kind() {
 	case protoreflect.BoolKind:
@@ -221,7 +238,7 @@ func parseField(fd protoreflect.FieldDescriptor, value string) (protoreflect.Val
 	case protoreflect.StringKind:
 		return protoreflect.ValueOfString(value), nil
 	case protoreflect.BytesKind:
-		v, err := base64.StdEncoding.DecodeString(value)
+		v, err := decodeBytes(value)
 		if err != nil {
 			return protoreflect.Value{}, err
 		}
@@ -299,11 +316,9 @@ func parseMessage(md protoreflect.MessageDescriptor, value string) (protoreflect
 	case "google.protobuf.StringValue":
 		msg = wrapperspb.String(value)
 	case "google.protobuf.BytesValue":
-		v, err := base64.StdEncoding.DecodeString(value)
+		v, err := decodeBytes(value)
 		if err != nil {
-			if v, err = base64.URLEncoding.DecodeString(value); err != nil {
-				return protoreflect.Value{}, err
-			}
+			return protoreflect.Value{}, err
 		}
 		msg = wrapperspb.Bytes(v)
 	case "google.protobuf.FieldMask":
