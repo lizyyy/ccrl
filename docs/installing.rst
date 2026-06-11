@@ -1,6 +1,9 @@
 Installing
 ==========
 
+Supervisor is intended to work on Python 3 version 3.4 or later
+and on Python 2 version 2.7.
+
 Installation instructions depend whether the system on which
 you're attempting to install Supervisor has internet access.
 
@@ -24,9 +27,11 @@ You can also install supervisor in a virtualenv via ``pip``.
 
 .. note::
 
-   If installing on a Python version before 3.8, first ensure that the
-   ``setuptools`` package is installed because it is a runtime
-   dependency of Supervisor.
+   On Python versions before 3.8, ``setuptools`` is a runtime dependency
+   of Supervisor because ``pkg_resources`` is used to load plugins.
+   Ensure that ``setuptools`` is installed before installing Supervisor
+   on Python 2.7 or Python 3 versions earlier than 3.8.  On Python 3.8
+   and later, ``setuptools`` is not required at runtime.
 
 Internet-Installing Without Pip
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
