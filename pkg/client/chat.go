@@ -3,7 +3,7 @@ package localagi
 import (
 	"fmt"
 	"net/http"
-	"strings"
+	"net/url"
 )
 
 // Message represents a chat message
@@ -18,7 +18,7 @@ type ChatResponse struct {
 
 // SendMessage sends a message to an agent
 func (c *Client) SendMessage(agentName, message string) error {
-	path := fmt.Sprintf("/chat/%s", agentName)
+	path := fmt.Sprintf("/api/chat/%s", url.PathEscape(agentName))
 
 	msg := Message{
 		Message: message,
@@ -30,36 +30,22 @@ func (c *Client) SendMessage(agentName, message string) error {
 	}
 	defer resp.Body.Close()
 
-	// The response is HTML, so it's not easily parseable in this context
 	return nil
 }
 
 // Notify sends a notification to an agent
 func (c *Client) Notify(agentName, message string) error {
-	path := fmt.Sprintf("/notify/%s", agentName)
+	path := fmt.Sprintf("/api/notify/%s", url.PathEscape(agentName))
 
-	// URL encoded form data
-	form := strings.NewReader(fmt.Sprintf("message=%s", message))
-
-	req, err := http.NewRequest(http.MethodGet, c.BaseURL+path, form)
-	if err != nil {
-		return fmt.Errorf("error creating request: %w", err)
+	msg := Message{
+		Message: message,
 	}
 
-	if c.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.APIKey)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-
-	resp, err := c.HTTPClient.Do(req)
+	resp, err := c.doRequest(http.MethodGet, path, msg)
 	if err != nil {
-		return fmt.Errorf("error making request: %w", err)
+		return err
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("api error (status %d)", resp.StatusCode)
-	}
 
 	return nil
 }
