@@ -172,6 +172,64 @@ func testStoreResetCronTime(t *testing.T, funcName string, resetCronHandler func
 	assert.Nil(t, err)
 }
 
+func TestStoreResetCronTimeExactLimit(t *testing.T) {
+	s := registry.GetStore()
+	testStoreResetCronTimeExactLimit(t, dtmimp.GetFuncName(), func(timeout int64, limit int64) (int64, bool, error) {
+		return s.ResetCronTime(time.Duration(timeout)*time.Second, limit)
+	})
+}
+
+func testStoreResetCronTimeExactLimit(t *testing.T, funcName string, resetCronHandler func(expire int64, limit int64) (int64, bool, error)) {
+	s := registry.GetStore()
+	var afterSeconds, lockExpireIn, limit, i int64
+	afterSeconds = 200
+	lockExpireIn = 2
+	limit = 5
+
+	// Create exactly `limit` transactions that match the reset condition
+	for i = 0; i < limit; i++ {
+		gid := funcName + fmt.Sprintf("%d", i)
+		_, _ = initTransGlobalByNextCronTime(gid, time.Now().Add(time.Duration(afterSeconds+10)*time.Second))
+	}
+
+	// Reset with limit == matching count: hasRemaining must be false
+	succeedCount, hasRemaining, err := resetCronHandler(afterSeconds, limit)
+	assert.Nil(t, err)
+	assert.Equal(t, limit, succeedCount)
+	assert.Equal(t, false, hasRemaining, "hasRemaining must be false when exactly limit rows match")
+
+	// Clean up: drain all reset transactions
+	for i = 0; i < limit; i++ {
+		g := s.LockOneGlobalTrans(time.Duration(lockExpireIn) * time.Second)
+		assert.NotNil(t, g)
+		s.ChangeGlobalStatus(g, "succeed", []string{}, true)
+	}
+
+	// Create limit+1 transactions, reset with limit: hasRemaining must be true
+	for i = 0; i < limit+1; i++ {
+		gid := funcName + fmt.Sprintf("b%d", i)
+		_, _ = initTransGlobalByNextCronTime(gid, time.Now().Add(time.Duration(afterSeconds+10)*time.Second))
+	}
+
+	succeedCount, hasRemaining, err = resetCronHandler(afterSeconds, limit)
+	assert.Nil(t, err)
+	assert.Equal(t, limit, succeedCount)
+	assert.Equal(t, true, hasRemaining, "hasRemaining must be true when more than limit rows match")
+
+	// Reset the remaining 1
+	succeedCount, hasRemaining, err = resetCronHandler(afterSeconds, limit)
+	assert.Nil(t, err)
+	assert.Equal(t, int64(1), succeedCount)
+	assert.Equal(t, false, hasRemaining)
+
+	// Clean up
+	for i = 0; i < limit+1; i++ {
+		g := s.LockOneGlobalTrans(time.Duration(lockExpireIn) * time.Second)
+		assert.NotNil(t, g)
+		s.ChangeGlobalStatus(g, "succeed", []string{}, true)
+	}
+}
+
 func TestUpdateBranches(t *testing.T) {
 	if !conf.Store.IsDB() {
 		_, err := registry.GetStore().UpdateBranches(nil, nil)
