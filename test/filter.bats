@@ -100,6 +100,54 @@ setup() {
   [ "${#lines[@]}" -eq 2 ]
 }
 
+@test "Without .bats/run-logs --rerun-failed returns an error" {
+  bats_require_minimum_version 1.5.0
+  reentrant_run -1 bats --rerun-failed "$FIXTURE_ROOT/passing_and_failing.bats"
+  [[ "${lines[0]}" == "Error: --filter-status needs '"*".bats/run-logs/' to save failed tests. Please create this folder, add it to .gitignore and try again." ]] || false
+}
+
+@test "Without previous recording --rerun-failed runs all tests and then runs only failed and missed tests" {
+  cd "$BATS_TEST_TMPDIR" # don't pollute the source folder
+  cp "$FIXTURE_ROOT/many_passing_and_one_failing.bats" .
+  mkdir -p .bats/run-logs
+  bats_require_minimum_version 1.5.0
+  reentrant_run -1 --separate-stderr bats --rerun-failed "many_passing_and_one_failing.bats"
+  # without previous recording, all tests should be run
+  [ "${lines[0]}" == '1..4' ]
+  [ "$(grep -c 'not ok' <<<"$output")" -eq 1 ]
+
+  # shellcheck disable=SC2154
+  [ "${stderr_lines[0]}" == 'No recording of previous runs found. Running all tests!' ]
+
+  reentrant_run -1 bats --tap --rerun-failed "many_passing_and_one_failing.bats"
+  # now we should only run the failing test
+  [ "${lines[0]}" == 1..1 ]
+  [ "${lines[1]}" == "not ok 1 a failing test" ]
+
+  # add a new test that was missed before
+  echo $'@test missed { :; }' >>"many_passing_and_one_failing.bats"
+
+  reentrant_run -1 bats --tap --rerun-failed "many_passing_and_one_failing.bats"
+  # now we should run the failing test and the missed test
+  [ "${lines[0]}" == 1..2 ]
+  [ "${lines[1]}" == "not ok 1 a failing test" ]
+  [ "${lines[4]}" == "ok 2 missed" ]
+}
+
+@test "--rerun-failed gives warning on empty failed test list" {
+  cd "$BATS_TEST_TMPDIR" # don't pollute the source folder
+  cp "$FIXTURE_ROOT/passing.bats" .
+  mkdir -p .bats/run-logs
+  bats_require_minimum_version 1.5.0
+  # have no failing tests
+  reentrant_run -0 bats --rerun-failed "passing.bats"
+  # try to run the empty list of failing tests
+  reentrant_run -0 bats --rerun-failed "passing.bats"
+  [ "${lines[0]}" == "There were no tests of status 'failed' in the last recorded run." ]
+  [ "${lines[1]}" == "1..0" ]
+  [ "${#lines[@]}" -eq 2 ]
+}
+
 enforce_own_process_group() {
   set -m
   "$@"

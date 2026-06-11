@@ -63,6 +63,9 @@ while [[ "$#" -ne 0 ]]; do
     shift
     filter_status="$1"
     ;;
+  --rerun-failed)
+    filter_status="failed"
+    ;;
   --filter-tags)
     shift
     gather_tests_flags+=("--filter-tags" "$1")

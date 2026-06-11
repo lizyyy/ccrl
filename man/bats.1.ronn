@@ -50,6 +50,7 @@ There are multiple mechanisms to filter which tests to execute:
 
 * `--filter <regex>` to filter by test name
 * `--filter-status <status>` to filter by the test's status in the last run
+* `--rerun-failed` shorthand for `--filter-status failed`
 * `--filter-tags <tag-list>` to filter by the tags of a test
 
 --FILTER-TAGS <TAG-LIST>
@@ -100,6 +101,9 @@ OPTIONS
     Valid <status> values are:
       failed - runs tests that failed or were not present in the last run
       missed - runs tests that were not present in the last run
+  * `--rerun-failed`:
+    Shorthand for `--filter-status failed`. Rerun tests that failed or were not
+    present in the last completed run.
   * `--filter-tags <comma-separated-tag-list>`:
     Only run tests that match all the tags in the list (`&&`). You can negate a 
     tag via prepending `!`.

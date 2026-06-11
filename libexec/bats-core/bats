@@ -53,6 +53,8 @@ HELP_TEXT_HEADER
                             Valid <status> values are:
                               failed - runs tests that failed or were not present in the last run
                               missed - runs tests that were not present in the last run
+  --rerun-failed            Shorthand for --filter-status failed. Rerun tests that failed
+                            (or were not present) in the last completed run.
   --filter-tags <comma-separated-tag-list>
                             Only run tests that match all the tags in the list (&&).
                             You can negate a tag via prepending '!'.
@@ -300,6 +302,9 @@ while [[ "$#" -ne 0 ]]; do
   --filter-status)
     shift
     flags+=('--filter-status' "$1")
+    ;;
+  --rerun-failed)
+    flags+=('--filter-status' 'failed')
     ;;
   --filter-tags)
     shift
