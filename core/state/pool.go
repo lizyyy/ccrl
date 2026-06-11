@@ -76,6 +76,13 @@ func (a *AgentPool) SetRAGProvider(fn RAGProvider) {
 	a.ragProvider = fn
 }
 
+// HasRAGProvider reports whether a RAG provider has been configured on the pool.
+func (a *AgentPool) HasRAGProvider() bool {
+	a.Lock()
+	defer a.Unlock()
+	return a.ragProvider != nil
+}
+
 type Status struct {
 	ActionResults []types.ActionState
 }
