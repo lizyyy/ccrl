@@ -59,7 +59,18 @@ _ALLOWED_CONTENT_HEADERS = frozenset(
     ]
 )
 
-_FILENAME_STAR_RFC5987 = re.compile(r"([\w-]+)'[\w]*'(.+)")
+# NOTE(vytas): RFC 5987 ext-value production:
+#   ext-value     = charset  "'" [ language ] "'" value-chars
+#   value-chars   = *( pct-encoded / attr-char )
+#   pct-encoded   = "%" HEXDIG HEXDIG
+#   attr-char     = ALPHA / DIGIT / "!" / "#" / "$" / "&" / "+" / "-" / "."
+#                   / "^" / "_" / "`" / "|" / "~"
+# We also tolerate characters commonly seen in the wild (e.g., ":", "@",
+# ",", "/"), while rejecting whitespace, single quotes, bare percent signs
+# (not followed by two hex digits), and semicolons (parameter separators).
+_FILENAME_STAR_RFC5987 = re.compile(
+    r"([\w-]+)'[\w]*'((?:%[0-9a-fA-F]{2}|[^\s'%;])*)"
+)
 
 _CRLF = b'\r\n'
 _CRLF_CRLF = _CRLF + _CRLF
@@ -204,15 +215,30 @@ class BodyPart:
 
             # NOTE(vytas): Supporting filename* as per RFC 5987, as that has
             #   been spotted in the wild, even though RFC 7578 forbids it.
-            match = _FILENAME_STAR_RFC5987.match(params.get('filename*', ''))
-            if match:
-                charset, filename_raw = match.groups()
-                try:
-                    self._filename = unquote_to_bytes(filename_raw).decode(charset)
-                except (ValueError, LookupError) as err:
-                    raise MultipartParseError(
-                        description='invalid text or charset: {}'.format(charset)
-                    ) from err
+            # Per RFC 5987, filename* takes priority over filename when both
+            #   are present.
+            filename_star = params.get('filename*')
+            if filename_star is not None:
+                match = _FILENAME_STAR_RFC5987.match(filename_star)
+                if match:
+                    charset, filename_raw = match.groups()
+                    try:
+                        self._filename = unquote_to_bytes(filename_raw).decode(
+                            charset
+                        )
+                    except (ValueError, LookupError) as err:
+                        raise MultipartParseError(
+                            description='invalid text or charset: {}'.format(
+                                charset
+                            )
+                        ) from err
+                else:
+                    # NOTE(vytas): filename* is present but doesn't conform
+                    #   to the RFC 5987 charset'language'value format.
+                    #   Fall back to the regular filename parameter if
+                    #   available; otherwise use the raw filename* value
+                    #   rather than silently discarding it.
+                    self._filename = params.get('filename', filename_star)
             else:
                 self._filename = params.get('filename')
 

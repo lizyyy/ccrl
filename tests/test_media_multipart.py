@@ -786,6 +786,237 @@ def test_filename_star(client):
 
 
 @pytest.mark.parametrize(
+    'disposition,expected_filename,expected_secure',
+    [
+        # NOTE(vytas): Standard RFC 5987 filename* with UTF-8 percent-encoding.
+        #   Both name and filename* are present; name is quoted (forcing the
+        #   slow path in parse_header).
+        (
+            b'Content-Disposition: form-data; name="file"; '
+            b"filename*=UTF-8''%E2%AC%85%20Arrow.txt",
+            '⬅ Arrow.txt',
+            '__Arrow.txt',
+        ),
+        # NOTE(vytas): Same RFC 5987 value but lowercase charset.
+        (
+            b'Content-Disposition: form-data; name="file"; '
+            b"filename*=utf-8''%E2%AC%85%20Arrow.txt",
+            '⬅ Arrow.txt',
+            '__Arrow.txt',
+        ),
+        # NOTE(vytas): Both filename (with raw UTF-8 bytes) and filename*
+        #   present. Per RFC 5987, filename* takes priority.
+        (
+            b'Content-Disposition: form-data; name="file"; '
+            b'filename="\xe2\xac\x85 Arrow.txt"; '
+            b"filename*=UTF-8''%E2%AC%85%20Arrow.txt",
+            '⬅ Arrow.txt',
+            '__Arrow.txt',
+        ),
+        # NOTE(vytas): filename* BEFORE filename – RFC 5987 still takes
+        #   priority regardless of parameter order.
+        (
+            b'Content-Disposition: form-data; name="file"; '
+            b"filename*=UTF-8''%E2%AC%85%20Arrow.txt; "
+            b'filename="fallback.txt"',
+            '⬅ Arrow.txt',
+            '__Arrow.txt',
+        ),
+        # NOTE(vytas): filename* with an RFC 5987 language tag (English).
+        (
+            b'Content-Disposition: form-data; name="file"; '
+            b"filename*=UTF-8'en'%E2%AC%85%20Arrow.txt",
+            '⬅ Arrow.txt',
+            '__Arrow.txt',
+        ),
+        # NOTE(vytas): filename* with ISO-8859-1 charset (percent-encoded
+        #   Latin-1 characters).
+        (
+            b'Content-Disposition: form-data; name="file"; '
+            b"filename*=ISO-8859-1''caf%E9.txt",
+            'café.txt',
+            'cafe_.txt',
+        ),
+        # NOTE(vytas): filename* with CJK characters (Chinese for "file").
+        (
+            b'Content-Disposition: form-data; name="file"; '
+            b"filename*=UTF-8''%E6%96%87%E4%BB%B6.txt",
+            '文件.txt',
+            '__.txt',
+        ),
+        # NOTE(vytas): filename* containing a percent-encoded single quote.
+        (
+            b'Content-Disposition: form-data; name="file"; '
+            b"filename*=UTF-8''it%27s%20a%20file.txt",
+            "it's a file.txt",
+            "it_s_a_file.txt",
+        ),
+        # NOTE(vytas): filename* with a percent-encoded semicolon.
+        (
+            b'Content-Disposition: form-data; name="file"; '
+            b"filename*=UTF-8''semi%3Bcolon.txt",
+            'semi;colon.txt',
+            'semi_colon.txt',
+        ),
+        # NOTE(vytas): filename* with a plus sign (literal, not space).
+        (
+            b'Content-Disposition: form-data; name="file"; '
+            b"filename*=UTF-8''hello+world.txt",
+            'hello+world.txt',
+            'hello_world.txt',
+        ),
+        # NOTE(vytas): ASCII-only filename* (still valid RFC 5987).
+        (
+            b'Content-Disposition: form-data; name="file"; '
+            b"filename*=UTF-8''simple.txt",
+            'simple.txt',
+            'simple.txt',
+        ),
+    ],
+)
+def test_filename_star_variants(
+    client, disposition, expected_filename, expected_secure
+):
+    data = (
+        b'--boundary\r\n'
+        + disposition
+        + b'\r\n\r\n'
+        b'file content\r\n'
+        b'--boundary--\r\n'
+    )
+    content_type = 'multipart/form-data; boundary=boundary'
+
+    resp = client.simulate_post(
+        '/submit', headers={'Content-Type': content_type}, body=data
+    )
+    assert resp.status_code == 200
+    assert len(resp.json) == 1
+    part = resp.json[0]
+    assert part['filename'] == expected_filename
+    assert part['secure_filename'] == expected_secure
+    assert part['name'] == 'file'
+
+
+def test_filename_star_fallback_to_filename(client):
+    # NOTE(vytas): When filename* is present but does NOT conform to the
+    #   RFC 5987 charset'language'value format, the parser should fall back
+    #   to the regular filename parameter rather than discarding the value.
+
+    # Case 1: filename* is a plain value (no charset'lang'value format),
+    #   and filename is also present – should use filename.
+    data = (
+        b'--boundary\r\n'
+        b'Content-Disposition: form-data; name="file"; '
+        b'filename="fallback.txt"; filename*=plain_value\r\n\r\n'
+        b'content\r\n'
+        b'--boundary--\r\n'
+    )
+    content_type = 'multipart/form-data; boundary=boundary'
+
+    resp = client.simulate_post(
+        '/submit', headers={'Content-Type': content_type}, body=data
+    )
+    assert resp.status_code == 200
+    assert resp.json[0]['filename'] == 'fallback.txt'
+    assert resp.json[0]['secure_filename'] == 'fallback.txt'
+
+    # Case 2: filename* is a plain value, and filename is NOT present –
+    #   should use the raw filename* value rather than returning None.
+    data = (
+        b'--boundary\r\n'
+        b'Content-Disposition: form-data; name="file"; '
+        b'filename*=plain_value.txt\r\n\r\n'
+        b'content\r\n'
+        b'--boundary--\r\n'
+    )
+    resp = client.simulate_post(
+        '/submit', headers={'Content-Type': content_type}, body=data
+    )
+    assert resp.status_code == 200
+    assert resp.json[0]['filename'] == 'plain_value.txt'
+    assert resp.json[0]['secure_filename'] == 'plain_value.txt'
+
+
+def test_filename_star_wsgi_asgi_consistency(asgi, util):
+    # NOTE(vytas): Verify that the EXACT same multipart body produces
+    #   identical filename and secure_filename under both WSGI and ASGI.
+    #   This is a regression test for an issue where ASGI and WSGI
+    #   produced different results for filename* encoded filenames.
+
+    boundary = b'----TestBoundary7d44e91f'
+    body = (
+        b'------TestBoundary7d44e91f\r\n'
+        b'Content-Disposition: form-data; name="upload"; '
+        b'filename="\xe6\x96\x87\xe4\xbb\xb6.txt"; '
+        b"filename*=UTF-8''%E6%96%87%E4%BB%B6.txt\r\n"
+        b'Content-Type: text/plain\r\n\r\n'
+        b'hello\r\n'
+        b'------TestBoundary7d44e91f\r\n'
+        b'Content-Disposition: form-data; name="upload2"; '
+        b"filename*=UTF-8''%E2%AC%85%20Arrow.txt\r\n"
+        b'Content-Type: text/plain\r\n\r\n'
+        b'world\r\n'
+        b'------TestBoundary7d44e91f--\r\n'
+    )
+    content_type = (
+        'multipart/form-data; boundary=----TestBoundary7d44e91f'
+    )
+
+    app = util.create_app(asgi)
+
+    if asgi:
+
+        class Handler:
+            async def on_post(self, req, resp):
+                form = await req.get_media()
+                parts = []
+                async for part in form:
+                    parts.append(
+                        {
+                            'filename': part.filename,
+                            'secure_filename': (
+                                part.secure_filename if part.filename else None
+                            ),
+                        }
+                    )
+                resp.media = parts
+
+    else:
+
+        class Handler:  # type: ignore[no-redef]
+            def on_post(self, req, resp):
+                parts = []
+                for part in req.media:
+                    parts.append(
+                        {
+                            'filename': part.filename,
+                            'secure_filename': (
+                                part.secure_filename if part.filename else None
+                            ),
+                        }
+                    )
+                resp.media = parts
+
+    app.add_route('/upload', Handler())
+    client = testing.TestClient(app)
+
+    resp = client.simulate_post(
+        '/upload', headers={'Content-Type': content_type}, body=body
+    )
+    assert resp.status_code == 200
+    parts = resp.json
+    assert len(parts) == 2
+
+    # Part 1: both filename and filename* present (CJK characters)
+    assert parts[0]['filename'] == '文件.txt'
+    assert parts[0]['secure_filename'] == '__.txt'
+
+    # Part 2: only filename* present (Unicode arrow)
+    assert parts[1]['filename'] == '⬅ Arrow.txt'
+    assert parts[1]['secure_filename'] == '__Arrow.txt'
+
+
+@pytest.mark.parametrize(
     'max_length,expected',
     [
         (None, '__Arrow.txt'),
