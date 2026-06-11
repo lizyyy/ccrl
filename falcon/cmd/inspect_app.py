@@ -24,7 +24,34 @@ from falcon.inspect import inspect_app
 from falcon.inspect import inspect_routes
 from falcon.inspect import StringVisitor
 
-sys.path.append(os.getcwd())
+
+def _ensure_module_importable(module_name):
+    """Ensure the directory containing *module_name* is on ``sys.path``.
+
+    When the CLI is invoked from a directory whose ``sys.path`` entry has
+    been dropped (e.g. an installed console-script), ``importlib`` would
+    otherwise fail to find the module or – worse – silently import a
+    same-named module from another location on ``sys.path``.
+
+    The helper resolves *module_name* (which may be dotted, e.g.
+    ``myapp.somemodule``) to a filesystem path relative to the current
+    working directory and inserts that directory at the **front** of
+    ``sys.path`` so it takes priority.
+    """
+    cwd = os.getcwd()
+    parts = module_name.split('.')
+    # Convert every component of the dotted name to a path segment so that
+    # ``myproject.wsgi`` maps to ``<cwd>/myproject/wsgi.py`` (or
+    # ``<cwd>/myproject/wsgi/__init__.py``).
+    as_path = os.path.join(cwd, *parts)
+
+    pkg_init = as_path + os.sep + '__init__.py'
+    mod_file = as_path + '.py'
+
+    if os.path.isfile(pkg_init) or os.path.isfile(mod_file):
+        dir_to_add = os.path.abspath(cwd)
+        if dir_to_add not in sys.path:
+            sys.path.insert(0, dir_to_add)
 
 
 def make_parser():
@@ -64,10 +91,13 @@ def load_app(parser, args):
         parser.error(
             'The app_module must include a colon between the module and instance'
         )
+    _ensure_module_importable(module)
     try:
         app = getattr(importlib.import_module(module), instance)
     except AttributeError:
         parser.error('{!r} not found in module {!r}'.format(instance, module))
+    except ImportError:
+        parser.error('Module {!r} could not be imported'.format(module))
 
     if not isinstance(app, falcon.App):
         if callable(app):

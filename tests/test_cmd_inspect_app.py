@@ -2,6 +2,7 @@ from argparse import Namespace
 import contextlib
 import io
 import sys
+import textwrap
 
 import pytest
 
@@ -204,3 +205,103 @@ def test_route_main(monkeypatch):
 
     assert 'no longer supported' in output.getvalue()
     assert not called
+
+
+_APP_SOURCE = textwrap.dedent(
+    """\
+    import falcon
+
+    class _R:
+        def on_get(self, req, resp):
+            resp.text = 'ok'
+
+    app = falcon.App()
+    app.add_route('/test', _R())
+    """
+)
+
+
+class TestLoadAppFromOtherDirectory:
+    """Regression: ``falcon-inspect-app`` must locate the target module even
+    when the module's directory is not already on ``sys.path`` (e.g. when the
+    installed script is invoked from a project that is not on PYTHONPATH).
+    """
+
+    def test_plain_module_not_on_sys_path(self, tmp_path, monkeypatch):
+        """A simple ``myapp:app`` in cwd must load even when cwd is absent
+        from ``sys.path``."""
+        app_dir = tmp_path / 'appdir'
+        app_dir.mkdir()
+        (app_dir / 'myapp.py').write_text(_APP_SOURCE)
+
+        monkeypatch.chdir(app_dir)
+
+        # Simulate an environment where cwd is NOT on sys.path (e.g. the
+        # script was installed globally and the project dir was never added).
+        monkeypatch.setattr(
+            sys, 'path', [p for p in sys.path if str(app_dir) not in p]
+        )
+
+        parser = inspect_app.make_parser()
+        args = Namespace(app_module='myapp:app', route_only=False, verbose=False)
+        loaded = inspect_app.load_app(parser, args)
+
+        assert isinstance(loaded, App)
+        assert loaded._router.find('/test') is not None
+
+    def test_dotted_module_not_on_sys_path(self, tmp_path, monkeypatch):
+        """A dotted ``myproject.wsgi:app`` must load from cwd even when cwd
+        is absent from ``sys.path``."""
+        project = tmp_path / 'project'
+        pkg = project / 'myproject'
+        pkg.mkdir(parents=True)
+        (pkg / '__init__.py').write_text('')
+        (pkg / 'wsgi.py').write_text(_APP_SOURCE)
+
+        monkeypatch.chdir(project)
+
+        monkeypatch.setattr(
+            sys, 'path', [p for p in sys.path if str(project) not in p]
+        )
+
+        parser = inspect_app.make_parser()
+        args = Namespace(
+            app_module='myproject.wsgi:app', route_only=False, verbose=False
+        )
+        loaded = inspect_app.load_app(parser, args)
+
+        assert isinstance(loaded, App)
+        assert loaded._router.find('/test') is not None
+
+    def test_same_name_module_not_shadowed(self, tmp_path, monkeypatch):
+        """When a same-named module exists elsewhere on ``sys.path``, the
+        one resolved from cwd must take priority."""
+
+        # The *real* app lives in cwd.
+        app_dir = tmp_path / 'appdir'
+        app_dir.mkdir()
+        (app_dir / 'shadowed.py').write_text(_APP_SOURCE)
+
+        # A decoy with the same name lives in a directory that is already on
+        # sys.path *before* our fix runs.
+        decoy_dir = tmp_path / 'decoy'
+        decoy_dir.mkdir()
+        (decoy_dir / 'shadowed.py').write_text(
+            'foo = 42\n'
+        )
+
+        monkeypatch.chdir(app_dir)
+
+        # Place decoy at the front of sys.path so that a naive import would
+        # pick up the decoy instead of the real app.
+        clean_path = [p for p in sys.path if str(app_dir) not in p]
+        clean_path.insert(0, str(decoy_dir))
+        monkeypatch.setattr(sys, 'path', clean_path)
+
+        parser = inspect_app.make_parser()
+        args = Namespace(
+            app_module='shadowed:app', route_only=False, verbose=False
+        )
+        loaded = inspect_app.load_app(parser, args)
+        assert isinstance(loaded, App)
+        assert loaded._router.find('/test') is not None
