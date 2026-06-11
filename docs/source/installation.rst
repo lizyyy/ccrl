@@ -64,6 +64,45 @@ install Bats into ``/usr/local``\ ,
 **Note:** You may need to run ``install.sh`` with ``sudo`` if you do not have
 permission to write to the installation prefix.
 
+Installing with a custom lib directory (multilib)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+On multilib systems (e.g., 64-bit systems that use ``lib64``), you can pass a
+second argument to specify the base library directory:
+
+.. code-block::
+
+   $ ./install.sh /usr/local lib64
+
+This installs library files to ``/usr/local/lib64/bats-core/`` instead of the
+default ``/usr/local/lib/bats-core/``.
+
+Packaging with DESTDIR
+~~~~~~~~~~~~~~~~~~~~~~
+
+When building distribution packages, set the ``DESTDIR`` environment variable to
+stage files into a temporary root without affecting the runtime paths embedded in
+the installed scripts. The ``prefix`` argument still specifies the final
+installation location on the target system:
+
+.. code-block::
+
+   $ DESTDIR=/tmp/bats-package ./install.sh /usr/local
+
+This copies all files to ``/tmp/bats-package/usr/local/...`` while the installed
+``bin/bats`` script will operate correctly when deployed to ``/usr/local`` on the
+target system.
+
+Both ``install.sh`` and ``uninstall.sh`` respect ``DESTDIR``:
+
+.. code-block::
+
+   # Stage installation for packaging
+   $ DESTDIR=/tmp/staging ./install.sh /usr/local lib64
+
+   # Remove staged files
+   $ DESTDIR=/tmp/staging ./uninstall.sh /usr/local
+
 Windows: Installing Bats from source via Git Bash
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

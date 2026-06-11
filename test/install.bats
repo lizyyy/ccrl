@@ -147,6 +147,58 @@ setup() {
   [ "${output%% *}" == 'Bats' ]
 }
 
+@test "install.sh respects DESTDIR for staging" {
+  local destdir="$BATS_TEST_TMPDIR/staging"
+  local prefix="/usr/local"
+  run env DESTDIR="$destdir" "$PATH_TO_INSTALL_SHELL" "$prefix"
+  [ "$status" -eq 0 ]
+  [ "$output" == "Installed Bats to ${destdir}${prefix}/bin/bats" ]
+
+  # Files should be under DESTDIR/prefix
+  [ -x "$destdir/$prefix/bin/bats" ]
+  [ -x "$destdir/$prefix/lib/bats-core/formatter.bash" ]
+  [ -x "$destdir/$prefix/libexec/bats-core/bats" ]
+  [ -f "$destdir/$prefix/share/man/man1/bats.1" ]
+  [ -f "$destdir/$prefix/share/man/man7/bats.7" ]
+
+  # bin/bats should still work when executed from the staged location
+  reentrant_run "$destdir/$prefix/bin/bats" -v
+  [ "$status" -eq 0 ]
+  [ "${output%% *}" == 'Bats' ]
+
+  # BATS_BASE_LIBDIR should be patched correctly
+  grep -q 'BATS_BASE_LIBDIR=lib' "$destdir/$prefix/bin/bats"
+
+  # uninstall.sh with DESTDIR should remove the staged files
+  run env DESTDIR="$destdir" "$PATH_TO_UNINSTALL_SHELL" "$prefix"
+  [ "$status" -eq 0 ]
+  [ ! -x "$destdir/$prefix/bin/bats" ]
+  [ ! -x "$destdir/$prefix/lib/bats-core/formatter.bash" ]
+  [ ! -x "$destdir/$prefix/libexec/bats-core/bats" ]
+}
+
+@test "install.sh respects DESTDIR with custom libdir" {
+  local destdir="$BATS_TEST_TMPDIR/staging-lib64"
+  local prefix="/opt/bats"
+  local libdir="lib64"
+  run env DESTDIR="$destdir" "$PATH_TO_INSTALL_SHELL" "$prefix" "$libdir"
+  [ "$status" -eq 0 ]
+  [ "$output" == "Installed Bats to ${destdir}${prefix}/bin/bats" ]
+
+  # Files should be under DESTDIR/prefix with custom libdir
+  [ -x "$destdir/$prefix/bin/bats" ]
+  [ -x "$destdir/$prefix/$libdir/bats-core/formatter.bash" ]
+  [ ! -d "$destdir/$prefix/lib/bats-core" ]
+
+  # BATS_BASE_LIBDIR should be patched to lib64
+  grep -q 'BATS_BASE_LIBDIR=lib64' "$destdir/$prefix/bin/bats"
+
+  # bin/bats should work from staged location
+  reentrant_run "$destdir/$prefix/bin/bats" -v
+  [ "$status" -eq 0 ]
+  [ "${output%% *}" == 'Bats' ]
+}
+
 teardown() {
   rm -rf "$INSTALL_DIR"
 }

@@ -4,22 +4,29 @@ set -e
 
 BATS_ROOT="${0%/*}"
 PREFIX="${1%/}"
+DESTDIR="${DESTDIR%/}"
 
 if [[ -z "$PREFIX" ]]; then
   printf '%s\n' \
     "usage: $0 <prefix> [base_libdir]" \
     "  e.g. $0 /usr/local" \
-    "       $0 /usr/local lib64" >&2
+    "       $0 /usr/local lib64" \
+    "" \
+    "Environment variables:" \
+    "  DESTDIR  Staging directory for packaging (default: empty)" >&2
   exit 1
 fi
 
-if [[ ! -d "$PREFIX" ]]; then
-  printf "No valid installation in directory %s.\n" "$PREFIX"
+# Combine DESTDIR with PREFIX for actual filesystem path
+INSTALL_PREFIX="${DESTDIR}${PREFIX}"
+
+if [[ ! -d "$INSTALL_PREFIX" ]]; then
+  printf "No valid installation in directory %s.\n" "$INSTALL_PREFIX"
   exit 2
 fi
 
-if [ -e "$PREFIX/bin/bats" ]; then
-  LIBDIR=$(grep -e '^BATS_BASE_LIBDIR=' "$PREFIX/bin/bats")
+if [ -e "$INSTALL_PREFIX/bin/bats" ]; then
+  LIBDIR=$(grep -e '^BATS_BASE_LIBDIR=' "$INSTALL_PREFIX/bin/bats")
   eval "$LIBDIR"
 fi
 LIBDIR="${BATS_BASE_LIBDIR:-lib}"
@@ -37,27 +44,27 @@ remove_directory() { # <directory>
   fi
 }
 
-d="$PREFIX/bin"
+d="$INSTALL_PREFIX/bin"
 for elt in "$BATS_ROOT/bin"/*; do
   elt=${elt##*/}
   remove_file "$d/$elt"
 done
 
-d="$PREFIX/libexec/bats-core"
+d="$INSTALL_PREFIX/libexec/bats-core"
 for elt in "$BATS_ROOT/libexec/bats-core"/*; do
   elt=${elt##*/}
   remove_file "$d/$elt"
 done
 remove_directory "$d"
 
-d="$PREFIX/${LIBDIR}/bats-core"
+d="$INSTALL_PREFIX/${LIBDIR}/bats-core"
 for elt in "$BATS_ROOT/lib/bats-core"/*; do
   elt=${elt##*/}
   remove_file "$d/$elt"
 done
 remove_directory "$d"
 
-remove_file "$PREFIX"/share/man/man1/bats.1
-remove_file "$PREFIX"/share/man/man7/bats.7
+remove_file "$INSTALL_PREFIX"/share/man/man1/bats.1
+remove_file "$INSTALL_PREFIX"/share/man/man7/bats.7
 
-echo "Uninstalled Bats from $PREFIX/bin/bats"
+echo "Uninstalled Bats from $INSTALL_PREFIX/bin/bats"
