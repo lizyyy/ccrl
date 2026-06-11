@@ -672,6 +672,49 @@ where specified.
   ``group_name``, ``host_node_name``, ``process_num``, ``program_name``,
   and ``here`` (the directory of the supervisord config file).
 
+  .. warning::
+
+     When ``numprocs > 1``, the ``process_name`` expression **must**
+     include the literal string ``%(process_num)`` (or any other valid
+     Python string expression that references ``process_num``).  If it
+     does not, supervisor will raise a configuration error:
+     ``%(process_num) must be present within process_name when numprocs > 1``.
+
+     This requirement exists because each process in a multi-process
+     group must have a unique name.  The ``process_num`` variable
+     provides that uniqueness.
+
+  **Examples:**
+
+  Single process (default, no change needed):
+
+  .. code-block:: ini
+
+     [program:myapp]
+     command=/usr/bin/myapp
+     # process_name defaults to %(program_name)s, which is fine for numprocs=1
+
+  Multiple processes (must include ``%(process_num)``):
+
+  .. code-block:: ini
+
+     [program:worker]
+     command=/usr/bin/worker
+     numprocs=3
+     process_name=%(program_name)s_%(process_num)02d
+     # Creates: worker_00, worker_01, worker_02
+
+  Multiple processes with custom start offset:
+
+  .. code-block:: ini
+
+     [program:api]
+     command=/usr/bin/api --port=80%(process_num)02d
+     numprocs=3
+     numprocs_start=1
+     process_name=%(program_name)s_%(process_num)02d
+     # Creates: api_01, api_02, api_03 (not api_00)
+
   *Default*: ``%(program_name)s``
 
   *Required*:  No.
