@@ -878,6 +878,7 @@ func (dm *dockerManager) getLogs(ctx context.Context, containerID string) (strin
 	if strings.Contains(logs, "\x1b") {
 		logs = ansiEscapePattern.ReplaceAllString(logs, "")
 	}
+	logs = stripControlCharacters(logs)
 	return logs, nil
 }
 
@@ -942,6 +943,21 @@ func decodeDockerLogStream(reader io.Reader, builder *strings.Builder, multiplex
 		}
 		totalBytesRead += int(n)
 	}
+}
+
+// stripControlCharacters removes non-printable control characters from log output
+// while preserving tab (\t), newline (\n), and carriage return (\r).
+// This prevents raw control bytes (null, bell, backspace, etc.) from reaching the web UI.
+func stripControlCharacters(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' {
+			return -1
+		}
+		if r == 0x7F {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 // GetHostInfo fetches the system info from Docker
