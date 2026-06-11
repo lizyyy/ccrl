@@ -95,7 +95,7 @@ func (t *transMsgProcessor) ProcessOnce(ctx context.Context, branches []TransBra
 			copyCtx := NewAsyncContext(ctx)
 			started++
 			go func(ctx context.Context, pos int) {
-				resultsChan <- t.execBranch(ctx, b, pos)
+				resultsChan <- t.execBranch(ctx, &branches[pos], pos)
 			}(copyCtx, i)
 		} else {
 			err = t.execBranch(ctx, b, i)
