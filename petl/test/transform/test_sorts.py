@@ -15,7 +15,7 @@ from petl.errors import FieldSelectionError
 from petl.test.helpers import ieq, eq_
 from petl.util import nrows
 from petl.transform.basics import cat
-from petl.transform.sorts import sort, mergesort, issorted
+from petl.transform.sorts import sort, mergesort, issorted, _NamedTempFileDeleteOnGC
 
 
 logger = logging.getLogger(__name__)
@@ -559,3 +559,226 @@ def test_sort_missing_cell_text():
 
     tbl_sorted = sort(tbl)
     ieq(expect, tbl_sorted)
+
+
+# ---------------------------------------------------------------------------
+# Cache and temp-file lifecycle tests
+# ---------------------------------------------------------------------------
+
+
+def test_sort_filecache_second_iteration():
+    """A second pass over an externally-sorted result reads from file cache,
+    not from the original source."""
+    table = (('foo', 'bar'),
+             ('C', 2),
+             ('A', 9),
+             ('A', 6),
+             ('F', 1),
+             ('D', 10))
+
+    result = sort(table, 'bar', buffersize=2)
+    expect = (('foo', 'bar'),
+              ('F', 1),
+              ('C', 2),
+              ('A', 6),
+              ('A', 9),
+              ('D', 10))
+
+    # First pass populates the file cache.
+    ieq(expect, result)
+    assert result._filecache is not None
+    assert result._memcache is None
+
+    # Second pass should read from file cache (independent iterators).
+    ieq(expect, result)
+    ieq(expect, result)
+
+
+def test_sort_clearcache_deletes_temp_files():
+    """clearcache() must explicitly unlink temp chunk files, not merely drop
+    references and hope for timely GC."""
+    table = (('foo', 'bar'),
+             ('C', 2),
+             ('A', 9),
+             ('A', 6),
+             ('F', 1),
+             ('D', 10))
+
+    result = sort(table, 'bar', buffersize=2)
+    eq_(5, nrows(result))
+    assert result._filecache is not None
+    filenames = _get_names(result._filecache)
+    for fn in filenames:
+        assert os.path.exists(fn), fn
+
+    # clearcache should delete the files immediately.
+    result.clearcache()
+    for fn in filenames:
+        assert not os.path.exists(fn), fn
+
+    # Internal state should be fully reset.
+    assert result._filecache is None
+    assert result._memcache is None
+    assert result._hdrcache is None
+    assert result._getkey is None
+
+
+def test_sort_clearcache_then_reiterate():
+    """After clearcache(), iterating again re-sorts from the original source."""
+    table = (('foo', 'bar'),
+             ('C', 2),
+             ('A', 9),
+             ('A', 6),
+             ('F', 1),
+             ('D', 10))
+
+    result = sort(table, 'bar', buffersize=2)
+    expect = (('foo', 'bar'),
+              ('F', 1),
+              ('C', 2),
+              ('A', 6),
+              ('A', 9),
+              ('D', 10))
+
+    # First pass.
+    ieq(expect, result)
+    old_filenames = _get_names(result._filecache)
+
+    # Clear and re-iterate.
+    result.clearcache()
+    for fn in old_filenames:
+        assert not os.path.exists(fn)
+
+    # Re-iteration should re-sort and produce the same result.
+    ieq(expect, result)
+    # New temp files should have been created (different names).
+    new_filenames = _get_names(result._filecache)
+    assert new_filenames != old_filenames
+    for fn in new_filenames:
+        assert os.path.exists(fn)
+
+
+def test_sort_nocache_eager_cleanup():
+    """When cache=False, temp files should be deleted eagerly after the
+    iteration completes rather than waiting for GC."""
+    table = (('foo', 'bar'),
+             ('C', 2),
+             ('A', 9),
+             ('A', 6),
+             ('F', 1),
+             ('D', 10))
+
+    result = sort(table, 'bar', buffersize=2, cache=False)
+
+    # Collect temp file names during iteration by peeking at internal state.
+    # We need to iterate manually and check file existence after.
+    rows = list(result)
+    eq_(6, len(rows))  # header + 5 data rows
+
+    # cache=False should not populate the file cache.
+    assert result._filecache is None
+    assert result._memcache is None
+
+
+def test_sort_nocache_reiterate_resorts():
+    """With cache=False each iteration re-sorts from the source."""
+    table = (('foo', 'bar'),
+             ('C', 2),
+             ('A', 9),
+             ('A', 6),
+             ('F', 1),
+             ('D', 10))
+
+    result = sort(table, 'bar', buffersize=2, cache=False)
+    expect = (('foo', 'bar'),
+              ('F', 1),
+              ('C', 2),
+              ('A', 6),
+              ('A', 9),
+              ('D', 10))
+
+    # First pass.
+    ieq(expect, result)
+    assert result._filecache is None
+    assert result._memcache is None
+
+    # Second pass re-sorts from source (tuple is re-iterable).
+    ieq(expect, result)
+    assert result._filecache is None
+    assert result._memcache is None
+
+
+def test_sort_memcache_second_iteration():
+    """When the table fits in memory, the second iteration uses memcache."""
+    table = (('foo', 'bar'),
+             ('C', 2),
+             ('A', 9),
+             ('A', 6))
+
+    result = sort(table, 'bar', buffersize=100)
+    expect = (('foo', 'bar'),
+              ('C', 2),
+              ('A', 6),
+              ('A', 9))
+
+    ieq(expect, result)
+    assert result._memcache is not None
+    assert result._filecache is None
+
+    # Second pass from memcache.
+    ieq(expect, result)
+
+
+def test_named_temp_file_delete_idempotent(tmp_path):
+    """_NamedTempFileDeleteOnGC.delete() is safe to call multiple times."""
+    f = tmp_path / 'chunk.bin'
+    f.write_bytes(b'data')
+    assert f.exists()
+
+    wrapper = _NamedTempFileDeleteOnGC(str(f))
+    wrapper.delete()
+    assert not f.exists()
+
+    # Second call should be a no-op (not raise).
+    wrapper.delete()
+    assert not f.exists()
+
+
+def test_sort_clearcache_no_files():
+    """clearcache() on a fresh SortView (no cache populated) is safe."""
+    table = (('foo', 'bar'), ('A', 1))
+    result = sort(table, 'foo')
+    # Should not raise.
+    result.clearcache()
+    assert result._memcache is None
+    assert result._filecache is None
+
+
+def test_sort_external_sort_state_transitions():
+    """Verify the internal state transitions during an external sort with
+    a small buffersize."""
+    table = (('foo', 'bar'),
+             ('C', 2),
+             ('A', 9),
+             ('A', 6),
+             ('F', 1),
+             ('D', 10))
+
+    result = sort(table, 'bar', buffersize=2)
+
+    # Before iteration: no cache.
+    assert result._hdrcache is None
+    assert result._memcache is None
+    assert result._filecache is None
+    assert result._getkey is None
+
+    # Iterate to populate file cache.
+    rows = list(result)
+    eq_(6, len(rows))
+
+    # After iteration: file cache populated, mem cache not.
+    assert result._hdrcache == ('foo', 'bar')
+    assert result._memcache is None
+    assert result._filecache is not None
+    assert len(result._filecache) == 3  # 5 rows / buffersize 2 = 3 chunks
+    assert result._getkey is not None

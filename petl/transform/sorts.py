@@ -237,21 +237,28 @@ class SortView(Table):
 
     def clearcache(self):
         debug('clear cache')
+        self._delete_temp_files()
         self._hdrcache = None
         self._memcache = None
         self._filecache = None
         self._getkey = None
 
+    def _delete_temp_files(self):
+        """Explicitly delete any temporary chunk files still on disk."""
+        if self._filecache is not None:
+            for wrapper in self._filecache:
+                try:
+                    wrapper.delete()
+                except Exception:
+                    pass
+
     def __iter__(self):
-        source = self.source
-        key = self.key
-        reverse = self.reverse
         if self.cache and self._memcache is not None:
             return self._iterfrommemcache()
         elif self.cache and self._filecache is not None:
             return self._iterfromfilecache()
         else:
-            return self._iternocache(source, key, reverse)
+            return self._iternocache()
 
     def _iterfrommemcache(self):
         debug('iterate from memory cache')
@@ -260,8 +267,6 @@ class SortView(Table):
             yield tuple(row)
 
     def _iterfromfilecache(self):
-        # create a reference to the filecache here, so cleanup happens in the
-        # correct order
         filecache = self._filecache
         filenames = list(map(operator.attrgetter('name'), filecache))
         debug('iterate from file cache: %r', filenames)
@@ -273,17 +278,19 @@ class SortView(Table):
                 yield tuple(row)
         finally:
             debug('attempt cleanup from generator')
-            # N.B., need to ensure that any open files are closed **before**
-            # temporary files are deleted, as deletion will fail on Windows
-            # if file is in use (i.e., still open)
+            # Close open file handles before the chunkfile wrappers are
+            # garbage-collected; on Windows an open file cannot be deleted.
             del chunkiters
             del rows
             del filecache
             debug('exiting generator')
 
-    def _iternocache(self, source, key, reverse):
+    def _iternocache(self):
         debug('iterate without cache')
         self.clearcache()
+        source = self.source
+        key = self.key
+        reverse = self.reverse
         it = iter(source)
 
         try:
@@ -295,58 +302,27 @@ class SortView(Table):
         yield tuple(hdr)
 
         if key is not None:
-            # convert field selection into field indices
             indices = asindices(hdr, key)
         else:
             indices = range(len(hdr))
-        # now use field indices to construct a _getkey function
         getkey = comparable_itemgetter(*indices)
 
-        # TODO support native comparison
-
-        # initialise the first chunk
         rows = list(itertools.islice(it, 0, self.buffersize))
         rows.sort(key=getkey, reverse=reverse)
 
-        # have we exhausted the source iterator?
         if self.buffersize is None or len(rows) < self.buffersize:
-            # yes, table fits within sort buffer
-
+            # Table fits within sort buffer — sort entirely in memory.
             if self.cache:
                 debug('caching mem')
                 self._hdrcache = hdr
                 self._memcache = rows
-                # actually not needed to iterate from memcache
                 self._getkey = getkey
 
             for row in rows:
                 yield tuple(row)
-
         else:
-            # no, table is too big, need to sort in chunks
-
-            chunkfiles = []
-
-            while rows:
-
-                # dump the chunk
-                with NamedTemporaryFile(dir=self.tempdir, delete=False,
-                                        mode='wb') as f:
-                    # N.B., we **don't** want the file to be deleted on close,
-                    # but we **do** want the file to be deleted when self
-                    # is garbage collected, or when the program exits. When
-                    # all references to the wrapper are gone, the file should
-                    # get deleted.
-                    wrapper = _NamedTempFileDeleteOnGC(f.name)
-                    debug('created temporary chunk file %s' % f.name)
-                    for row in rows:
-                        pickle.dump(row, f, protocol=-1)
-                    f.flush()
-                    chunkfiles.append(wrapper)
-
-                # grab the next chunk
-                rows = list(itertools.islice(it, 0, self.buffersize))
-                rows.sort(key=getkey, reverse=reverse)
+            # Table is too big — do an external (chunked) sort.
+            chunkfiles = self._external_sort(it, rows, getkey, reverse)
 
             if self.cache:
                 debug('caching files')
@@ -358,13 +334,50 @@ class SortView(Table):
             for row in _mergesorted(getkey, reverse, *chunkiters):
                 yield tuple(row)
 
+            # When not caching, temp files are no longer needed after the
+            # single pass.  Delete them eagerly rather than waiting for GC.
+            if not self.cache:
+                for wrapper in chunkfiles:
+                    try:
+                        wrapper.delete()
+                    except Exception:
+                        pass
+
+    def _external_sort(self, it, first_chunk_rows, getkey, reverse):
+        """Perform a chunked external merge sort.
+
+        `first_chunk_rows` is the already-sorted first chunk; remaining chunks
+        are read from `it` in `self.buffersize` batches.  Returns a list of
+        `_NamedTempFileDeleteOnGC` wrappers (one per chunk file).
+        """
+        chunkfiles = []
+        rows = first_chunk_rows
+
+        while rows:
+            with NamedTemporaryFile(dir=self.tempdir, delete=False,
+                                    mode='wb') as f:
+                wrapper = _NamedTempFileDeleteOnGC(f.name)
+                debug('created temporary chunk file %s' % f.name)
+                for row in rows:
+                    pickle.dump(row, f, protocol=-1)
+                f.flush()
+                chunkfiles.append(wrapper)
+
+            rows = list(itertools.islice(it, 0, self.buffersize))
+            rows.sort(key=getkey, reverse=reverse)
+
+        return chunkfiles
+
 
 class _NamedTempFileDeleteOnGC(object):
 
     def __init__(self, name):
         self.name = name
+        self._deleted = False
 
     def delete(self, unlink=os.unlink, log=logger.debug):
+        if self._deleted:
+            return
         name = self.name
         try:
             log('deleting %s' % name)
@@ -374,6 +387,7 @@ class _NamedTempFileDeleteOnGC(object):
             raise
         else:
             log('deleted %s' % name)
+            self._deleted = True
 
     def __del__(self):
         self.delete()
