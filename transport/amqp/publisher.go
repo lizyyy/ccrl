@@ -120,6 +120,10 @@ type Deliverer func(
 
 // DefaultDeliverer is a deliverer that publishes the specified Publishing
 // and returns the first Delivery object with the matching correlationId.
+// When consuming from a shared reply queue, deliveries whose CorrelationId
+// does not match are Nack'd with requeue (in manual-ack mode) so that the
+// rightful consumer can still receive them. Use SetNackSleepDuration to
+// control the brief sleep between requeues and avoid tight spin loops.
 // If the context times out while waiting for a reply, an error will be returned.
 func DefaultDeliverer(
 	ctx context.Context,
@@ -159,6 +163,19 @@ func DefaultDeliverer(
 					d.Ack(false) //multiple
 				}
 				return &d, nil
+			}
+
+			// The delivery does not match this request's CorrelationId.
+			// In manual-ack mode, Nack with requeue so the rightful
+			// consumer (sharing this reply queue) can still receive it.
+			// Sleeping briefly prevents a tight spin loop when the same
+			// message is redelivered before the other consumer picks it up.
+			if !autoAck {
+				d.Nack(false, true) //multiple, requeue
+				duration := getNackSleepDuration(ctx)
+				if duration > 0 {
+					time.Sleep(duration)
+				}
 			}
 
 		case <-ctx.Done():

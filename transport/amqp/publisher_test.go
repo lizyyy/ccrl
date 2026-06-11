@@ -225,6 +225,149 @@ func TestSuccessfulPublisher(t *testing.T) {
 	}
 }
 
+// mockAcknowledger records Ack/Nack/Reject calls on amqp.Delivery objects
+// so tests can verify the DefaultDeliverer handles non-matching messages
+// correctly in manual-ack mode.
+type mockAcknowledger struct {
+	ackCalls  []uint64
+	nackCalls []nackRecord
+}
+
+type nackRecord struct {
+	tag     uint64
+	requeue bool
+}
+
+func (m *mockAcknowledger) Ack(tag uint64, multiple bool) error {
+	m.ackCalls = append(m.ackCalls, tag)
+	return nil
+}
+func (m *mockAcknowledger) Nack(tag uint64, multiple bool, requeue bool) error {
+	m.nackCalls = append(m.nackCalls, nackRecord{tag: tag, requeue: requeue})
+	return nil
+}
+func (m *mockAcknowledger) Reject(tag uint64, requeue bool) error { return nil }
+
+// TestConcurrentRPCSkipsMismatchedDeliveries verifies that when multiple
+// RPC requests share a reply queue, the DefaultDeliverer Nack's (with requeue)
+// deliveries whose CorrelationId does not match, and eventually returns the
+// delivery that does match.
+func TestConcurrentRPCSkipsMismatchedDeliveries(t *testing.T) {
+	myCID := "my-correlation-id"
+	otherCID1 := "other-correlation-1"
+	otherCID2 := "other-correlation-2"
+
+	ack := &mockAcknowledger{}
+
+	ch := &mockChannel{
+		f: nullFunc,
+		c: make(chan amqp.Publishing, 1),
+		deliveries: []amqp.Delivery{
+			{CorrelationId: otherCID1, DeliveryTag: 1, Acknowledger: ack},
+			{CorrelationId: otherCID2, DeliveryTag: 2, Acknowledger: ack},
+			{CorrelationId: myCID, DeliveryTag: 3, Acknowledger: ack},
+		},
+	}
+	q := &amqp.Queue{Name: "shared-reply-queue"}
+
+	pub := amqptransport.NewPublisher(
+		ch,
+		q,
+		func(context.Context, *amqp.Publishing, interface{}) error { return nil },
+		func(context.Context, *amqp.Delivery) (interface{}, error) { return struct{}{}, nil },
+		amqptransport.PublisherBefore(
+			amqptransport.SetCorrelationID(myCID),
+		),
+	)
+
+	resChan := make(chan error, 1)
+	go func() {
+		_, err := pub.Endpoint()(context.Background(), struct{}{})
+		resChan <- err
+	}()
+
+	select {
+	case err := <-resChan:
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("timed out waiting for endpoint result")
+	}
+
+	// The two non-matching deliveries must have been Nack'd with requeue.
+	if len(ack.nackCalls) != 2 {
+		t.Fatalf("expected 2 Nack calls, got %d", len(ack.nackCalls))
+	}
+	for i, nc := range ack.nackCalls {
+		if !nc.requeue {
+			t.Errorf("Nack call %d: expected requeue=true", i)
+		}
+	}
+
+	// The matching delivery must have been Ack'd.
+	if len(ack.ackCalls) != 1 {
+		t.Fatalf("expected 1 Ack call, got %d", len(ack.ackCalls))
+	}
+	if ack.ackCalls[0] != 3 {
+		t.Errorf("expected Ack on DeliveryTag=3, got %d", ack.ackCalls[0])
+	}
+}
+
+// TestConcurrentRPCSkipsMismatchedAutoAck verifies that in autoAck mode
+// non-matching deliveries are simply skipped (no Nack is issued, because
+// the broker already considers them acknowledged).
+func TestConcurrentRPCSkipsMismatchedAutoAck(t *testing.T) {
+	myCID := "my-correlation-id"
+	otherCID := "other-correlation"
+
+	ack := &mockAcknowledger{}
+
+	ch := &mockChannel{
+		f: nullFunc,
+		c: make(chan amqp.Publishing, 1),
+		deliveries: []amqp.Delivery{
+			{CorrelationId: otherCID, DeliveryTag: 1, Acknowledger: ack},
+			{CorrelationId: myCID, DeliveryTag: 2, Acknowledger: ack},
+		},
+	}
+	q := &amqp.Queue{Name: "shared-reply-queue"}
+
+	pub := amqptransport.NewPublisher(
+		ch,
+		q,
+		func(context.Context, *amqp.Publishing, interface{}) error { return nil },
+		func(context.Context, *amqp.Delivery) (interface{}, error) { return struct{}{}, nil },
+		amqptransport.PublisherBefore(
+			amqptransport.SetCorrelationID(myCID),
+			amqptransport.SetConsumeAutoAck(true),
+		),
+	)
+
+	resChan := make(chan error, 1)
+	go func() {
+		_, err := pub.Endpoint()(context.Background(), struct{}{})
+		resChan <- err
+	}()
+
+	select {
+	case err := <-resChan:
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("timed out waiting for endpoint result")
+	}
+
+	// In autoAck mode neither Ack nor Nack should be called explicitly.
+	if len(ack.ackCalls) != 0 {
+		t.Errorf("expected 0 Ack calls in autoAck mode, got %d", len(ack.ackCalls))
+	}
+	if len(ack.nackCalls) != 0 {
+		t.Errorf("expected 0 Nack calls in autoAck mode, got %d", len(ack.nackCalls))
+	}
+}
+
 // TestSendAndForgetPublisher tests that the SendAndForgetDeliverer is working
 func TestSendAndForgetPublisher(t *testing.T) {
 	ch := &mockChannel{
