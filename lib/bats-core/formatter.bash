@@ -47,6 +47,14 @@ function bats_parse_internal_extended_tap() {
   try_index=0
   index=0
   scope=plan
+
+  # Per-file timing summary tracking (activated by BATS_TIMING_SUMMARY=1)
+  if [[ -n "${BATS_TIMING_SUMMARY:-}" ]]; then
+    bats_timing_summary_files=()
+    bats_timing_summary_durations=()
+    bats_timing_summary_current_file=""
+    bats_timing_summary_current_file_idx=-1
+  fi
   while IFS= read -r line; do
     unset BATS_FORMATTER_TEST_DURATION BATS_FORMATTER_TEST_TIMEOUT
     case "$line" in
@@ -75,6 +83,10 @@ function bats_parse_internal_extended_tap() {
             local BATS_FORMATTER_TEST_DURATION="${BASH_REMATCH[1]}"
             test_name="${test_name% in "${BATS_FORMATTER_TEST_DURATION}"ms}"
             bats_tap_stream_skipped "$ok_index" "$test_name" "$skip_reason"
+            if [[ -n "${BATS_TIMING_SUMMARY:-}" && -n "${bats_timing_summary_current_file:-}" ]]; then
+              local _idx=$bats_timing_summary_current_file_idx
+              bats_timing_summary_durations[$_idx]=$(( ${bats_timing_summary_durations[$_idx]} + BATS_FORMATTER_TEST_DURATION ))
+            fi
           else
             bats_tap_stream_skipped "$ok_index" "$test_name" "$skip_reason"
           fi
@@ -83,6 +95,10 @@ function bats_parse_internal_extended_tap() {
           if [[ "$line" =~ $timing_expr ]]; then
             local BATS_FORMATTER_TEST_DURATION="${BASH_REMATCH[1]}"
             bats_tap_stream_ok "$ok_index" "${test_name% in "${BASH_REMATCH[1]}"ms}"
+            if [[ -n "${BATS_TIMING_SUMMARY:-}" && -n "${bats_timing_summary_current_file:-}" ]]; then
+              local _idx=$bats_timing_summary_current_file_idx
+              bats_timing_summary_durations[$_idx]=$(( ${bats_timing_summary_durations[$_idx]} + BATS_FORMATTER_TEST_DURATION ))
+            fi
           else
             bats_tap_stream_ok "$ok_index" "$test_name"
           fi
@@ -108,6 +124,10 @@ function bats_parse_internal_extended_tap() {
           # shellcheck disable=SC2034 # used in bats_tap_stream_ok
           local BATS_FORMATTER_TEST_DURATION="${BASH_REMATCH[1]}"
           test_name="${test_name% in "${BASH_REMATCH[1]}"ms}"
+          if [[ -n "${BATS_TIMING_SUMMARY:-}" && -n "${bats_timing_summary_current_file:-}" ]]; then
+            local _idx=$bats_timing_summary_current_file_idx
+            bats_timing_summary_durations[$_idx]=$(( ${bats_timing_summary_durations[$_idx]} + BATS_FORMATTER_TEST_DURATION ))
+          fi
         fi
         bats_tap_stream_not_ok "$not_ok_index" "$test_name"
       else
@@ -123,6 +143,24 @@ function bats_parse_internal_extended_tap() {
       ;;
     'suite '*)
       scope=suite
+      if [[ -n "${BATS_TIMING_SUMMARY:-}" ]]; then
+        bats_timing_summary_current_file="${line:6}"
+        # Find or create index for this file
+        local _found=-1 _k
+        for _k in "${!bats_timing_summary_files[@]}"; do
+          if [[ "${bats_timing_summary_files[$_k]}" == "${line:6}" ]]; then
+            _found=$_k
+            break
+          fi
+        done
+        if (( _found < 0 )); then
+          bats_timing_summary_files+=("${line:6}")
+          bats_timing_summary_durations+=("0")
+          bats_timing_summary_current_file_idx=$(( ${#bats_timing_summary_files[@]} - 1 ))
+        else
+          bats_timing_summary_current_file_idx=$_found
+        fi
+      fi
       # pass on the
       bats_tap_stream_suite "${line:6}"
       ;;
@@ -131,6 +169,46 @@ function bats_parse_internal_extended_tap() {
       ;;
     esac
   done
+
+  if [[ -n "${BATS_TIMING_SUMMARY:-}" && ${#bats_timing_summary_files[@]} -gt 0 ]]; then
+    bats_print_timing_summary
+  fi
+}
+
+bats_print_timing_summary() {
+  local total_ms=0
+  local _k
+  for _k in "${!bats_timing_summary_files[@]}"; do
+    (( total_ms += bats_timing_summary_durations[$_k] )) || true
+  done
+
+  # Sort files by duration descending using a simple selection sort on indices
+  local -a sorted_indices=("${!bats_timing_summary_files[@]}")
+  local i j max_idx n=${#sorted_indices[@]}
+  for (( i = 0; i < n - 1; i++ )); do
+    max_idx=$i
+    for (( j = i + 1; j < n; j++ )); do
+      if (( bats_timing_summary_durations[${sorted_indices[$j]}] > bats_timing_summary_durations[${sorted_indices[$max_idx]}] )); then
+        max_idx=$j
+      fi
+    done
+    if (( max_idx != i )); then
+      local tmp="${sorted_indices[$i]}"
+      sorted_indices[$i]="${sorted_indices[$max_idx]}"
+      sorted_indices[$max_idx]="$tmp"
+    fi
+  done
+
+  printf '\nTiming summary (per file, sorted by duration):\n' >&2
+  for _k in "${sorted_indices[@]}"; do
+    local ms=${bats_timing_summary_durations[$_k]}
+    local sec=$(( ms / 1000 ))
+    local frac=$(( ms % 1000 ))
+    printf '  %6d.%03ds  %s\n' "$sec" "$frac" "${bats_timing_summary_files[$_k]}" >&2
+  done
+  local total_sec=$(( total_ms / 1000 ))
+  local total_frac=$(( total_ms % 1000 ))
+  printf '  %6d.%03ds  (total)\n' "$total_sec" "$total_frac" >&2
 }
 
 normalize_base_path() { # <target variable> <base path>

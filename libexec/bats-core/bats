@@ -83,6 +83,8 @@ HELP_TEXT_HEADER
                             Print output of passing tests
   -t, --tap                 Shorthand for "--formatter tap"
   -T, --timing              Add timing information to tests
+  --timing-summary          Print a per-file timing summary to stderr after all tests
+                              (implies --timing)
   -x, --trace               Print test commands as they are executed (like `set -x`)
   --verbose-run             Make `run` print `$output` by default
   -v, --version             Display the version number
@@ -238,6 +240,11 @@ while [[ "$#" -ne 0 ]]; do
     flags+=('-T')
     formatter_flags+=('-T')
     ;;
+  --timing-summary)
+    flags+=('-T')
+    formatter_flags+=('-T')
+    export BATS_TIMING_SUMMARY=1
+    ;;
   --abort)
     flags+=('--abort')
     ;;
@@ -369,6 +376,11 @@ if [[ -n "$report_formatter" && "$report_formatter" != "tap" ]]; then
   flags+=('-x')
 fi
 
+# --timing-summary needs extended TAP (suite lines) to track per-file durations
+if [[ -n "${BATS_TIMING_SUMMARY:-}" ]]; then
+  flags+=('-x')
+fi
+
 if [[ "$formatter" == "junit" ]]; then
   flags+=('-T')
   formatter_flags+=('--base-path' "${arguments[0]}")
@@ -383,7 +395,7 @@ if [[ "$formatter" == "pretty" ]]; then
 fi
 
 # if we don't need to filter extended syntax, use the faster formatter
-if [[ "$formatter" == tap && -z "$report_formatter" ]]; then
+if [[ "$formatter" == tap && -z "$report_formatter" && -z "${BATS_TIMING_SUMMARY:-}" ]]; then
   formatter="cat"
 fi
 
