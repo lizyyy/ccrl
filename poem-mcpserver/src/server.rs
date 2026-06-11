@@ -412,7 +412,17 @@ where
     }
 
     /// Handles a request and returns a response.
+    ///
+    /// Per the JSON-RPC 2.0 specification, a request without an `id` field is
+    /// a *notification* and MUST NOT produce a response. This method returns
+    /// `None` for all notifications, regardless of the method.
     pub async fn handle_request(&mut self, request: Request) -> Option<Response<Value>> {
+        // JSON-RPC 2.0 §4.1: A Notification is a Request object without an "id"
+        // member. The Server MUST NOT reply to a Notification.
+        if request.id.is_none() {
+            return None;
+        }
+
         match request.body {
             Requests::Ping => Some(self.handle_ping(request.id)),
             Requests::Initialize { params } => Some(self.handle_initialize(params, request.id)),

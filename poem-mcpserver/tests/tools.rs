@@ -458,3 +458,119 @@ async fn test_array_panic() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn notification_tools_call_without_id_returns_none() {
+    let tools = TestTools::new();
+    let mut server = McpServer::new().tools(tools);
+
+    // A tools/call request without an id is a notification and MUST NOT
+    // produce a response (JSON-RPC 2.0 §4.1).
+    let resp = server
+        .handle_request(Request {
+            jsonrpc: JSON_RPC_VERSION.to_string(),
+            id: None,
+            body: Requests::ToolsCall {
+                params: ToolsCallRequest {
+                    name: "add_value".to_string(),
+                    arguments: serde_json::json!({"value": 10}),
+                },
+            },
+        })
+        .await;
+    assert!(
+        resp.is_none(),
+        "tools/call notification (no id) must not produce a response"
+    );
+}
+
+#[tokio::test]
+async fn notification_tools_list_without_id_returns_none() {
+    let tools = TestTools::new();
+    let mut server = McpServer::new().tools(tools);
+
+    // A tools/list request without an id is a notification and MUST NOT
+    // produce a response (JSON-RPC 2.0 §4.1).
+    let resp = server
+        .handle_request(Request {
+            jsonrpc: JSON_RPC_VERSION.to_string(),
+            id: None,
+            body: Requests::ToolsList {
+                params: ToolsListRequest { cursor: None },
+            },
+        })
+        .await;
+    assert!(
+        resp.is_none(),
+        "tools/list notification (no id) must not produce a response"
+    );
+}
+
+#[tokio::test]
+async fn batch_mixed_notifications_and_requests() {
+    use poem_mcpserver::protocol::rpc::BatchRequest;
+    use serde_json::json;
+
+    let tools = TestTools::new();
+    let mut server = McpServer::new().tools(tools);
+
+    // Parse a batch containing both notifications (no id) and regular requests
+    let batch: BatchRequest = serde_json::from_value(json!([
+        {
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/list",
+            "params": {}
+        },
+        {
+            "jsonrpc": "2.0",
+            "method": "tools/call",
+            "params": {
+                "name": "add_value",
+                "arguments": {"value": 5}
+            }
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "get_value",
+                "arguments": {}
+            }
+        }
+    ]))
+    .expect("parse batch request");
+
+    // Process each request and collect responses (simulating what the transport
+    // layer does). Only requests with an id should produce responses.
+    let mut responses = vec![];
+    for request in batch.into_iter() {
+        if let Some(resp) = server.handle_request(request).await {
+            responses.push(resp);
+        }
+    }
+
+    // Should have exactly 2 responses (for id=1 and id=2), not 4
+    assert_eq!(
+        responses.len(),
+        2,
+        "batch with 2 notifications and 2 requests should produce exactly 2 responses"
+    );
+
+    // Verify the first response is for tools/list (id=1)
+    let resp1_value = serde_json::to_value(&responses[0]).unwrap();
+    assert_eq!(resp1_value["id"], 1);
+    assert!(resp1_value["result"]["tools"].is_array());
+
+    // Verify the second response is for tools/call (id=2).
+    // Note: The notification tools/call (without id) was not executed, so the
+    // value is still 0. Notifications are not processed, only requests with ids.
+    let resp2_value = serde_json::to_value(&responses[1]).unwrap();
+    assert_eq!(resp2_value["id"], 2);
+    assert_eq!(resp2_value["result"]["content"][0]["text"], "0");
+}
