@@ -531,7 +531,14 @@ def parse_host(host: str, default_port: int | None = None) -> tuple[str, int | N
 
 
 def unquote_string(quoted: str) -> str:
-    """Unquote an RFC 7320 "quoted-string".
+    """Unquote an RFC 7230 "quoted-string".
+
+    Removes surrounding double-quotes and processes escape sequences
+    (``quoted-pair``) as defined by RFC 7230, Section 3.2.6:
+
+        ``recipients that process the value of a quoted-string MUST
+        handle a quoted-pair as if it were replaced by the octet
+        following the backslash``.
 
     Args:
         quoted (str): Original quoted string
@@ -552,14 +559,26 @@ def unquote_string(quoted: str) -> str:
     tmp_quoted = quoted[1:-1]
 
     # PERF(philiptzou): Most header strings don't contain "quoted-pair" which
-    # defined by RFC 7320. We use this little trick (quick string search) to
-    # speed up string parsing by preventing unnecessary processes if possible.
+    # is defined by RFC 7230. We use this little trick (quick string search)
+    # to speed up string parsing by preventing unnecessary processing if
+    # possible.
     if '\\' not in tmp_quoted:
         return tmp_quoted
-    elif r'\\' not in tmp_quoted:
-        return tmp_quoted.replace('\\', '')
-    else:
-        return '\\'.join([q.replace('\\', '') for q in tmp_quoted.split(r'\\')])
+
+    # Process quoted-pair escape sequences per RFC 7230 Section 3.2.6:
+    # each ``\X`` is replaced by ``X``.
+    result = []
+    i = 0
+    length = len(tmp_quoted)
+    while i < length:
+        if tmp_quoted[i] == '\\' and i + 1 < length:
+            result.append(tmp_quoted[i + 1])
+            i += 2
+        else:
+            result.append(tmp_quoted[i])
+            i += 1
+
+    return ''.join(result)
 
 
 # TODO(vytas): Restructure this in favour of a cleaner way to hoist the pure

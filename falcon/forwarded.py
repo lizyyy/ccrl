@@ -28,10 +28,22 @@ _TCHAR = string.digits + string.ascii_letters + r"!#$%&'*+.^_`|~-"
 
 _TOKEN = r'[{tchar}]+'.format(tchar=_TCHAR)
 
-# qdtext includes 0x5C to escape 0x5D ('\]')
-# qdtext excludes obs-text (because obsoleted, and encoding not specified)
+# Per RFC 7230 Section 3.2.6:
+#   qdtext = HTAB / SP / %x21 / %x23-5B / %x5D-7E / obs-text
+# Backslash (0x5C) is excluded; it is only valid as part of a quoted-pair.
+# obs-text (0x80-0xFF) is also excluded because its encoding is unspecified.
+#
+# NOTE: Inside the regex character class, ']' (0x5D) must appear first so it
+# is treated as a literal rather than closing the class, and '-' is appended
+# last so it is treated as a literal dash rather than a range indicator.
 _QDTEXT = r'[{0}]'.format(
-    r''.join(chr(c) for c in (0x09, 0x20, 0x21) + tuple(range(0x23, 0x7F)))
+    ''.join(
+        chr(c)
+        for c in (0x5D, 0x09, 0x20, 0x21)
+        + tuple(range(0x23, 0x5C))
+        + tuple(range(0x5E, 0x7F))
+    )
+    + '-'
 )
 
 _QUOTED_PAIR = r'\\[\t !-~]'
@@ -116,18 +128,39 @@ def _parse_forwarded_header(forwarded: str) -> list[Forwarded]:
     end = len(forwarded)
     need_separator = False
     parsed_element = None
+    # Tracks whether we encountered malformed content in the current
+    # forwarded-element (before any valid pair was matched). This ensures
+    # that a malformed element like "host=" still occupies a slot in the
+    # result list, preventing the NEXT element from being treated as the
+    # first hop.
+    has_malformed_content = False
+    # Tracks whether we have seen at least one comma separator, which
+    # indicates a multi-element chain. Malformed elements only get
+    # placeholder slots in multi-element chains.
+    seen_comma = False
 
     while 0 <= pos < end:
         match = _FORWARDED_PAIR_RE.match(forwarded, pos)
 
         if match is not None:  # got a valid forwarded-pair
             if need_separator:
-                # bad syntax here, skip to next comma
-                pos = forwarded.find(',', pos)
+                # Another pair appeared without a proper separator.
+                # Skip to the nearest ';' or ',' to try to resync.
+                next_semi = forwarded.find(';', pos)
+                next_comma = forwarded.find(',', pos)
+                if next_semi != -1 and (
+                    next_comma == -1 or next_semi < next_comma
+                ):
+                    pos = next_semi
+                elif next_comma != -1:
+                    pos = next_comma
+                else:
+                    break
 
             else:
                 pos += len(match.group(0))
                 need_separator = True
+                has_malformed_content = False
 
                 name, value = match.groups()
 
@@ -162,13 +195,19 @@ def _parse_forwarded_header(forwarded: str) -> list[Forwarded]:
 
         elif forwarded[pos] == ',':  # next forwarded-element
             need_separator = False
+            seen_comma = True
             pos += 1
 
             # NOTE(kgriffs): It's possible that we arrive here without a
-            # parsed element if the header is malformed.
+            # parsed element if the header is malformed. If we skipped
+            # over malformed content, create a placeholder element so
+            # that subsequent elements retain their correct hop index.
             if parsed_element:
                 elements.append(parsed_element)
                 parsed_element = None
+            elif has_malformed_content:
+                elements.append(Forwarded())
+            has_malformed_content = False
 
         elif forwarded[pos] == ';':  # next forwarded-pair
             need_separator = False
@@ -181,11 +220,27 @@ def _parse_forwarded_header(forwarded: str) -> list[Forwarded]:
             pos += 1
 
         else:
-            # bad syntax here, skip to next comma
-            pos = forwarded.find(',', pos)
+            # Bad syntax encountered. Skip to the nearest ';' or ','
+            # so that subsequent valid content is not discarded.
+            has_malformed_content = True
+            next_semi = forwarded.find(';', pos)
+            next_comma = forwarded.find(',', pos)
+            if next_semi != -1 and (next_comma == -1 or next_semi < next_comma):
+                pos = next_semi
+            elif next_comma != -1:
+                pos = next_comma
+            else:
+                # No more separators; bail out.
+                break
 
     # NOTE(kgriffs): Add the last forwarded-element, if any
     if parsed_element:
         elements.append(parsed_element)
+    elif has_malformed_content and seen_comma:
+        # Only create a placeholder for malformed trailing content if
+        # we're in a multi-element chain (indicated by having seen a
+        # comma). Completely invalid single-element headers like
+        # "invalid" should produce an empty list, not a placeholder.
+        elements.append(Forwarded())
 
     return elements

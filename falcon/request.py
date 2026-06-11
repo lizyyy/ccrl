@@ -685,7 +685,7 @@ class Request:
         preference, to determine the forwarded scheme:
 
             - ``Forwarded``
-            - ``X-Forwarded-For``
+            - ``X-Forwarded-Proto``
 
         If none of these headers are available, or if the
         Forwarded header is available but does not contain a
@@ -959,7 +959,7 @@ class Request:
         preference, to determine the addresses:
 
             - ``Forwarded``
-            - ``X-Forwarded-For``
+            - ``X-Forwarded-Proto``
             - ``X-Real-IP``
 
         If none of these headers are available, the value of
