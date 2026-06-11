@@ -130,34 +130,41 @@ impl StaticFileRequest {
         let mut content_length = data.len() as u64;
         let mut content_range = None;
 
-        let body = if let Some((start, end)) = self
-            .range
-            .and_then(|range| range.satisfiable_ranges(data.len() as u64).next())
-        {
-            let start = match start {
-                Bound::Included(n) => n,
-                Bound::Excluded(n) => n + 1,
-                Bound::Unbounded => 0,
-            };
-            let end = match end {
-                Bound::Included(n) => n + 1,
-                Bound::Excluded(n) => n,
-                Bound::Unbounded => content_length,
-            };
-            if end < start || end > content_length {
-                return Err(StaticFileError::RangeNotSatisfiable {
-                    size: content_length,
+        let body = if let Some(range) = self.range {
+            let resolved = range
+                .satisfiable_ranges(data.len() as u64)
+                .next()
+                .map(|(start, end)| {
+                    let start = match start {
+                        Bound::Included(n) => n,
+                        Bound::Excluded(n) => n + 1,
+                        Bound::Unbounded => 0,
+                    };
+                    let end = match end {
+                        Bound::Included(n) => n + 1,
+                        Bound::Excluded(n) => n,
+                        Bound::Unbounded => content_length,
+                    };
+                    (start, end)
                 });
-            }
 
-            if start != 0 || end != content_length {
-                content_range = Some((start..end, content_length));
-            }
+            match resolved {
+                Some((start, end)) if end > start && end <= content_length => {
+                    if start != 0 || end != content_length {
+                        content_range = Some((start..end, content_length));
+                    }
 
-            content_length = end - start;
-            Body::from_bytes(Bytes::copy_from_slice(
-                &data[start as usize..(start + content_length) as usize],
-            ))
+                    content_length = end - start;
+                    Body::from_bytes(Bytes::copy_from_slice(
+                        &data[start as usize..(start + content_length) as usize],
+                    ))
+                }
+                _ => {
+                    return Err(StaticFileError::RangeNotSatisfiable {
+                        size: content_length,
+                    });
+                }
+            }
         } else {
             Body::from_bytes(Bytes::copy_from_slice(data))
         };
@@ -242,33 +249,40 @@ impl StaticFileRequest {
 
         let mut content_range = None;
 
-        let body = if let Some((start, end)) = self
-            .range
-            .and_then(|range| range.satisfiable_ranges(metadata.len()).next())
-        {
-            let start = match start {
-                Bound::Included(n) => n,
-                Bound::Excluded(n) => n + 1,
-                Bound::Unbounded => 0,
-            };
-            let end = match end {
-                Bound::Included(n) => n + 1,
-                Bound::Excluded(n) => n,
-                Bound::Unbounded => metadata.len(),
-            };
-            if end < start || end > metadata.len() {
-                return Err(StaticFileError::RangeNotSatisfiable {
-                    size: metadata.len(),
+        let body = if let Some(range) = self.range {
+            let resolved = range
+                .satisfiable_ranges(metadata.len())
+                .next()
+                .map(|(start, end)| {
+                    let start = match start {
+                        Bound::Included(n) => n,
+                        Bound::Excluded(n) => n + 1,
+                        Bound::Unbounded => 0,
+                    };
+                    let end = match end {
+                        Bound::Included(n) => n + 1,
+                        Bound::Excluded(n) => n,
+                        Bound::Unbounded => metadata.len(),
+                    };
+                    (start, end)
                 });
-            }
 
-            if start != 0 || end != metadata.len() {
-                content_range = Some((start..end, metadata.len()));
-            }
+            match resolved {
+                Some((start, end)) if end > start && end <= metadata.len() => {
+                    if start != 0 || end != metadata.len() {
+                        content_range = Some((start..end, metadata.len()));
+                    }
 
-            content_length = end - start;
-            file.seek(SeekFrom::Start(start))?;
-            Body::from_async_read(File::from_std(file).take(end - start))
+                    content_length = end - start;
+                    file.seek(SeekFrom::Start(start))?;
+                    Body::from_async_read(File::from_std(file).take(end - start))
+                }
+                _ => {
+                    return Err(StaticFileError::RangeNotSatisfiable {
+                        size: metadata.len(),
+                    });
+                }
+            }
         } else {
             Body::from_async_read(File::from_std(file))
         };
@@ -602,6 +616,265 @@ mod tests {
                 assert_eq!(cache_control, Some("no-cache".to_string()))
             }
             _ => panic!(),
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Regression tests: Range header on empty files / boundary edges
+    // ---------------------------------------------------------------
+
+    async fn static_file_with_range(range_header: &str) -> StaticFileRequest {
+        StaticFileRequest::from_request_without_body(
+            &Request::builder()
+                .header("range", range_header)
+                .finish(),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Helper: create a temp empty file and return its path.
+    fn create_empty_temp_file() -> tempfile::NamedTempFile {
+        let f = tempfile::NamedTempFile::new().unwrap();
+        // file is already 0 bytes, but be explicit
+        f.as_file().set_len(0).unwrap();
+        f
+    }
+
+    /// Helper: create a temp file with given content and return its path.
+    fn create_temp_file_with(content: &[u8]) -> tempfile::NamedTempFile {
+        use std::io::Write;
+        let mut f = tempfile::NamedTempFile::new().unwrap();
+        f.write_all(content).unwrap();
+        f.flush().unwrap();
+        f
+    }
+
+    // -- empty file: Range: bytes=0-  →  416 (both paths) ----------
+
+    #[tokio::test]
+    async fn test_range_empty_file_bytes_0_dash_file() {
+        let empty = create_empty_temp_file();
+        let sf = static_file_with_range("bytes=0-").await;
+        let err = sf
+            .create_response(empty.path(), false, false)
+            .unwrap_err();
+        assert!(
+            matches!(err, StaticFileError::RangeNotSatisfiable { size: 0 }),
+            "expected RangeNotSatisfiable(0), got {err:?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn test_range_empty_file_bytes_0_dash_data() {
+        let sf = static_file_with_range("bytes=0-").await;
+        let err = sf
+            .create_response_from_data(b"")
+            .unwrap_err();
+        assert!(
+            matches!(err, StaticFileError::RangeNotSatisfiable { size: 0 }),
+            "expected RangeNotSatisfiable(0), got {err:?}",
+        );
+    }
+
+    // -- empty file: Range: bytes=0-0  →  416 (both paths) ---------
+
+    #[tokio::test]
+    async fn test_range_empty_file_bytes_0_0_file() {
+        let empty = create_empty_temp_file();
+        let sf = static_file_with_range("bytes=0-0").await;
+        let err = sf
+            .create_response(empty.path(), false, false)
+            .unwrap_err();
+        assert!(matches!(err, StaticFileError::RangeNotSatisfiable { size: 0 }));
+    }
+
+    #[tokio::test]
+    async fn test_range_empty_file_bytes_0_0_data() {
+        let sf = static_file_with_range("bytes=0-0").await;
+        let err = sf.create_response_from_data(b"").unwrap_err();
+        assert!(matches!(err, StaticFileError::RangeNotSatisfiable { size: 0 }));
+    }
+
+    // -- empty file: Range: bytes=-1 (suffix) → 416 (both paths) ---
+
+    #[tokio::test]
+    async fn test_range_empty_file_suffix_file() {
+        let empty = create_empty_temp_file();
+        let sf = static_file_with_range("bytes=-1").await;
+        let err = sf
+            .create_response(empty.path(), false, false)
+            .unwrap_err();
+        assert!(matches!(err, StaticFileError::RangeNotSatisfiable { size: 0 }));
+    }
+
+    #[tokio::test]
+    async fn test_range_empty_file_suffix_data() {
+        let sf = static_file_with_range("bytes=-1").await;
+        let err = sf.create_response_from_data(b"").unwrap_err();
+        assert!(matches!(err, StaticFileError::RangeNotSatisfiable { size: 0 }));
+    }
+
+    // -- empty file: Range: bytes=5- → 416 (both paths) ------------
+
+    #[tokio::test]
+    async fn test_range_empty_file_beyond_start_file() {
+        let empty = create_empty_temp_file();
+        let sf = static_file_with_range("bytes=5-").await;
+        let err = sf
+            .create_response(empty.path(), false, false)
+            .unwrap_err();
+        assert!(matches!(err, StaticFileError::RangeNotSatisfiable { size: 0 }));
+    }
+
+    #[tokio::test]
+    async fn test_range_empty_file_beyond_start_data() {
+        let sf = static_file_with_range("bytes=5-").await;
+        let err = sf.create_response_from_data(b"").unwrap_err();
+        assert!(matches!(err, StaticFileError::RangeNotSatisfiable { size: 0 }));
+    }
+
+    // -- empty file: no Range → 200 OK (both paths) ----------------
+
+    #[tokio::test]
+    async fn test_no_range_empty_file_file() {
+        let empty = create_empty_temp_file();
+        let sf = StaticFileRequest::from_request_without_body(&Request::default())
+            .await
+            .unwrap();
+        let resp = sf
+            .create_response(empty.path(), false, false)
+            .unwrap();
+        match resp {
+            StaticFileResponse::Ok {
+                content_length,
+                content_range,
+                ..
+            } => {
+                assert_eq!(content_length, 0);
+                assert!(content_range.is_none());
+            }
+            _ => panic!("expected Ok response for empty file without Range"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_no_range_empty_file_data() {
+        let sf = StaticFileRequest::from_request_without_body(&Request::default())
+            .await
+            .unwrap();
+        let resp = sf.create_response_from_data(b"").unwrap();
+        match resp {
+            StaticFileResponse::Ok {
+                content_length,
+                content_range,
+                ..
+            } => {
+                assert_eq!(content_length, 0);
+                assert!(content_range.is_none());
+            }
+            _ => panic!("expected Ok response for empty data without Range"),
+        }
+    }
+
+    // -- non-empty file: Range: bytes=N- where N == len → 416 ------
+
+    #[tokio::test]
+    async fn test_range_at_exact_length_file() {
+        let tmp = create_temp_file_with(b"hello"); // 5 bytes
+        let sf = static_file_with_range("bytes=5-").await;
+        let err = sf
+            .create_response(tmp.path(), false, false)
+            .unwrap_err();
+        assert!(
+            matches!(err, StaticFileError::RangeNotSatisfiable { size: 5 }),
+            "expected RangeNotSatisfiable(5), got {err:?}",
+        );
+    }
+
+    #[tokio::test]
+    async fn test_range_at_exact_length_data() {
+        let sf = static_file_with_range("bytes=5-").await;
+        let err = sf.create_response_from_data(b"hello").unwrap_err();
+        assert!(
+            matches!(err, StaticFileError::RangeNotSatisfiable { size: 5 }),
+            "expected RangeNotSatisfiable(5), got {err:?}",
+        );
+    }
+
+    // -- Range: bytes=-0 (zero-length suffix) → 416 ----------------
+
+    #[tokio::test]
+    async fn test_range_zero_suffix_nonempty_file() {
+        let tmp = create_temp_file_with(b"hello");
+        let sf = static_file_with_range("bytes=-0").await;
+        let err = sf
+            .create_response(tmp.path(), false, false)
+            .unwrap_err();
+        assert!(matches!(err, StaticFileError::RangeNotSatisfiable { size: 5 }));
+    }
+
+    #[tokio::test]
+    async fn test_range_zero_suffix_data() {
+        let sf = static_file_with_range("bytes=-0").await;
+        let err = sf.create_response_from_data(b"hello").unwrap_err();
+        assert!(matches!(err, StaticFileError::RangeNotSatisfiable { size: 5 }));
+    }
+
+    // -- consistency: data and file paths agree on every scenario --
+
+    #[tokio::test]
+    async fn test_range_consistency_data_vs_file() {
+        let ranges = [
+            "bytes=0-",
+            "bytes=0-0",
+            "bytes=0-4",
+            "bytes=5-",
+            "bytes=-1",
+            "bytes=-5",
+            "bytes=-0",
+            "bytes=1-3",
+        ];
+
+        let content = b"hello"; // 5 bytes
+        let tmp = create_temp_file_with(content);
+
+        for range_val in &ranges {
+            let sf_file = static_file_with_range(range_val).await;
+            let sf_data = static_file_with_range(range_val).await;
+
+            let file_result = sf_file.create_response(tmp.path(), false, false);
+            let data_result = sf_data.create_response_from_data(content.as_ref());
+
+            // Both must agree: either both Ok or both RangeNotSatisfiable
+            match (&file_result, &data_result) {
+                (Ok(_), Ok(_)) | (Err(_), Err(_)) => {} // consistent
+                _ => panic!(
+                    "inconsistent results for Range={range_val}: file={file_result:?}, data={data_result:?}"
+                ),
+            }
+        }
+    }
+
+    // -- valid range still works after the fix ----------------------
+
+    #[tokio::test]
+    async fn test_range_valid_partial_still_works_data() {
+        let sf = static_file_with_range("bytes=0-2").await;
+        let resp = sf.create_response_from_data(b"hello").unwrap();
+        match resp {
+            StaticFileResponse::Ok {
+                content_length,
+                content_range,
+                ..
+            } => {
+                assert_eq!(content_length, 3);
+                assert!(content_range.is_some());
+                let (range, total) = content_range.unwrap();
+                assert_eq!(range, 0..3);
+                assert_eq!(total, 5);
+            }
+            _ => panic!("expected 206 Partial Content"),
         }
     }
 }
