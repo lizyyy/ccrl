@@ -146,7 +146,7 @@ paths:
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/Paged_Subject"
+                "$ref": "#/components/schemas/Paged_SearchSubject"
 
   "/v0/search/characters":
     post:
@@ -2656,6 +2656,45 @@ components:
           type: array
           items:
             "$ref": "#/components/schemas/Subject"
+          default: []
+    SearchSubject:
+      title: SearchSubject
+      description: 搜索结果中的条目，包含匹配字段信息
+      allOf:
+        - "$ref": "#/components/schemas/Subject"
+        - type: object
+          properties:
+            matched_fields:
+              description: |
+                搜索关键词匹配到的字段列表。仅在通过关键词搜索时包含。
+                目前可能的值为 `name`（原名）和 `aliases`（中文名及别名）。
+              type: array
+              items:
+                type: string
+              example:
+                - name
+                - aliases
+    Paged_SearchSubject:
+      title: Paged[SearchSubject]
+      type: object
+      properties:
+        total:
+          title: Total
+          type: integer
+          default: 0
+        limit:
+          title: Limit
+          type: integer
+          default: 0
+        offset:
+          title: Offset
+          type: integer
+          default: 0
+        data:
+          title: Data
+          type: array
+          items:
+            "$ref": "#/components/schemas/SearchSubject"
           default: []
     Paged_Character:
       title: Paged[Character]

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -62,8 +63,16 @@ type ReqFilter struct { //nolint:musttag
 	NSFW null.Bool `json:"nsfw"`
 }
 
+type MatchPosition struct {
+	Start  int `json:"start"`
+	Length int `json:"length"`
+}
+
+type MatchesPosition map[string][]MatchPosition
+
 type hit struct {
-	ID model.SubjectID `json:"id"`
+	ID              model.SubjectID `json:"id"`
+	MatchesPosition MatchesPosition `json:"_matchesPosition,omitempty"` //nolint:tagliatelle
 }
 
 type ResponseSubject struct {
@@ -87,6 +96,7 @@ type ResponseSubject struct {
 	Locked        bool                      `json:"locked"`
 	NSFW          bool                      `json:"nsfw"`
 	TypeID        model.SubjectType         `json:"type"`
+	MatchedFields []string                  `json:"matched_fields,omitempty"` //nolint:tagliatelle
 	Redirect      model.SubjectID           `json:"-"`
 }
 
@@ -123,6 +133,11 @@ func (c *client) Handle(ctx *echo.Context) error {
 	}
 	ids := slice.Map(hits, func(h hit) model.SubjectID { return h.ID })
 
+	matchedFieldsByID := make(map[model.SubjectID][]string, len(hits))
+	for _, h := range hits {
+		matchedFieldsByID[h.ID] = extractMatchedFields(h.MatchesPosition)
+	}
+
 	subjects, err := c.repo.GetByIDs(ctx.Request().Context(), ids, subject.Filter{})
 	if err != nil {
 		return errgo.Wrap(err, "subjectRepo.GetByIDs")
@@ -143,7 +158,7 @@ func (c *client) Handle(ctx *echo.Context) error {
 			metaTags = append(metaTags, tag.Tag{Name: t, Count: 1})
 		}
 
-		data = append(data, toResponseSubject(s, metaTags))
+		data = append(data, toResponseSubject(s, metaTags, matchedFieldsByID[id]))
 	}
 
 	return ctx.JSON(http.StatusOK, res.Paged{
@@ -183,10 +198,11 @@ func (c *client) doSearch(
 	}
 
 	raw, err := c.index.SearchRaw(words, &meilisearch.SearchRequest{
-		Offset: int64(offset),
-		Limit:  int64(limit),
-		Filter: filter,
-		Sort:   sortOpt,
+		Offset:              int64(offset),
+		Limit:               int64(limit),
+		Filter:              filter,
+		Sort:                sortOpt,
+		ShowMatchesPosition: true,
 	})
 	if err != nil {
 		return nil, errgo.Wrap(err, "meilisearch search")
@@ -357,7 +373,19 @@ func isDigitsOnly(s string) bool {
 	return true
 }
 
-func toResponseSubject(s model.Subject, metaTags []tag.Tag) ResponseSubject {
+func extractMatchedFields(mp MatchesPosition) []string {
+	if len(mp) == 0 {
+		return nil
+	}
+	fields := make([]string, 0, len(mp))
+	for field := range mp {
+		fields = append(fields, field)
+	}
+	sort.Strings(fields)
+	return fields
+}
+
+func toResponseSubject(s model.Subject, metaTags []tag.Tag, matchedFields []string) ResponseSubject {
 	images := res.SubjectImage(s.Image)
 	return ResponseSubject{
 		ID:            s.ID,
@@ -373,6 +401,7 @@ func toResponseSubject(s model.Subject, metaTags []tag.Tag) ResponseSubject {
 		TotalEpisodes: int64(s.Eps),
 		Redirect:      s.Redirect,
 		Eps:           s.Eps,
+		MatchedFields: matchedFields,
 		MetaTags: lo.Map(metaTags, func(item tag.Tag, index int) string {
 			return item.Name
 		}),
