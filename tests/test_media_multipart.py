@@ -786,6 +786,68 @@ def test_filename_star(client):
 
 
 @pytest.mark.parametrize(
+    'disposition_params',
+    [
+        # NOTE(vytas): RFC 5987 ext-value omitting the optional language.
+        b"name=\"file\"; filename*=utf-8''%E2%AC%85%20Arrow.txt",
+        # NOTE(vytas): A simple (single subtag) RFC 5646 language tag.
+        b"name=\"file\"; filename*=utf-8'en'%E2%AC%85%20Arrow.txt",
+        # NOTE(vytas): RFC 5646 language tags may contain hyphens; these must
+        #   not break filename* parsing (GH regression).
+        b"name=\"file\"; filename*=utf-8'en-US'%E2%AC%85%20Arrow.txt",
+        b"name=\"file\"; filename*=utf-8'zh-Hans-CN'%E2%AC%85%20Arrow.txt",
+    ],
+    ids=['no-language', 'simple-language', 'hyphenated-language', 'multi-subtag'],
+)
+def test_filename_star_language_tag(client, disposition_params):
+    data = (
+        b'--a0d738bcdb30449eb0d13f4b72c2897e\r\n'
+        b'Content-Disposition: form-data; ' + disposition_params + b'\r\n\r\n'
+        b'A unicode arrow in the filename.\r\n'
+        b'--a0d738bcdb30449eb0d13f4b72c2897e--\r\n'
+    )
+    content_type = 'multipart/form-data; boundary=a0d738bcdb30449eb0d13f4b72c2897e'
+
+    resp = client.simulate_post(
+        '/submit', headers={'Content-Type': content_type}, body=data
+    )
+    assert resp.status_code == 200
+    assert resp.json == [
+        {
+            'content_type': 'text/plain',
+            'data': 'A unicode arrow in the filename.',
+            'filename': '⬅ Arrow.txt',
+            'name': 'file',
+            'secure_filename': '__Arrow.txt',
+            'text': 'A unicode arrow in the filename.',
+        }
+    ]
+
+
+def test_filename_star_preferred_over_plain_filename(client):
+    # NOTE(vytas): When both a plain (ASCII fallback) filename and an RFC 5987
+    #   filename* with a hyphenated language tag are present, filename* must
+    #   still take precedence and be decoded -- regression where the parser
+    #   silently fell back to the plain filename.
+    data = (
+        b'--a0d738bcdb30449eb0d13f4b72c2897e\r\n'
+        b'Content-Disposition: form-data; name="file"; '
+        b'filename="fallback.txt"; '
+        b"filename*=utf-8'en-US'%E2%AC%85%20Arrow.txt\r\n\r\n"
+        b'A unicode arrow in the filename.\r\n'
+        b'--a0d738bcdb30449eb0d13f4b72c2897e--\r\n'
+    )
+    content_type = 'multipart/form-data; boundary=a0d738bcdb30449eb0d13f4b72c2897e'
+
+    resp = client.simulate_post(
+        '/submit', headers={'Content-Type': content_type}, body=data
+    )
+    assert resp.status_code == 200
+    assert resp.json[0]['filename'] == '⬅ Arrow.txt'
+    assert resp.json[0]['secure_filename'] == '__Arrow.txt'
+
+
+@pytest.mark.parametrize(
     'max_length,expected',
     [
         (None, '__Arrow.txt'),

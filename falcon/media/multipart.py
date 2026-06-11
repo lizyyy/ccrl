@@ -59,7 +59,10 @@ _ALLOWED_CONTENT_HEADERS = frozenset(
     ]
 )
 
-_FILENAME_STAR_RFC5987 = re.compile(r"([\w-]+)'[\w]*'(.+)")
+# NOTE(vytas): RFC 5987, Section 3.2: charset "'" [ language ] "'" value-chars.
+#   The optional language is an RFC 5646 (BCP 47) tag, which may contain
+#   hyphens (e.g., en-US, zh-Hans-CN), hence [\w-]* rather than [\w]*.
+_FILENAME_STAR_RFC5987 = re.compile(r"([\w-]+)'[\w-]*'(.+)")
 
 _CRLF = b'\r\n'
 _CRLF_CRLF = _CRLF + _CRLF
