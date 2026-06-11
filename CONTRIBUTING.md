@@ -11,9 +11,9 @@ To develop and test the `vite-plugin-pwa` package:
 
 1. Fork the `vite-plugin-pwa` repository to your own GitHub account and then clone it to your local device.
 
-2. Ensure using the latest Node.js (16.x), from version 0.16.0 `vite-plugin-pwa` requires Node.js 16.x.
+2. Ensure using the latest Node.js **LTS** (20.x or above). You can use [nvm](https://github.com/nvm-sh/nvm) or [fnm](https://github.com/Schniz/fnm) to manage Node versions — a `.nvmrc` file is provided at the repo root.
 
-3. `vite-plugin-pwa` uses pnpm v8. If you are working on multiple projects with different versions of pnpm, it's recommend to enable [Corepack](https://github.com/nodejs/corepack) by running `corepack enable`.
+3. `vite-plugin-pwa` uses **pnpm v10** (pinned via the `packageManager` field in `package.json`). It is strongly recommended to enable [Corepack](https://github.com/nodejs/corepack) by running `corepack enable`, which will automatically use the correct pnpm version. In CI, `pnpm/action-setup` reads the same `packageManager` field, so all environments stay in sync.
 
 4. Check out a branch where you can work and commit your changes:
 ```shell
