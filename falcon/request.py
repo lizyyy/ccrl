@@ -41,6 +41,7 @@ from falcon.constants import DEFAULT_MEDIA_TYPE
 from falcon.constants import FALSE_STRINGS
 from falcon.constants import MEDIA_JSON
 from falcon.constants import TRUE_STRINGS
+from falcon.forwarded import _forwarded_value
 from falcon.forwarded import _parse_forwarded_header
 from falcon.forwarded import Forwarded
 from falcon.media import Handlers
@@ -688,8 +689,8 @@ class Request:
             - ``X-Forwarded-For``
 
         If none of these headers are available, or if the
-        Forwarded header is available but does not contain a
-        "proto" parameter in the first hop, the value of
+        Forwarded header is available but none of its hops contain a
+        "proto" parameter, the value of
         :attr:`scheme` is returned instead.
 
         (See also: RFC 7239, Section 1)
@@ -702,8 +703,12 @@ class Request:
         if 'HTTP_FORWARDED' in self.env:
             forwarded = self.forwarded
             if forwarded:
-                # Use first hop, fall back on own scheme
-                scheme = forwarded[0].scheme or self.scheme
+                # NOTE: Walk the proxy chain and use the scheme from the first
+                # hop that declares a "proto" param (the hop closest to the
+                # client). A hop that omits "proto" (e.g., one that only
+                # records "for") must not short-circuit to the origin scheme
+                # while a later hop in the chain still carries the value.
+                scheme = _forwarded_value(forwarded, 'scheme') or self.scheme
             else:
                 scheme = self.scheme
         else:
@@ -821,7 +826,7 @@ class Request:
 
         If none of the above headers are available, or if the
         Forwarded header is available but the "host"
-        parameter is not included in the first hop, the value of
+        parameter is not included in any hop, the value of
         :attr:`host` is returned instead.
 
         Note:
@@ -840,8 +845,12 @@ class Request:
         if 'HTTP_FORWARDED' in self.env:
             forwarded = self.forwarded
             if forwarded:
-                # Use first hop, fall back on self
-                host = forwarded[0].host or self.netloc
+                # NOTE: Walk the proxy chain and use the host from the first
+                # hop that declares a "host" param (the hop closest to the
+                # client). A hop that omits "host" (e.g., one that only records
+                # "for") must not short-circuit to the origin netloc while a
+                # later hop in the chain still carries the value.
+                host = _forwarded_value(forwarded, 'host') or self.netloc
             else:
                 host = self.netloc
         else:

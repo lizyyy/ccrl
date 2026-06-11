@@ -35,6 +35,7 @@ from falcon._typing import StoreArg
 from falcon._typing import UnsetOr
 from falcon.asgi_spec import AsgiEvent
 from falcon.constants import SINGLETON_HEADERS
+from falcon.forwarded import _forwarded_value
 from falcon.forwarded import Forwarded
 from falcon.util import deprecation
 from falcon.util import ETag
@@ -397,8 +398,12 @@ class Request(request.Request):
         if b'forwarded' in self._asgi_headers:
             forwarded = self.forwarded
             if forwarded:
-                # Use first hop, fall back on own scheme
-                scheme = forwarded[0].scheme or self.scheme
+                # NOTE: Walk the proxy chain and use the scheme from the first
+                # hop that declares a "proto" param (the hop closest to the
+                # client). A hop that omits "proto" (e.g., one that only
+                # records "for") must not short-circuit to the origin scheme
+                # while a later hop in the chain still carries the value.
+                scheme = _forwarded_value(forwarded, 'scheme') or self.scheme
             else:
                 scheme = self.scheme
         else:
@@ -443,8 +448,12 @@ class Request(request.Request):
         if b'forwarded' in self._asgi_headers:
             forwarded = self.forwarded
             if forwarded:
-                # Use first hop, fall back on self
-                host = forwarded[0].host or self.netloc
+                # NOTE: Walk the proxy chain and use the host from the first
+                # hop that declares a "host" param (the hop closest to the
+                # client). A hop that omits "host" (e.g., one that only records
+                # "for") must not short-circuit to the origin netloc while a
+                # later hop in the chain still carries the value.
+                host = _forwarded_value(forwarded, 'host') or self.netloc
             else:
                 host = self.netloc
         else:

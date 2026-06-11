@@ -189,3 +189,31 @@ def _parse_forwarded_header(forwarded: str) -> list[Forwarded]:
         elements.append(parsed_element)
 
     return elements
+
+
+def _forwarded_value(forwarded: list[Forwarded], attribute: str) -> str | None:
+    """Return the value declared for *attribute* by the client-most hop.
+
+    The proxy closest to the client appears first in a parsed Forwarded list,
+    so the value originally seen by the client is the one carried by the first
+    hop that actually declared the parameter. A hop may legitimately omit a
+    given parameter (for example, a hop that only records ``for``); such hops
+    must be skipped rather than short-circuiting to the origin value while a
+    later hop in the chain still carries it.
+
+    Arguments:
+        forwarded (list): Parsed forwarded-elements, ordered as they appeared
+            in the header (i.e., client-most hop first).
+        attribute (str): Name of the :class:`Forwarded` attribute to look up,
+            e.g. ``'host'`` or ``'scheme'``.
+
+    Returns:
+        str: The first non-``None`` value found while walking the chain, or
+        ``None`` if no hop declared the requested parameter.
+    """
+    for element in forwarded:
+        value = getattr(element, attribute)
+        if value is not None:
+            return value
+
+    return None
