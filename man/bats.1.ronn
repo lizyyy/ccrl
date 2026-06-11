@@ -51,6 +51,7 @@ There are multiple mechanisms to filter which tests to execute:
 * `--filter <regex>` to filter by test name
 * `--filter-status <status>` to filter by the test's status in the last run
 * `--filter-tags <tag-list>` to filter by the tags of a test
+* `--filter-tags-file <file>` to read tag filters from a file
 
 --FILTER-TAGS <TAG-LIST>
 ------------------------
@@ -72,6 +73,13 @@ A query of `--filter-tags a,!b --filter-tags b,c` can be translated to:
 Execute only tests that (have tag a, but not tag b) or (have tag b and c).
 
 An empty tag list matches tests without tags.
+
+If you have a large or frequently reused set of tag filters, you can read them
+from a file via `--filter-tags-file <file>` instead of specifying many
+`--filter-tags` flags on the command line. Each non-empty, non-comment line
+(lines starting with `#` are ignored) in the file is treated as one
+`--filter-tags` argument. The file-based filters are combined with any inline
+`--filter-tags` using logical or (`||`).
 
 OPTIONS
 -------
@@ -101,10 +109,17 @@ OPTIONS
       failed - runs tests that failed or were not present in the last run
       missed - runs tests that were not present in the last run
   * `--filter-tags <comma-separated-tag-list>`:
-    Only run tests that match all the tags in the list (`&&`). You can negate a 
+    Only run tests that match all the tags in the list (`&&`). You can negate a
     tag via prepending `!`.
     Specifying this flag multiple times allows for logical or (`||`):
     `--filter-tags A,B --filter-tags A,!C` matches tags `(A && B) || (A && !C)`
+  * `--filter-tags-file <file>`:
+    Read tag filter expressions from `<file>`, one per line. Each non-empty,
+    non-comment line (lines starting with `#` are ignored) is treated as a
+    separate `--filter-tags` argument. This is useful in CI pipelines where a
+    set of tag filters is reused across multiple invocations. The option can be
+    combined with inline `--filter-tags`; all entries are joined with logical
+    or (`||`).
   * `--gather-test-outputs-in <directory>`:
     Gather the output of failing *and* passing tests as files in directory
   * `-h`, `--help`:

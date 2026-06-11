@@ -67,6 +67,18 @@ while [[ "$#" -ne 0 ]]; do
     shift
     gather_tests_flags+=("--filter-tags" "$1")
     ;;
+  --filter-tags-file)
+    shift
+    if [[ ! -f "$1" ]]; then
+      abort "--filter-tags-file '$1' does not exist or is not a regular file"
+    fi
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      # skip blank lines and comments
+      [[ -z "${line// /}" ]] && continue
+      [[ "$line" =~ ^[[:space:]]*# ]] && continue
+      gather_tests_flags+=("--filter-tags" "$line")
+    done < "$1"
+    ;;
   --negative-filter)
     shift
     nfilter="$1"

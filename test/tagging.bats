@@ -85,3 +85,45 @@ setup() {
 
   [ "${lines[2]}" = '# tags: file_tag test_tag' ]
 }
+
+@test "--filter-tags-file reads tag filters from a file" {
+  # filter_tags_file.txt contains two lines:
+  #   test:tag:1,file:tag:1
+  #   test:tag:2,file:tag:1
+  # This is equivalent to:
+  #   --filter-tags 'test:tag:1,file:tag:1' --filter-tags 'test:tag:2,file:tag:1'
+  run -0 bats --filter-tags-file "$FIXTURE_ROOT/filter_tags_file.txt" "$FIXTURE_ROOT/tagged.bats"
+  [ "${lines[0]}" == "1..2" ]
+  [ "${lines[1]}" == "ok 1 File and test tags" ]
+  [ "${lines[2]}" == "ok 2 File and other test tags" ]
+  [ ${#lines[@]} -eq 3 ]
+}
+
+@test "--filter-tags-file skips comments and blank lines" {
+  # filter_tags_with_comments.txt has comments and blank lines, with one real filter:
+  #   file:tag:1
+  run -0 bats --filter-tags-file "$FIXTURE_ROOT/filter_tags_with_comments.txt" "$FIXTURE_ROOT/tagged.bats"
+  [ "${lines[0]}" == "1..3" ]
+  [ "${lines[1]}" == "ok 1 Only file tags" ]
+  [ "${lines[2]}" == "ok 2 File and test tags" ]
+  [ "${lines[3]}" == "ok 3 File and other test tags" ]
+  [ ${#lines[@]} -eq 4 ]
+}
+
+@test "--filter-tags-file errors on missing file" {
+  run -1 bats --filter-tags-file "$FIXTURE_ROOT/nonexistent.txt" "$FIXTURE_ROOT/tagged.bats"
+  [[ "$output" == *"--filter-tags-file"*"does not exist"* ]]
+}
+
+@test "--filter-tags-file works together with --filter-tags" {
+  # The file adds: test:tag:1,file:tag:1 (selects "File and test tags")
+  # The inline --filter-tags adds: test:tag:3 (selects "Only test tags")
+  # Together (OR): both should be selected
+  run -0 bats --filter-tags-file "$FIXTURE_ROOT/filter_tags_single.txt" --filter-tags 'test:tag:3' "$FIXTURE_ROOT/tagged.bats"
+  [ "${lines[0]}" == "1..4" ]
+  [ "${lines[1]}" == "ok 1 Only file tags" ]
+  [ "${lines[2]}" == "ok 2 File and test tags" ]
+  [ "${lines[3]}" == "ok 3 File and other test tags" ]
+  [ "${lines[4]}" == "ok 4 Only test tags" ]
+  [ ${#lines[@]} -eq 5 ]
+}

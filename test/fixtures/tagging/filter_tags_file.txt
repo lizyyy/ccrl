@@ -1,0 +1,4 @@
+# Only select tests with file:tag:1 AND test:tag:1
+test:tag:1,file:tag:1
+# Also select tests with file:tag:1 AND test:tag:2
+test:tag:2,file:tag:1

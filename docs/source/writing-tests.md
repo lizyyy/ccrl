@@ -104,6 +104,29 @@ Execute only tests that (have tag a, but not tag b) or (have tag b and c).
 
 An empty tag list matches tests without tags.
 
+If you have a large or frequently reused set of tag filters (e.g. in CI
+pipelines), you can read them from a file via `--filter-tags-file <file>`
+instead of specifying many `--filter-tags` flags on the command line. Each
+non-empty, non-comment line (lines starting with `#` are ignored) in the file
+is treated as one `--filter-tags` argument. For example, given a file
+`tags.txt`:
+
+```text
+# Integration tests that are not slow
+integration,!slow
+# Or any test tagged critical
+critical
+```
+
+Running `bats --filter-tags-file tags.txt tests/` is equivalent to:
+
+```bash
+bats --filter-tags 'integration,!slow' --filter-tags 'critical' tests/
+```
+
+File-based filters are combined with any inline `--filter-tags` using logical
+or (`||`).
+
 ## Comment syntax
 
 External tools (like `shellcheck`, `shfmt`, and various IDE's) may not support

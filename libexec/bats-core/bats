@@ -58,6 +58,10 @@ HELP_TEXT_HEADER
                             You can negate a tag via prepending '!'.
                             Specifying this flag multiple times allows for logical or (||):
                             `--filter-tags A,B --filter-tags A,!C` matches tags (A && B) || (A && !C)
+  --filter-tags-file <file>
+                            Read tag filter expressions from <file>, one per line.
+                            Each non-empty, non-comment line is treated as a separate
+                            `--filter-tags` argument. Lines starting with '#' are ignored.
   -F, --formatter <type>    Switch between formatters: pretty (default),
                               tap (default w/o term), tap13, junit, /<absolute path to formatter>
   --gather-test-outputs-in <directory>
@@ -304,6 +308,18 @@ while [[ "$#" -ne 0 ]]; do
   --filter-tags)
     shift
     flags+=('--filter-tags' "$1")
+    ;;
+  --filter-tags-file)
+    shift
+    if [[ ! -f "$1" ]]; then
+      abort --no-print-usage "--filter-tags-file '$1' does not exist or is not a regular file"
+    fi
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      # skip blank lines and comments
+      [[ -z "${line// /}" ]] && continue
+      [[ "$line" =~ ^[[:space:]]*# ]] && continue
+      flags+=('--filter-tags' "$line")
+    done < "$1"
     ;;
   --line-reference-format)
     shift
