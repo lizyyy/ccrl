@@ -15,6 +15,7 @@ flags=('--dummy-flag') # add a dummy flag to prevent unset variable errors on em
 setup_suite_file=''
 BATS_TRACE_LEVEL="${BATS_TRACE_LEVEL:-0}"
 BATS_SHOW_OUTPUT_OF_SUCCEEDING_TESTS=
+bats_test_order="lexical"
 
 abort() {
   printf 'Error: %s\n' "$1" >&2
@@ -95,6 +96,10 @@ while [[ "$#" -ne 0 ]]; do
     shift
     setup_suite_file="$1"
     ;;
+  --order)
+    shift
+    bats_test_order="$1"
+    ;;
   *)
     break
     ;;
@@ -140,6 +145,53 @@ fi
 touch "$TESTS_LIST_FILE"
 gather_tests_output=$(TESTS_LIST_FILE="$TESTS_LIST_FILE" filter="$filter" nfilter="$nfilter" filter_status="$filter_status" bats-gather-tests "${gather_tests_flags[@]}" -- "$@")
 test_count=$(grep -c ^ "$TESTS_LIST_FILE" || true) # don't fail here when there are no tests
+
+# Shuffle the test list if --order random was requested
+bats_shuffle_test_list() {
+  local order_spec="$1"
+  case "$order_spec" in
+    lexical|"")
+      # default: no shuffling
+      ;;
+    random|random:*)
+      local seed
+      if [[ "$order_spec" == random:* ]]; then
+        seed="${order_spec#random:}"
+        if ! [[ "$seed" =~ ^[0-9]+$ ]]; then
+          printf "Error: --order random seed must be a non-negative integer, got '%s'\n" "$seed" >&2
+          exit 1
+        fi
+      else
+        seed=$((RANDOM * RANDOM))
+      fi
+      printf "Randomizing test order with seed: %d\n" "$seed" >&2
+
+      # Fisher-Yates shuffle using seeded RANDOM
+      local -a lines=()
+      local i j tmp n
+      while IFS= read -r line; do
+        lines+=("$line")
+      done <"$TESTS_LIST_FILE"
+      n=${#lines[@]}
+      if (( n > 1 )); then
+        RANDOM="$seed"
+        for (( i = n - 1; i > 0; i-- )); do
+          j=$(( RANDOM % (i + 1) ))
+          tmp="${lines[$i]}"
+          lines[$i]="${lines[$j]}"
+          lines[$j]="$tmp"
+        done
+        printf '%s\n' "${lines[@]}" > "$TESTS_LIST_FILE"
+      fi
+      ;;
+    *)
+      printf "Error: Unknown --order value '%s'. Valid values are 'lexical' and 'random[:<seed>]'.\n" "$order_spec" >&2
+      exit 1
+      ;;
+  esac
+}
+
+bats_shuffle_test_list "$bats_test_order"
 if [[ $gather_tests_output == focus_mode ]]; then
   focus_mode=1
 else

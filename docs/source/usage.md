@@ -110,5 +110,50 @@ If you have files where tests within the file would interfere with each other, y
 If you want more fine-grained control, you can `export BATS_NO_PARALLELIZE_WITHIN_FILE=true` in `setup_file()`
 or outside any function to disable parallelization only within the containing file.
 
+## Test Execution Order
+
+By default, Bats executes tests in the order they appear in source files (lexical order).
+You can change this with the `--order` flag to help discover hidden dependencies between tests.
+
+### Random Order
+
+Use `--order random` to shuffle test execution order. Each run generates a new random seed
+and prints it to stderr:
+
+```text
+$ bats --order random addition.bats
+Randomizing test order with seed: 23456
+1..2
+ok 1 addition using dc
+ok 2 addition using bc
+```
+
+If a test fails only in a particular random order, you can reproduce it by specifying the seed:
+
+```text
+$ bats --order random:23456 addition.bats
+Randomizing test order with seed: 23456
+1..2
+ok 1 addition using dc
+ok 2 addition using bc
+```
+
+The seed is a non-negative integer. The same seed always produces the same test order,
+regardless of the operating system or shell version.
+
+### Interaction with Other Features
+
+- **Filters** (`--filter`, `--negative-filter`, `--filter-tags`, `--filter-status`):
+  filters are applied *before* shuffling, so `--order random` only reorders the tests
+  that passed the filter.
+- **TAP numbering**: test numbers in TAP output (`ok 1`, `ok 2`, ...) reflect the
+  shuffled order. The TAP plan (`1..N`) is unaffected.
+- **Run-log**: the run-log records tests by filename and name, not by number, so
+  `--filter-status` works correctly with shuffled runs.
+- **Setup/teardown**: `setup_suite`/`teardown_suite` still run once at the boundaries.
+  `setup_file`/`teardown_file` still bracket their file's tests. `setup`/`teardown`
+  still bracket each individual test. Randomization only changes the order in which
+  tests (and their per-file setup/teardown) are visited.
+
 [tap-format]: https://testanything.org
 [gnu-parallel]: https://www.gnu.org/software/parallel/
