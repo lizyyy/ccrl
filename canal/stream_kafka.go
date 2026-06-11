@@ -20,6 +20,7 @@ import (
 	"io"
 	"strconv"
 	"sync/atomic"
+	"time"
 
 	"github.com/segmentio/kafka-go"
 	"go.uber.org/zap"
@@ -27,6 +28,12 @@ import (
 	"github.com/bangumi/server/config"
 	"github.com/bangumi/server/internal/pkg/logger"
 	"github.com/bangumi/server/internal/pkg/utils"
+)
+
+const (
+	maxRetries  = 3
+	baseBackoff = 500 * time.Millisecond
+	maxBackoff  = 5 * time.Second
 )
 
 func newKafkaStream(cfg config.AppConfig) Stream {
@@ -54,6 +61,14 @@ type kafkaStream struct {
 }
 
 func (s *kafkaStream) Read(ctx context.Context, onMessage func(msg Msg) error) error {
+	// Track the current failing message to count retries.
+	// Since the consumer is single-threaded and re-fetches the same uncommitted
+	// message on failure, we only need to track one message at a time.
+	var retries int
+	var lastTopic string
+	var lastPartition int
+	var lastOffset int64
+
 	for {
 		if s.closed.Load() {
 			return nil
@@ -72,6 +87,16 @@ func (s *kafkaStream) Read(ctx context.Context, onMessage func(msg Msg) error) e
 
 		s.log.Debug("new message", zap.String("topic", msg.Topic))
 
+		// Track retries: if this is the same message as last time, increment.
+		if msg.Topic == lastTopic && msg.Partition == lastPartition && msg.Offset == lastOffset {
+			retries++
+		} else {
+			retries = 0
+			lastTopic = msg.Topic
+			lastPartition = msg.Partition
+			lastOffset = msg.Offset
+		}
+
 		m := Msg{
 			ID:    strconv.FormatInt(msg.Offset, 10),
 			Topic: msg.Topic,
@@ -80,14 +105,42 @@ func (s *kafkaStream) Read(ctx context.Context, onMessage func(msg Msg) error) e
 		}
 
 		if err := onMessage(m); err != nil {
-			s.log.Error("failed to process kafak message", zap.Error(err))
+			if retries >= maxRetries {
+				// Dead letter: log diagnostic info (no sensitive payload) and commit
+				// to skip this poison pill so the consumer can make progress.
+				logDeadLetter(s.log, msg.Topic, msg.Partition, msg.Offset, msg.Key, retries+1, err)
+				if commitErr := s.k.CommitMessages(ctx, msg); commitErr != nil {
+					s.log.Error("failed to commit dead letter message", zap.Error(commitErr))
+				}
+				retries = 0
+				continue
+			}
+
+			s.log.Error("failed to process kafka message, will retry",
+				zap.Error(err),
+				zap.Int("attempt", retries+1),
+				zap.Int("max_retries", maxRetries),
+			)
+
+			// Backoff before retry, capped at maxBackoff.
+			backoff := baseBackoff * time.Duration(1<<uint(retries))
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
+			select {
+			case <-time.After(backoff):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 			continue
 		}
 
 		if err := s.k.CommitMessages(ctx, msg); err != nil {
-			s.log.Error("failed to commit kafak message", zap.Error(err))
+			s.log.Error("failed to commit kafka message", zap.Error(err))
 			continue
 		}
+
+		retries = 0
 	}
 }
 
