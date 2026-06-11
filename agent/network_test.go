@@ -340,6 +340,16 @@ func TestComputeBytesPerSecond(t *testing.T) {
 	// (6000-1000)*1000/500 = 10000; (11000-1000)*1000/500 = 20000
 	assert.Equal(t, uint64(10000), bytesUp)
 	assert.Equal(t, uint64(20000), bytesDown)
+
+	// Counter drop (reset/wraparound) -> zero rate instead of uint64 underflow
+	bytesUp, bytesDown = a.computeBytesPerSecond(1000, 500, 800, system.NetIoStats{BytesSent: 5000, BytesRecv: 9000})
+	assert.Equal(t, uint64(0), bytesUp, "should be zero when sent counter drops")
+	assert.Equal(t, uint64(0), bytesDown, "should be zero when recv counter drops")
+
+	// Mixed: one counter grows, the other drops
+	bytesUp, bytesDown = a.computeBytesPerSecond(1000, 7000, 300, system.NetIoStats{BytesSent: 2000, BytesRecv: 4000})
+	assert.Equal(t, uint64(5000), bytesUp, "normal growth should still compute correctly")
+	assert.Equal(t, uint64(0), bytesDown, "dropped counter should be zero")
 }
 
 func TestSumAndTrackPerNicDeltas(t *testing.T) {
@@ -404,8 +414,8 @@ func TestSumAndTrackPerNicDeltasHandlesCounterReset(t *testing.T) {
 
 	niReset, ok := statsReset.NetworkInterfaces["eth0"]
 	require.True(t, ok)
-	assert.Equal(t, uint64(1_200), niReset[0], "upload delta should match new counter value after reset")
-	assert.Equal(t, uint64(1_500), niReset[1], "download delta should match new counter value after reset")
+	assert.Equal(t, uint64(0), niReset[0], "upload delta should be zero after counter reset")
+	assert.Equal(t, uint64(0), niReset[1], "download delta should be zero after counter reset")
 }
 
 func TestApplyNetworkTotals(t *testing.T) {
