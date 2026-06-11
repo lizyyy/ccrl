@@ -75,7 +75,7 @@ ruby-build ships with definitions for the following Ruby implementations, denote
 
 - [CRuby][]: listed in ruby-build as unprefixed version numbers in the `X.Y.Z` format. This is the main Ruby implementation that most people use and is also historically known as "MRI". ruby-build allows adding the `ruby-` prefix to CRuby version numbers for compatibility with other version managers.
 
-- `jruby`: [JRuby][] is a high-performance Ruby implementation with real threading built on top of the Java virtual machine (JVM).
+- `jruby`: [JRuby][] is a high-performance Ruby implementation with real threading built on top of the Java virtual machine (JVM). Requires a compatible Java runtime; see [JRuby Java requirements](#jruby-java-requirements) below.
 
 - `mruby`: [mruby][] is a lightweight, embeddable Ruby implementation for microcontrollers.
 
@@ -84,6 +84,33 @@ ruby-build ships with definitions for the following Ruby implementations, denote
 - `truffleruby`: The Native standalone distribution of [TruffleRuby][], an implementation of Ruby on top of GraalVM's Truffle framework.
 
 - `truffleruby+graalvm`: The JVM standalone distribution of TruffleRuby.
+
+### JRuby Java Requirements
+
+JRuby runs on the JVM, so a compatible Java runtime must be installed before building. The minimum Java version depends on the JRuby version:
+
+| JRuby version | Minimum Java version |
+| ------------- | -------------------- |
+| 9.0.x – 9.1.x | Java 7 |
+| 9.2.x – 9.4.x | Java 8 |
+| 10.x and later | Java 21 |
+
+ruby-build checks the Java version automatically at build time. If the check fails, you will see an error like:
+
+```
+ERROR: Java >= 21 required, but your Java version was:
+openjdk version "17.0.2" 2022-01-18
+```
+
+**Troubleshooting:**
+
+- **Verify your Java version:** Run `java -version` to see what version is on your `PATH`.
+- **Using `JAVA_HOME`:** If `JAVA_HOME` is set, ruby-build uses `$JAVA_HOME/bin/java` instead of the `java` on your `PATH`. Make sure `JAVA_HOME` points to a JDK that meets the minimum version. Unset it (`unset JAVA_HOME`) if you want ruby-build to use the system default.
+- **Multiple Java installations:** If you have several JDKs installed, set `JAVA_HOME` to the appropriate one before running `ruby-build` or `rbenv install`. For example:
+  ```sh
+  JAVA_HOME=/usr/lib/jvm/java-21-openjdk rbenv install jruby-10.0.5.0
+  ```
+- **No Java found:** If `java` is not in your `PATH` and `JAVA_HOME` is not set, the build will fail. Install a JDK that meets the requirement for your target JRuby version.
 
 ### Advanced Usage
 
