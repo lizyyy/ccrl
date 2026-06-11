@@ -2,18 +2,6 @@
 
 load test_helper
 
-create_executable() {
-  name="${1?}"
-  shift 1
-  bin="${NODENV_ROOT}/versions/${NODENV_VERSION}/bin"
-  mkdir -p "$bin"
-  { if [ $# -eq 0 ]; then cat -
-    else echo "$@"
-    fi
-  } | sed -Ee '1s/^ +//' > "${bin}/$name"
-  chmod +x "${bin}/$name"
-}
-
 @test "fails with invalid version" {
   export NODENV_VERSION="2.0"
   run nodenv-exec node -v
@@ -32,8 +20,8 @@ create_executable() {
 
 @test "completes with names of executables" {
   export NODENV_VERSION="2.0"
-  create_executable "node" "#!/bin/sh"
-  create_executable "npm" "#!/bin/sh"
+  create_executable "2.0" "node" "#!/bin/sh"
+  create_executable "2.0" "npm" "#!/bin/sh"
 
   nodenv-rehash
   run nodenv-completions exec
@@ -59,7 +47,7 @@ SH
 
 @test "forwards all arguments" {
   export NODENV_VERSION="2.0"
-  create_executable "node" <<SH
+  create_executable "2.0" "node" <<SH
 #!$BASH
 echo \$0
 for arg; do
@@ -84,7 +72,7 @@ OUT
   export NODENV_VERSION="2.0"
 
   # emulate `node -S' behavior
-  create_executable "node" <<SH
+  create_executable "2.0" "node" <<SH
 #!$BASH
 if [[ \$1 == "-S"* ]]; then
   found="\$(PATH="\${NODEPATH:-\$PATH}" which \$2)"
@@ -100,7 +88,7 @@ else
 fi
 SH
 
-  create_executable "npm" <<SH
+  create_executable "2.0" "npm" <<SH
 #!/usr/bin/env node
 echo hello npm
 SH

@@ -60,3 +60,31 @@ create_hook() {
     cat > "${hook_path:?}/$1/$2"
   fi
 }
+
+# Create an executable in a version bin directory or at a custom path.
+#
+#   create_executable <version> <name> [body...]   # in $NODENV_ROOT/versions/<version>/bin/<name>
+#   create_executable <dir-path> <name> [body...]  # in <dir-path>/<name>
+#
+# If extra args are given after name, they become the script body (written via echo).
+# Otherwise, if stdin is not a terminal (e.g. heredoc), content is read from stdin.
+# If neither body args nor stdin content is provided, an empty executable is created.
+create_executable() {
+  local name="${2?}"
+  local bin
+  if [[ $1 == */* ]]; then
+    bin="$1"
+  else
+    bin="${NODENV_ROOT}/versions/${1}/bin"
+  fi
+  mkdir -p "$bin"
+  shift 2
+  if [ $# -gt 0 ]; then
+    echo "$*" | sed -Ee '1s/^ +//' > "${bin}/$name"
+  elif [ ! -t 0 ]; then
+    cat > "${bin}/$name"
+  else
+    : > "${bin}/$name"
+  fi
+  chmod +x "${bin}/$name"
+}

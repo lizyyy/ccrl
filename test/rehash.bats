@@ -2,14 +2,6 @@
 
 load test_helper
 
-create_executable() {
-  local exe="${NODENV_ROOT}/versions/${1}/bin/${2}"
-  [ -n "$2" ] || exe="$1"
-  mkdir -p "${exe%/*}"
-  touch "$exe"
-  chmod +x "$exe"
-}
-
 @test "empty rehash" {
   assert [ ! -d "${NODENV_ROOT}/shims" ]
   run nodenv-rehash
