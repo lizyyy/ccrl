@@ -231,16 +231,20 @@ class PathConverter(BaseConverter):
     This converter is currently supported only when used at the
     end of the URL template.
 
-    The classic routing rules of falcon apply also to this converter:
-    considering the template ``'/foo/bar/{matched_path:path}'``, the path
-    ``'/foo/bar'`` will *not* match the route; ``'/foo/bar/'`` will
-    match, producing ``matched_path=''``, when
-    :attr:`~falcon.RequestOptions.strip_url_path_trailing_slash` is ``False``
-    (the default), while it will *not* match when that option is ``True``.
+    Considering the template ``'/foo/bar/{matched_path:path}'``, both
+    ``'/foo/bar'`` and ``'/foo/bar/'`` will match the route, producing
+    ``matched_path=''``.  This behaviour is consistent regardless of
+    the value of
+    :attr:`~falcon.RequestOptions.strip_url_path_trailing_slash`.
 
     (See also: :ref:`trailing_slash_in_path`)
 
     .. versionadded:: 4.0
+
+    .. versionchanged:: 4.1
+        A path without a trailing slash now also matches the route
+        (previously only paths with a trailing slash would match with
+        an empty captured value).
     """
 
     CONSUME_MULTIPLE_SEGMENTS = True

@@ -934,4 +934,116 @@ def test_capture_path_no_match():
     router.add_route('/foo/{bar:path}', ResourceWithId(2))
     router.add_route('/foo/bar/{foo:path}', ResourceWithId(3))
 
-    assert router.find('/foo') is None
+    # /foo now matches /foo/{bar:path} via trailing-slash retry (bar='')
+    resource, __, params, __ = router.find('/foo')
+    assert resource.resource_id == 2
+    assert params == {'bar': ''}
+
+    # Paths that genuinely have no matching route still return None
+    assert router.find('/bar') is None
+    assert router.find('/other') is None
+
+
+class TestPathConverterTrailingSlashConsistency:
+    """Verify that ``{name:path}`` routes behave consistently with respect
+    to trailing slashes: ``/prefix`` and ``/prefix/`` must resolve to the
+    same resource regardless of ``strip_url_path_trailing_slash``.
+    """
+
+    def _make_router(self):
+        router = DefaultRouter()
+        router.add_route('/prefix/{name:path}', ResourceWithId(1))
+        return router
+
+    @pytest.mark.parametrize(
+        'path, expected_params',
+        (
+            ('/prefix', {'name': ''}),
+            ('/prefix/', {'name': ''}),
+            ('/prefix/a', {'name': 'a'}),
+            ('/prefix/a/', {'name': 'a/'}),
+            ('/prefix/a/b', {'name': 'a/b'}),
+            ('/prefix/a/b/', {'name': 'a/b/'}),
+        ),
+    )
+    def test_simple_path_converter(self, path, expected_params):
+        router = self._make_router()
+        result = router.find(path)
+        assert result is not None, f'{path} should match'
+        resource, __, params, template = result
+        assert resource.resource_id == 1
+        assert params == expected_params
+        assert template == '/prefix/{name:path}'
+
+    def test_path_converter_no_match_unrelated_route(self):
+        """Paths that do not start with the prefix must not match."""
+        router = self._make_router()
+        assert router.find('/other') is None
+        assert router.find('/other/path') is None
+
+    def test_path_converter_root_catch_all(self):
+        """A root-level ``{x:path}`` catches everything."""
+        router = DefaultRouter()
+        router.add_route('/{x:path}', ResourceWithId(1))
+
+        for path in ('/', '/a', '/a/', '/a/b', '/a/b/c'):
+            result = router.find(path)
+            assert result is not None, f'{path} should match'
+            assert result[0].resource_id == 1
+
+    def test_retry_only_accepts_path_converter_routes(self):
+        """The trailing-slash retry must not cause a regular (non-path)
+        variable route to match spuriously."""
+        router = DefaultRouter()
+        router.add_route('/recipes/{activity}/{type_id}', ResourceWithId(1))
+        router.add_route('/recipes/baking', ResourceWithId(2))
+
+        # Exact match on the static route
+        resource, __, __, __ = router.find('/recipes/baking')
+        assert resource.resource_id == 2
+
+        # Two-segment variable route works normally
+        resource, __, params, __ = router.find('/recipes/baking/4242')
+        assert resource.resource_id == 1
+        assert params == {'activity': 'baking', 'type_id': '4242'}
+
+        # One-segment path does NOT match the two-segment variable route
+        assert router.find('/recipes/grilling') is None
+
+    def test_nested_path_converter(self):
+        """Path converters nested deeper in the tree also benefit from
+        the trailing-slash retry."""
+        router = DefaultRouter()
+        router.add_route('/a/b/{rest:path}', ResourceWithId(1))
+
+        result = router.find('/a/b')
+        assert result is not None
+        assert result[2] == {'rest': ''}
+
+        result = router.find('/a/b/')
+        assert result is not None
+        assert result[2] == {'rest': ''}
+
+        result = router.find('/a/b/c/d')
+        assert result is not None
+        assert result[2] == {'rest': 'c/d'}
+
+    def test_path_converter_with_other_converter(self):
+        """A path converter combined with other converters still works."""
+        router = DefaultRouter()
+        router.add_route('/x/{v1:int}/{rest:path}', ResourceWithId(1))
+
+        result = router.find('/x/42')
+        assert result is not None
+        assert result[2] == {'v1': 42, 'rest': ''}
+
+        result = router.find('/x/42/')
+        assert result is not None
+        assert result[2] == {'v1': 42, 'rest': ''}
+
+        result = router.find('/x/42/a/b')
+        assert result is not None
+        assert result[2] == {'v1': 42, 'rest': 'a/b'}
+
+        # Invalid int should not match
+        assert router.find('/x/abc') is None

@@ -461,6 +461,49 @@ def test_single_trailing_slash(client):
     assert resource4.id is None
 
 
+@pytest.mark.parametrize('strip', (True, False))
+def test_path_converter_trailing_slash_consistency(client, strip):
+    """``{name:path}`` must match the same resource for ``/prefix`` and
+    ``/prefix/`` regardless of ``strip_url_path_trailing_slash``."""
+    client.app.req_options.strip_url_path_trailing_slash = strip
+
+    class PathResource:
+        called = False
+        captured = None
+
+        def on_get(self, req, resp, name):
+            PathResource.called = True
+            PathResource.captured = name
+
+    resource = PathResource()
+    client.app.add_route('/prefix/{name:path}', resource)
+
+    # Without trailing slash
+    PathResource.called = False
+    result = client.simulate_get('/prefix')
+    assert result.status == falcon.HTTP_200, (
+        f'/prefix should match with strip={strip}'
+    )
+    assert PathResource.called
+    assert PathResource.captured == ''
+
+    # With trailing slash
+    PathResource.called = False
+    result = client.simulate_get('/prefix/')
+    assert result.status == falcon.HTTP_200, (
+        f'/prefix/ should match with strip={strip}'
+    )
+    assert PathResource.called
+    assert PathResource.captured == ''
+
+    # With actual path content
+    PathResource.called = False
+    result = client.simulate_get('/prefix/a/b')
+    assert result.status == falcon.HTTP_200
+    assert PathResource.called
+    assert PathResource.captured == 'a/b'
+
+
 def test_multiple(client):
     resource = NameResource()
     client.app.add_route('/messages/{id}/names/{name}', resource)

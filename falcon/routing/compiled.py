@@ -351,6 +351,28 @@ class CompiledRouter:
             path, self._return_values, self._patterns, self._converters, params
         )
 
+        if node is None and not uri.endswith('/'):
+            # NOTE: A path-converter route such as ``/prefix/{name:path}``
+            # requires at least one remaining segment after the prefix.
+            # When the request path does NOT end with a trailing slash
+            # (e.g. ``/prefix``), the converter sees zero segments and
+            # cannot match.  Retry with a virtual trailing slash so that
+            # ``/prefix`` and ``/prefix/`` are treated consistently,
+            # regardless of the ``strip_url_path_trailing_slash`` setting.
+            #
+            # The retry result is only accepted when the matched route
+            # actually uses a ``{…:path}`` converter; otherwise the empty
+            # trailing segment could be captured by a regular variable
+            # (e.g. ``/recipes/{activity}/{type_id}`` matching
+            # ``/recipes/grilling`` with ``type_id=''``).
+            params = {}
+            path.append('')
+            node = self._find(
+                path, self._return_values, self._patterns, self._converters, params
+            )
+            if node is not None and ':path}' not in (node.uri_template or ''):
+                node = None
+
         if node is not None:
             return node.resource, node.method_map or {}, params, node.uri_template
         else:
@@ -467,18 +489,18 @@ class CompiledRouter:
         if not nodes:
             return
 
-        outer_parent = _CxIfPathLength('>', level)
-        parent.append_child(outer_parent)
-        parent = outer_parent
-
-        found_simple = False
-
         # NOTE(kgriffs & philiptzou): Sort nodes in this sequence:
         # static nodes(0), complex var nodes(1) and simple var nodes(2).
         # so that none of them get masked.
         nodes = sorted(
             nodes, key=lambda node: node.is_var + (node.is_var and not node.is_complex)
         )
+
+        outer_parent = _CxIfPathLength('>', level)
+        parent.append_child(outer_parent)
+        parent = outer_parent
+
+        found_simple = False
 
         # NOTE(kgriffs): Down to this branch in the tree, we can do a
         # fast 'return None'. See if the nodes at this branch are
@@ -496,6 +518,7 @@ class CompiledRouter:
         for node in nodes:
             params_stack = original_params_stack.copy()
             consume_multiple_segments = False
+
             if node.is_var:
                 if node.is_complex:
                     # NOTE(richardolsson): Complex nodes are nodes which
