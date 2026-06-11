@@ -371,6 +371,48 @@ test('Return the "https" formatted URL if "GITHUB_ACTION" is set', async (t) => 
   );
 });
 
+test('Return the "https" formatted URL with "x-access-token:" prefix if only "GITHUB_ACTIONS" is set', async (t) => {
+  const { cwd } = await gitRepo();
+
+  t.is(
+    await getAuthUrl({
+      cwd,
+      env: { ...env, GITHUB_ACTIONS: "true", GITHUB_TOKEN: "token" },
+      branch: { name: "master" },
+      options: { repositoryUrl: "git@host.null:owner/repo.git" },
+    }),
+    "https://x-access-token:token@host.null/owner/repo.git"
+  );
+});
+
+test('Return the "https" formatted URL with "x-access-token:" prefix if both "GITHUB_ACTIONS" and "GITHUB_ACTION" are set', async (t) => {
+  const { cwd } = await gitRepo();
+
+  t.is(
+    await getAuthUrl({
+      cwd,
+      env: { ...env, GITHUB_ACTIONS: "true", GITHUB_ACTION: "foo", GITHUB_TOKEN: "token" },
+      branch: { name: "master" },
+      options: { repositoryUrl: "git@host.null:owner/repo.git" },
+    }),
+    "https://x-access-token:token@host.null/owner/repo.git"
+  );
+});
+
+test('Return the "https" formatted URL without "x-access-token:" prefix for "GITHUB_TOKEN" outside Actions', async (t) => {
+  const { cwd } = await gitRepo();
+
+  t.is(
+    await getAuthUrl({
+      cwd,
+      env: { ...env, GITHUB_TOKEN: "token" },
+      branch: { name: "master" },
+      options: { repositoryUrl: "git@host.null:owner/repo.git" },
+    }),
+    "https://token@host.null/owner/repo.git"
+  );
+});
+
 test('Handle "https" URL with group and subgroup, with "GIT_CREDENTIALS"', async (t) => {
   const { cwd } = await gitRepo();
 
