@@ -20,7 +20,10 @@ package com.dtstack.flink.sql.source.kafka.sample;
 
 import org.apache.flink.streaming.connectors.kafka.internals.KafkaTopicPartition;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -60,46 +63,60 @@ public class SampleCalculateHelper {
     }
 
     /**
-     * Calculate the sample size.
+     * Calculate the sample size of each partition. The total sample size is distributed across
+     * partitions as evenly as possible. Remainders are assigned one-by-one to partitions that still
+     * have consumable data (sorted by topic and partition number for stability). Each partition's
+     * allocation is capped at its available message count (latest - earliest).
      *
-     * @param sampleSize sample size
-     * @param offsetMap offset map
-     * @return the map of partition and sample size
+     * @param sampleSize total sample size to distribute
+     * @param offsetMap offset map containing earliest/latest offsets per partition
+     * @return the map of partition to its allocated sample size
      */
-    private static Map<KafkaTopicPartition, Long> calculateSampleSizeOfEachPartition(
+    static Map<KafkaTopicPartition, Long> calculateSampleSizeOfEachPartition(
             Long sampleSize, OffsetMap offsetMap) {
-        Map<KafkaTopicPartition, Long> sampleSizeOfPartition = new HashMap<>();
-
+        Map<KafkaTopicPartition, Long> result = new HashMap<>();
         Map<KafkaTopicPartition, Long> latest = offsetMap.getLatest();
 
-        // 均分的样本数，在样本数小于分区数的情况下，样本数为 0
-        long eachSampleSize = sampleSize / latest.keySet().size();
-        // 余数，在部分场景下会丢失
-        long remainder = sampleSize % latest.keySet().size();
+        // 按 topic + partition 排序，保证余数分配的稳定性
+        List<KafkaTopicPartition> sortedPartitions = new ArrayList<>(latest.keySet());
+        sortedPartitions.sort(
+                Comparator.comparing(KafkaTopicPartition::getTopic)
+                        .thenComparingInt(KafkaTopicPartition::getPartition));
 
-        // 样本数小于分区数
-        if (eachSampleSize == 0) {
-            for (KafkaTopicPartition partition : latest.keySet()) {
-                if (remainder <= 0) {
-                    sampleSizeOfPartition.put(partition, 0L);
-                } else if (offsetMap.getDifference(partition) > 0) {
-                    sampleSizeOfPartition.put(partition, 1L);
-                    remainder--;
-                } else {
-                    sampleSizeOfPartition.put(partition, 0L);
+        for (KafkaTopicPartition p : sortedPartitions) {
+            result.put(p, 0L);
+        }
+
+        long remaining = sampleSize;
+
+        while (remaining > 0) {
+            // 找出还有剩余容量的分区
+            List<KafkaTopicPartition> eligible = new ArrayList<>();
+            for (KafkaTopicPartition p : sortedPartitions) {
+                long capacity = offsetMap.getDifference(p);
+                if (result.get(p) < capacity) {
+                    eligible.add(p);
                 }
             }
-        } else {
-            // 样本数大于分区数
-            for (KafkaTopicPartition partition : latest.keySet()) {
-                if (offsetMap.getDifference(partition) >= eachSampleSize) {
-                    sampleSizeOfPartition.put(partition, eachSampleSize);
-                } else {
-                    sampleSizeOfPartition.put(partition, offsetMap.getDifference(partition));
-                }
+
+            if (eligible.isEmpty()) {
+                break;
+            }
+
+            long share = remaining / eligible.size();
+            long extra = remaining % eligible.size();
+
+            for (int i = 0; i < eligible.size() && remaining > 0; i++) {
+                KafkaTopicPartition p = eligible.get(i);
+                long capacity = offsetMap.getDifference(p);
+                long allocated = result.get(p);
+                long toAdd = share + (i < extra ? 1 : 0);
+                toAdd = Math.min(toAdd, capacity - allocated);
+                result.put(p, allocated + toAdd);
+                remaining -= toAdd;
             }
         }
 
-        return sampleSizeOfPartition;
+        return result;
     }
 }
