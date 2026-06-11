@@ -189,6 +189,9 @@ func (app *App) registerRoutes(pool *state.AgentPool, webapp *fiber.App) {
 		return c.JSON(fiber.Map{"Name": name, "cleared": true})
 	})
 
+	// Read-only endpoint reporting the effective knowledge-base state of a running agent.
+	webapp.Get("/api/agent/:name/kb-status", app.GetKBStatus(pool))
+
 	webapp.Post("/settings/import", app.ImportAgent(pool))
 	webapp.Get("/settings/export/:name", app.ExportAgent(pool))
 

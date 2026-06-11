@@ -462,6 +462,18 @@ func (a *Agent) Memory() RAGDB {
 	return a.options.ragdb
 }
 
+// KBEnabled reports whether the knowledge base option is enabled for this agent.
+func (a *Agent) KBEnabled() bool { return a.options.enableKB }
+
+// KBAutoSearch reports whether automatic KB lookup is enabled on each user message.
+func (a *Agent) KBAutoSearch() bool { return a.options.kbAutoSearch }
+
+// KBAsTools reports whether KB search/add are injected as agent tools.
+func (a *Agent) KBAsTools() bool { return a.options.kbAsTools }
+
+// KBResults returns the configured maximum number of KB results per lookup.
+func (a *Agent) KBResults() int { return a.options.kbResults }
+
 func (a *Agent) processPrompts(ctx context.Context, conversation Messages) Messages {
 	// Add custom prompts
 	for _, prompt := range a.options.prompts {

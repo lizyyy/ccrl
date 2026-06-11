@@ -572,6 +572,7 @@ func (a *AgentPool) startAgentWithConfig(name, pooldir string, config *AgentConf
 			}
 			searchAction, addAction := NewKBWrapperActions(ragDB, kbResults)
 			opts = append(opts, WithActions(searchAction, addAction))
+			opts = append(opts, WithKBAsTools(true))
 		}
 	}
 

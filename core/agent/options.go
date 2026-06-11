@@ -45,6 +45,7 @@ type options struct {
 	enableHUD, standaloneJob, showCharacter, enableKB, enableSummaryMemory, enableLongTermMemory bool
 	stripThinkingTags                                                                            bool
 	kbAutoSearch                                                                                 bool
+	kbAsTools                                                                                    bool
 	conversationStorageMode                                                                      ConversationStorageMode
 
 	canStopItself         bool
@@ -574,6 +575,13 @@ func WithTTSModel(model string) Option {
 func WithKBAutoSearch(enabled bool) Option {
 	return func(o *options) error {
 		o.kbAutoSearch = enabled
+		return nil
+	}
+}
+
+func WithKBAsTools(enabled bool) Option {
+	return func(o *options) error {
+		o.kbAsTools = enabled
 		return nil
 	}
 }

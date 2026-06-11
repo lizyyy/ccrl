@@ -786,3 +786,93 @@ func (a *App) GetAgentConfigMeta(customDirectory string) func(c *fiber.Ctx) erro
 		return c.JSON(configMeta)
 	}
 }
+
+// kbStatusResponse is the JSON body returned by GET /api/agent/:name/kb-status.
+type kbStatusResponse struct {
+	Enabled           bool   `json:"enabled"`
+	Active            bool   `json:"active"`
+	AccessMode        string `json:"access_mode"`
+	ResultLimit       int    `json:"result_limit"`
+	Backend           string `json:"backend"`
+	UnavailableReason string `json:"unavailable_reason"`
+}
+
+// GetKBStatus is a read-only endpoint that reports the effective knowledge-base
+// state of a running agent. It never restarts the agent and never exposes API keys.
+func (a *App) GetKBStatus(pool *state.AgentPool) func(c *fiber.Ctx) error {
+	return func(c *fiber.Ctx) error {
+		name := c.Params("name")
+
+		cfg := pool.GetConfig(name)
+		if cfg == nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Agent not found"})
+		}
+
+		agent := pool.GetAgent(name)
+		if agent == nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Agent not running"})
+		}
+
+		// 1. KB toggle
+		if !cfg.EnableKnowledgeBase {
+			return c.JSON(kbStatusResponse{
+				Enabled:           false,
+				Active:            false,
+				AccessMode:        "none",
+				ResultLimit:       0,
+				Backend:           "none",
+				UnavailableReason: "knowledge_base_not_enabled",
+			})
+		}
+
+		// 2. RAG DB availability
+		hasRAGDB := agent.Memory() != nil
+
+		// 3. Access mode — read from the running agent's options (not the raw config)
+		//    so we reflect what was actually wired at startup.
+		autoSearch := agent.KBAutoSearch()
+		asTools := agent.KBAsTools()
+		accessMode := "none"
+		switch {
+		case autoSearch && asTools:
+			accessMode = "both"
+		case asTools:
+			accessMode = "tools"
+		case autoSearch:
+			accessMode = "auto_search"
+		}
+
+		// 4. Backend type — derived from config URLs; never includes the key itself.
+		backend := "internal_collections"
+		if cfg.LocalRAGURL != "" || a.config.LocalRAGURL != "" {
+			backend = "external_localrag"
+		}
+
+		// 5. Result limit — agent runtime value, then config, then default 5.
+		resultLimit := agent.KBResults()
+		if resultLimit <= 0 {
+			resultLimit = cfg.KnowledgeBaseResults
+		}
+		if resultLimit <= 0 {
+			resultLimit = 5
+		}
+
+		// 6. Unavailable reason
+		reason := ""
+		active := hasRAGDB
+		if !hasRAGDB {
+			reason = "rag_provider_not_configured_or_failed"
+			backend = "none"
+			accessMode = "none"
+		}
+
+		return c.JSON(kbStatusResponse{
+			Enabled:           true,
+			Active:            active,
+			AccessMode:        accessMode,
+			ResultLimit:       resultLimit,
+			Backend:           backend,
+			UnavailableReason: reason,
+		})
+	}
+}
