@@ -13,6 +13,7 @@
 # - ensure it isn't already tagged
 # - ensure currently on main branch
 # - ensure there are bin or definition changes to release
+# - ensure version strings are consistent across artifacts
 
 set -euo pipefail
 IFS=$'\n\t'
@@ -58,6 +59,11 @@ if git diff --quiet "${previous_tag}..HEAD" -- "${files[@]}"; then
   echo "Aborting: No features to release since '${previous_tag}'" >&2
   exit 1
 fi
+
+# Verify version strings are consistent across package.json, CLI, and manpage.
+# This runs before npm bumps the version, so it catches drift introduced by
+# manual edits that bypassed the normal `npm version` lifecycle.
+"$(cd "$(dirname "$0")" && pwd)/version-check"
 
 if [ -n "${verbose-}" ]; then
   git log "$previous_tag"... --oneline -- "${files[@]}"

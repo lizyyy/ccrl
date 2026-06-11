@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+#
+# Verifies that the version string is consistent across all release artifacts.
+#
+# Checks:
+#   - package.json "version"
+#   - libexec/nodenv---version (hardcoded fallback)
+#   - share/man/man1/nodenv.1 (generated manpage .TH header)
+#
+# Exits non-zero if any version disagrees.
+
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# 1. package.json — source of truth
+pkg_version="$(node -p "require('$root/package.json').version")"
+
+# 2. libexec/nodenv---version — hardcoded fallback
+cli_version="$(grep -E '^version=' "$root/libexec/nodenv---version" | head -1 | cut -d= -f2)"
+
+# 3. share/man/man1/nodenv.1 — generated .TH line: .TH "NODENV" "1" "..." "nodenv X.Y.Z" "..."
+man_version="$(grep -E '^\.TH ' "$root/share/man/man1/nodenv.1" | sed 's/.*"nodenv \([^"]*\)".*/\1/')"
+
+errors=0
+
+check_version() {
+  local source="$1" actual="$2"
+  if [ -z "$actual" ]; then
+    echo "FAIL: $source — version not found" >&2
+    errors=$((errors + 1))
+  elif [ "$actual" != "$pkg_version" ]; then
+    echo "FAIL: $source — has '$actual', expected '$pkg_version' (from package.json)" >&2
+    errors=$((errors + 1))
+  else
+    echo " OK : $source — $actual"
+  fi
+}
+
+echo "Version consistency check (source of truth: package.json = $pkg_version)"
+echo "------------------------------------------------------------------------"
+check_version "package.json"              "$pkg_version"
+check_version "libexec/nodenv---version"  "$cli_version"
+check_version "share/man/man1/nodenv.1"   "$man_version"
+
+if [ "$errors" -gt 0 ]; then
+  echo "------------------------------------------------------------------------"
+  echo "Aborting: $errors version mismatch(es) found." >&2
+  echo "Run 'npm run prepare' to regenerate artifacts, or fix manually." >&2
+  exit 1
+fi
+
+echo "------------------------------------------------------------------------"
+echo "All versions consistent."
