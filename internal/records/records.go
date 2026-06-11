@@ -131,18 +131,28 @@ func (rm *RecordManager) CreateLongerRecords() {
 						continue
 					}
 					// average the shorter records and create longer record
-					longerRecord := core.NewRecord(collection)
-					longerRecord.Set("system", system.Id)
-					longerRecord.Set("type", recordData.longerType)
 					switch collection.Name {
 					case "system_stats":
+						longerRecord := core.NewRecord(collection)
+						longerRecord.Set("system", system.Id)
+						longerRecord.Set("type", recordData.longerType)
 						longerRecord.Set("stats", rm.AverageSystemStats(db, recordIds))
+						if err := txApp.SaveNoValidate(longerRecord); err != nil {
+							log.Println("failed to save longer record", "err", err)
+						}
 					case "container_stats":
-
-						longerRecord.Set("stats", rm.AverageContainerStats(db, recordIds))
-					}
-					if err := txApp.SaveNoValidate(longerRecord); err != nil {
-						log.Println("failed to save longer record", "err", err)
+						stats := rm.AverageContainerStats(db, recordIds)
+						// skip if no valid container data (all bad JSON or empty containers)
+						if stats == nil {
+							continue
+						}
+						longerRecord := core.NewRecord(collection)
+						longerRecord.Set("system", system.Id)
+						longerRecord.Set("type", recordData.longerType)
+						longerRecord.Set("stats", stats)
+						if err := txApp.SaveNoValidate(longerRecord); err != nil {
+							log.Println("failed to save longer record", "err", err)
+						}
 					}
 				}
 			}
@@ -443,20 +453,29 @@ func AverageSystemStatsSlice(records []system.Stats) system.Stats {
 	return sum
 }
 
-// Calculate the average stats of a list of container_stats records
+// Calculate the average stats of a list of container_stats records.
+// Returns nil if no valid container data is found (all records had bad JSON or empty containers),
+// signaling to the caller that no longer record should be created.
 func (rm *RecordManager) AverageContainerStats(db dbx.Builder, records RecordIds) []container.Stats {
 	allStats := make([][]container.Stats, 0, len(records))
 	var row StatsRecord
 	params := make(dbx.Params, 1)
+	hasData := false
 	for _, rec := range records {
 		row.Stats = row.Stats[:0]
 		params["id"] = rec.Id
 		db.NewQuery("SELECT stats FROM container_stats WHERE id = {:id}").Bind(params).One(&row)
 		var cs []container.Stats
 		if err := json.Unmarshal(row.Stats, &cs); err != nil {
-			return []container.Stats{}
+			continue
+		}
+		if len(cs) > 0 {
+			hasData = true
 		}
 		allStats = append(allStats, cs)
+	}
+	if !hasData {
+		return nil
 	}
 	return AverageContainerStatsSlice(allStats)
 }
