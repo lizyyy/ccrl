@@ -10,9 +10,11 @@ will look for a file named :file:`supervisord.conf` within the
 following locations, in the specified order.  It will use the first
 file it finds.
 
-#. :file:`../etc/supervisord.conf` (Relative to the executable)
+#. :file:`{<prefix>}/etc/supervisord.conf` (relative to the executable;
+   see below)
 
-#. :file:`../supervisord.conf` (Relative to the executable)
+#. :file:`{<prefix>}/supervisord.conf` (relative to the executable;
+   see below)
 
 #. :file:`$CWD/supervisord.conf`
 
@@ -22,11 +24,34 @@ file it finds.
 
 #. :file:`/etc/supervisor/supervisord.conf` (since Supervisor 3.3.0)
 
+In the first two paths, ``<prefix>`` is the parent directory of the
+directory that contains the :program:`supervisord` (or
+:program:`supervisorctl`) executable.  For example, if the executable
+is :file:`/usr/local/bin/supervisord`, then ``<prefix>`` is
+:file:`/usr/local` and path 1 resolves to
+:file:`/usr/local/etc/supervisord.conf`.  Inside a virtualenv at
+:file:`/home/user/venv`, ``<prefix>`` would be :file:`/home/user/venv`.
+
+Because the search includes paths relative to the current working
+directory (paths 3 and 4), different configurations could be loaded
+depending on where the process is started.  In production it is
+therefore recommended to always pass an explicit ``-c`` argument with
+an absolute path.  When :program:`supervisord` is started as root
+without ``-c``, it emits a warning for the same reason.
+
 .. note::
 
-  Many versions of Supervisor packaged for Debian and Ubuntu included a patch
-  that added ``/etc/supervisor/supervisord.conf`` to the search paths.  The
-  first PyPI package of Supervisor to include it was Supervisor 3.3.0.
+  **Debian / Ubuntu packages.**  Many versions of Supervisor packaged
+  for Debian and Ubuntu included a patch that added
+  ``/etc/supervisor/supervisord.conf`` to the search paths.  The first
+  PyPI release to include this path was Supervisor 3.3.0.
+
+  If you installed Supervisor with ``apt install supervisor``, the
+  distribution package typically places the configuration file at
+  :file:`/etc/supervisor/supervisord.conf` and additional per-program
+  files under :file:`/etc/supervisor/conf.d/`.  If you installed with
+  ``pip``, no configuration file is created automatically; you will
+  need to create one yourself (see :ref:`create_config`).
 
 File Format
 -----------
