@@ -87,6 +87,55 @@ func TestEndpointHandler_okAllParams(t *testing.T) {
 	time.Sleep(5 * time.Millisecond)
 }
 
+func TestNewRequest_wildcardHeaders_noOriginalRequestPollution(t *testing.T) {
+	p := func(_ context.Context, req *proxy.Request) (*proxy.Response, error) {
+		// The proxy request MUST have the injected forwarding headers.
+		if _, ok := req.Headers["X-Forwarded-For"]; !ok {
+			t.Error("expected X-Forwarded-For in proxy request headers")
+		}
+		if _, ok := req.Headers["X-Forwarded-Host"]; !ok {
+			t.Error("expected X-Forwarded-Host in proxy request headers")
+		}
+		return &proxy.Response{IsComplete: true, Data: map[string]interface{}{}, Metadata: proxy.Metadata{StatusCode: 200}}, nil
+	}
+
+	endpoint := &config.EndpointConfig{
+		Method:         "GET",
+		Timeout:        10,
+		CacheTTL:       6 * time.Hour,
+		QueryString:    []string{},
+		HeadersToPass:  []string{"*"},
+	}
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/test", EndpointHandler(endpoint, p))
+
+	req, _ := http.NewRequest("GET", "http://127.0.0.1:8080/test", nil)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Custom", "value")
+
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	// After the handler runs, the original request headers must NOT have been
+	// polluted with the forwarding headers that are only meant for the proxy.
+	if _, ok := req.Header["X-Forwarded-For"]; ok {
+		t.Error("original request was polluted with X-Forwarded-For")
+	}
+	if _, ok := req.Header["X-Forwarded-Host"]; ok {
+		t.Error("original request was polluted with X-Forwarded-Host")
+	}
+	if _, ok := req.Header["X-Forwarded-Via"]; ok {
+		t.Error("original request was polluted with X-Forwarded-Via")
+	}
+
+	// Custom headers set by the caller must still be present and unchanged.
+	if got := req.Header.Get("X-Custom"); got != "value" {
+		t.Errorf("original X-Custom header mutated: got %q, want %q", got, "value")
+	}
+}
+
 var ctxContent = map[string]interface{}{
 	"bool":   true,
 	"int":    42,

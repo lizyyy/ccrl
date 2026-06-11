@@ -119,7 +119,12 @@ func NewRequestBuilder(paramExtractor ParamExtractor) RequestBuilder {
 
 		for _, k := range headersToSend {
 			if k == requestParamsAsterisk {
-				headers = r.Header
+				headers = make(map[string][]string, len(r.Header)+3)
+				for hk, hv := range r.Header {
+					hc := make([]string, len(hv))
+					copy(hc, hv)
+					headers[hk] = hc
+				}
 
 				break
 			}

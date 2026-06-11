@@ -135,7 +135,12 @@ func NewRequest(headersToSend []string) func(*gin.Context, []string) *proxy.Requ
 
 		for _, k := range headersToSend {
 			if k == requestParamsAsterisk {
-				headers = c.Request.Header
+				headers = make(map[string][]string, len(c.Request.Header)+3)
+				for hk, hv := range c.Request.Header {
+					hc := make([]string, len(hv))
+					copy(hc, hv)
+					headers[hk] = hc
+				}
 
 				break
 			}
