@@ -430,9 +430,11 @@ def parse_query_string(
                 else:
                     additional_values = [decode(element) for element in values]
 
-                if isinstance(old_value, list):
+                if (keep_blank or additional_values) and isinstance(
+                    old_value, list
+                ):
                     old_value.extend(additional_values)
-                else:
+                elif keep_blank or additional_values:
                     additional_values.insert(0, old_value)
                     params[k] = additional_values
 
@@ -440,10 +442,11 @@ def parse_query_string(
                 if is_encoded:
                     v = decode(v)
 
-                if isinstance(old_value, list):
-                    old_value.append(v)
-                else:
-                    params[k] = [old_value, v]
+                if keep_blank or v:
+                    if isinstance(old_value, list):
+                        old_value.append(v)
+                    else:
+                        params[k] = [old_value, v]
 
         else:
             if csv and ',' in v:

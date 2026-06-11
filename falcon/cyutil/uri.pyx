@@ -147,21 +147,23 @@ cdef _cy_handle_csv(dict result, bint keep_blank, unicode key, bytes value):
 
         if old_value is None:
             result[key] = additional_values
-        elif isinstance(old_value, list):
-            old_value.extend(additional_values)
-        else:
-            additional_values.insert(0, old_value)
-            result[key] = additional_values
+        elif keep_blank or additional_values:
+            if isinstance(old_value, list):
+                old_value.extend(additional_values)
+            else:
+                additional_values.insert(0, old_value)
+                result[key] = additional_values
 
     else:
         decoded = _cy_decode(value, 0, len(value), 0, True)
 
         if old_value is None:
             result[key] = decoded
-        elif isinstance(old_value, list):
-            old_value.append(decoded)
-        else:
-            result[key] = [old_value, decoded]
+        elif keep_blank or decoded:
+            if isinstance(old_value, list):
+                old_value.append(decoded)
+            else:
+                result[key] = [old_value, decoded]
 
 
 cdef _cy_parse_query_string(unsigned char* data, Py_ssize_t length,

@@ -260,6 +260,61 @@ class TestQueryParams:
         assert req.get_param('t') in expected
         assert req.get_param_as_list('t') == expected
 
+    # NOTE(vytas): Regression test for the interaction between repeated params,
+    #   empty CSV segments, and %2C-encoded literal commas when
+    #   auto_parse_qs_csv=True.  Blank values must obey keep_blank_qs_values,
+    #   and encoded commas must remain part of the field content (never act as
+    #   a list separator).
+    @pytest.mark.parametrize(
+        'qs, keep_blank, expected',
+        [
+            # Encoded commas stay as field content
+            ('t=1,2&t=a%2Cb', False, ['1', '2', 'a,b']),
+            ('t=a%2Cb&t=1,2', True, ['a,b', '1', '2']),
+            ('t=1,2&t=%2C', False, ['1', '2', ',']),
+            # Blank repeated values: dropped when keep_blank=False
+            ('t=1,2&t=', False, ['1', '2']),
+            ('t=1,2&t=&t=3', False, ['1', '2', '3']),
+            ('t=&t=1,2', False, ['1', '2']),
+            # Blank repeated values: kept when keep_blank=True
+            ('t=1,2&t=', True, ['1', '2', '']),
+            ('t=1,2&t=&t=3', True, ['1', '2', '', '3']),
+            # Empty CSV segments filtered when keep_blank=False
+            ('t=1,2&t=,', False, ['1', '2']),
+            ('t=1,2&t=,,', False, ['1', '2']),
+            ('t=1,&t=2', False, ['1', '2']),
+            # All three phenomena at once
+            (
+                't=1,2&t=&t=a%2Cb&t=3,,4',
+                False,
+                ['1', '2', 'a,b', '3', '4'],
+            ),
+            (
+                't=1,2&t=&t=a%2Cb&t=3,,4',
+                True,
+                ['1', '2', '', 'a,b', '3', '', '4'],
+            ),
+        ],
+    )
+    def test_auto_parse_qs_csv_encoded_commas_blank_stability(
+        self,
+        simulate_request,
+        client,
+        resource,
+        qs,
+        keep_blank,
+        expected,
+    ):
+        client.app.add_route('/', resource)
+        client.app.req_options.auto_parse_qs_csv = True
+        client.app.req_options.keep_blank_qs_values = keep_blank
+
+        simulate_request(client=client, path='/', query_string=qs)
+
+        req = resource.captured_req
+        assert req.params['t'] == expected
+        assert req.get_param_as_list('t') == expected
+
     def test_option_auto_parse_qs_csv_complex_false(
         self, simulate_request, client, resource
     ):

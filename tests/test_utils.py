@@ -491,6 +491,70 @@ class TestFalconUtils:
     def test_parse_query_string_edge_cases(self, query_string, keep_blank, expected):
         assert uri.parse_query_string(query_string, keep_blank=keep_blank) == (expected)
 
+    # NOTE(vytas): Regression tests for keep_blank consistency when csv=True.
+    #   Repeated params, empty CSV segments, and %2C-encoded commas must
+    #   produce stable results regardless of field ordering.
+    @pytest.mark.parametrize(
+        'query_string,keep_blank,expected',
+        [
+            # -- keep_blank=False: blank repeated values must be skipped --
+            ('t=1,2&t=', False, {'t': ['1', '2']}),
+            ('t=1,2&t=&t=3', False, {'t': ['1', '2', '3']}),
+            ('t=1&t=&t=2,3', False, {'t': ['1', '2', '3']}),
+            # -- keep_blank=True: blank repeated values must be retained --
+            ('t=1,2&t=', True, {'t': ['1', '2', '']}),
+            ('t=1,2&t=&t=3', True, {'t': ['1', '2', '', '3']}),
+            # -- CSV segments that become fully empty after filtering --
+            # NOTE: when all CSV elements are blank and keep_blank=False,
+            # additional_values is empty and the old scalar is left as-is.
+            ('t=1&t=,', False, {'t': '1'}),
+            ('t=1,2&t=,', False, {'t': ['1', '2']}),
+            ('t=1,2&t=,,', False, {'t': ['1', '2']}),
+            ('t=1,&t=2', False, {'t': ['1', '2']}),
+            ('t=1,&t=,', False, {'t': ['1']}),
+            # -- %2C-encoded commas stay as field content, never split --
+            ('t=a%2Cb', False, {'t': 'a,b'}),
+            ('t=1,2&t=a%2Cb', False, {'t': ['1', '2', 'a,b']}),
+            ('t=a%2Cb&t=1,2', False, {'t': ['a,b', '1', '2']}),
+            ('t=1,2&t=%2C', False, {'t': ['1', '2', ',']}),
+            (
+                't=1,2&t=a%2Cb&t=3,,4',
+                False,
+                {'t': ['1', '2', 'a,b', '3', '4']},
+            ),
+            # -- Mixed scenario: all three phenomena at once --
+            (
+                't=1,2&t=&t=a%2Cb&t=3',
+                False,
+                {'t': ['1', '2', 'a,b', '3']},
+            ),
+            (
+                't=1,2&t=&t=a%2Cb&t=3',
+                True,
+                {'t': ['1', '2', '', 'a,b', '3']},
+            ),
+            # -- Ordering must not affect result structure --
+            ('t=&t=1,2', False, {'t': ['1', '2']}),
+            ('t=1,2&t=', False, {'t': ['1', '2']}),
+            ('t=,&t=1,2', False, {'t': ['1', '2']}),
+            ('t=1,2&t=,', False, {'t': ['1', '2']}),
+            # -- keep_blank=True: empty segments and values retained --
+            ('t=1,&t=2', True, {'t': ['1', '', '2']}),
+            ('t=,1&t=2', True, {'t': ['', '1', '2']}),
+            ('t=1,2&t=,', True, {'t': ['1', '2', '', '']}),
+            ('t=1,2&t=,,', True, {'t': ['1', '2', '', '', '']}),
+            ('t=1,&t=,', True, {'t': ['1', '', '', '']}),
+            ('t=,&t=1,2', True, {'t': ['', '', '1', '2']}),
+        ],
+    )
+    def test_parse_query_string_csv_keep_blank_consistency(
+        self, query_string, keep_blank, expected
+    ):
+        assert (
+            uri.parse_query_string(query_string, keep_blank=keep_blank, csv=True)
+            == expected
+        )
+
     def test_parse_host(self):
         assert uri.parse_host('::1') == ('::1', None)
         assert uri.parse_host('2001:ODB8:AC10:FE01::') == (
