@@ -454,7 +454,7 @@ func (rm *RecordManager) AverageContainerStats(db dbx.Builder, records RecordIds
 		db.NewQuery("SELECT stats FROM container_stats WHERE id = {:id}").Bind(params).One(&row)
 		var cs []container.Stats
 		if err := json.Unmarshal(row.Stats, &cs); err != nil {
-			return []container.Stats{}
+			continue
 		}
 		allStats = append(allStats, cs)
 	}
