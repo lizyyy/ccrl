@@ -1,6 +1,8 @@
 package file_test
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"testing"
 
@@ -15,6 +17,21 @@ import (
 	ms "github.com/fastschema/fastschema/services/file"
 	"github.com/stretchr/testify/assert"
 )
+
+// failingDisk wraps a real fs.Disk and can be toggled to fail on Delete.
+// This is used to verify that the service preserves DB records when the
+// underlying storage operation fails.
+type failingDisk struct {
+	fs.Disk
+	failDelete bool
+}
+
+func (d *failingDisk) Delete(c context.Context, filepath string) error {
+	if d.failDelete {
+		return fmt.Errorf("disk I/O error: simulated failure")
+	}
+	return d.Disk.Delete(c, filepath)
+}
 
 type testApp struct {
 	sb    *schema.Builder
