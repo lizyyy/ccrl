@@ -152,17 +152,60 @@ The build process may be configured through the following environment variables:
 
 #### Applying Patches
 
-Both `rbenv install` and `ruby-build` commands support the `-p/--patch` flag to apply a patch to the Ruby source code before building. Patches are read from standard input:
+Both `rbenv install` and `ruby-build` commands support the `-p/--patch` flag to apply a patch to the Ruby source code before building. Patches are read from standard input and are applied after the source is extracted but before `./configure` runs.
+
+> [!NOTE]
+> Patches are only applied to the Ruby source itself, not to any vendored dependencies (such as OpenSSL) that ruby-build may compile as part of the installation.
+
+##### Strip level auto-detection
+
+ruby-build automatically detects the correct `patch` strip level based on the patch content:
+
+- If the patch contains `--- a/` lines (the format produced by `git diff` and `diff` with `a/`…`b/` paths), it applies with `-p1`.
+- Otherwise, it applies with `-p0` (traditional `diff` output where paths have no prefix).
+
+You do not need to specify the strip level yourself.
+
+##### Examples with `rbenv install`
 
 ```sh
-# applying a single patch
-$ rbenv install --patch 1.9.3-p429 < /path/to/ruby.patch
+# applying a single patch from a file
+$ rbenv install --patch 3.3.0 < /path/to/ruby.patch
 
-# applying a patch from HTTP
-$ rbenv install --patch 1.9.3-p429 < <(curl -sSL http://git.io/ruby.patch)
+# applying a patch from a URL
+$ rbenv install --patch 3.3.0 < <(curl -sSL https://example.com/ruby.patch)
 
-# applying multiple patches
-$ cat fix1.patch fix2.patch | rbenv install --patch 1.9.3-p429
+# applying multiple patches (concatenated via stdin)
+$ cat fix1.patch fix2.patch | rbenv install --patch 3.3.0
+```
+
+##### Examples with `ruby-build` (standalone)
+
+```sh
+# applying a patch from a file
+$ ruby-build --patch 3.3.0 ~/.rubies/ruby-3.3.0 < /path/to/ruby.patch
+
+# applying a patch inline via a heredoc
+$ ruby-build --patch 3.3.0 ~/.rubies/ruby-3.3.0 <<'PATCH'
+--- a/file.c
++++ b/file.c
+@@ -1,3 +1,3 @@
+-old line
++new line
+PATCH
+```
+
+##### Using a `git diff` as a patch
+
+Patches produced by `git diff` or `git format-patch` work directly. The `--- a/` prefix is detected and the strip level is set to `-p1` automatically:
+
+```sh
+# generate a patch from a Git repository and apply it
+$ git -C /path/to/ruby-src diff HEAD~1 > /tmp/my-fix.patch
+$ rbenv install --patch 3.3.0 < /tmp/my-fix.patch
+
+# or pipe it directly
+$ git -C /path/to/ruby-src diff HEAD~1 | rbenv install --patch 3.3.0
 ```
 
 #### Checksum Verification
