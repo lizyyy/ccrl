@@ -37,6 +37,9 @@ func extractTarGz(srcPath, destDir string) error {
 
 	tr := tar.NewReader(gz)
 
+	// normalize dest path for path traversal check (same as extractZip)
+	cleanDest := filepath.Clean(destDir) + string(os.PathSeparator)
+
 	for {
 		header, err := tr.Next()
 		if err == io.EOF {
@@ -46,18 +49,30 @@ func extractTarGz(srcPath, destDir string) error {
 			return err
 		}
 
+		target := filepath.Join(destDir, header.Name)
+
+		// check for path traversal (Tar Slip)
+		if !strings.HasPrefix(target, cleanDest) {
+			return fmt.Errorf("invalid file path: %s", target)
+		}
+
 		if header.Typeflag == tar.TypeDir {
-			if err := os.MkdirAll(filepath.Join(destDir, header.Name), 0755); err != nil {
+			if err := os.MkdirAll(target, os.FileMode(header.Mode)); err != nil {
 				return err
 			}
 			continue
 		}
 
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(destDir, header.Name)), 0755); err != nil {
+		// only extract regular files
+		if header.Typeflag != tar.TypeReg {
+			continue
+		}
+
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 			return err
 		}
 
-		outFile, err := os.Create(filepath.Join(destDir, header.Name))
+		outFile, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, os.FileMode(header.Mode))
 		if err != nil {
 			return err
 		}
@@ -67,6 +82,12 @@ func extractTarGz(srcPath, destDir string) error {
 			return err
 		}
 		outFile.Close()
+
+		// Chmod after close to override umask and preserve the exact
+		// permissions stored in the tar header (e.g. executable bit).
+		if err := os.Chmod(target, os.FileMode(header.Mode)); err != nil {
+			return err
+		}
 	}
 
 	return nil
