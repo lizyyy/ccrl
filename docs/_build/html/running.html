@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+
+<html lang="en" data-content_root="./">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Running Supervisor &#8212; Supervisor 4.4.0.dev0 documentation</title>
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=03e43079" />
+    <link rel="stylesheet" type="text/css" href="_static/repoze.css?v=c62951af" />
+    <script src="_static/documentation_options.js?v=87216af9"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Configuration File" href="configuration.html" />
+    <link rel="prev" title="Installing" href="installing.html" />
+   
+  <link rel="stylesheet" href="_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <section id="running-supervisor">
+<span id="running"></span><h1>Running Supervisor<a class="headerlink" href="#running-supervisor" title="Link to this heading">¶</a></h1>
+<p>This section makes reference to a <span class="target" id="index-0"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">BINDIR</span></code> when explaining how
+to run the <strong class="command">supervisord</strong> and <strong class="command">supervisorctl</strong>
+commands.  This is the “bindir” directory that your Python
+installation has been configured with.  For example, for an
+installation of Python installed via <code class="docutils literal notranslate"><span class="pre">./configure</span>
+<span class="pre">--prefix=/usr/local/py;</span> <span class="pre">make;</span> <span class="pre">make</span> <span class="pre">install</span></code>, <span class="target" id="index-1"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">BINDIR</span></code> would
+be <code class="file docutils literal notranslate"><span class="pre">/usr/local/py/bin</span></code>. Python interpreters on different
+platforms use a different <span class="target" id="index-2"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">BINDIR</span></code>.  Look at the output of
+<code class="docutils literal notranslate"><span class="pre">setup.py</span> <span class="pre">install</span></code> if you can’t figure out where yours is.</p>
+<section id="adding-a-program">
+<h2>Adding a Program<a class="headerlink" href="#adding-a-program" title="Link to this heading">¶</a></h2>
+<p>Before <strong class="program">supervisord</strong> will do anything useful for you, you’ll
+need to add at least one <code class="docutils literal notranslate"><span class="pre">program</span></code> section to its configuration.
+The <code class="docutils literal notranslate"><span class="pre">program</span></code> section will define a program that is run and managed
+when you invoke the <strong class="command">supervisord</strong> command.  To add a program,
+you’ll need to edit the <code class="file docutils literal notranslate"><span class="pre">supervisord.conf</span></code> file.</p>
+<p>One of the simplest possible programs to run is the UNIX
+<strong class="program">cat</strong> program.  A <code class="docutils literal notranslate"><span class="pre">program</span></code> section that will run <code class="docutils literal notranslate"><span class="pre">cat</span></code>
+when the <strong class="program">supervisord</strong> process starts up is shown below.</p>
+<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[program:foo]</span>
+<span class="na">command</span><span class="o">=</span><span class="s">/bin/cat</span>
+</pre></div>
+</div>
+<p>This stanza may be cut and pasted into the <code class="file docutils literal notranslate"><span class="pre">supervisord.conf</span></code>
+file.  This is the simplest possible program configuration, because it
+only names a command.  Program configuration sections have many other
+configuration options which aren’t shown here.  See
+<a class="reference internal" href="configuration.html#programx-section"><span class="std std-ref">[program:x] Section Settings</span></a> for more information.</p>
+</section>
+<section id="running-supervisord">
+<h2>Running <strong class="program">supervisord</strong><a class="headerlink" href="#running-supervisord" title="Link to this heading">¶</a></h2>
+<p>To start <strong class="program">supervisord</strong>, run <code class="file docutils literal notranslate"><span class="pre">$BINDIR/supervisord</span></code>.  The
+resulting process will daemonize itself and detach from the terminal.
+It keeps an operations log at <code class="file docutils literal notranslate"><span class="pre">$CWD/supervisor.log</span></code> by default.</p>
+<p>You may start the <strong class="command">supervisord</strong> executable in the foreground
+by passing the <code class="docutils literal notranslate"><span class="pre">-n</span></code> flag on its command line.  This is useful to
+debug startup problems.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>When <strong class="program">supervisord</strong> starts up, it will search for its
+configuration file in default locations <em>including the current working
+directory</em>.  If you are security-conscious you will probably want to
+specify a “-c” argument after the <strong class="program">supervisord</strong> command
+specifying an absolute path to a configuration file to ensure that someone
+doesn’t trick you into running supervisor from within a directory that
+contains a rogue <code class="docutils literal notranslate"><span class="pre">supervisord.conf</span></code> file.  A warning is emitted when
+supervisor is started as root without this <code class="docutils literal notranslate"><span class="pre">-c</span></code> argument.</p>
+</div>
+<p>To change the set of programs controlled by <strong class="program">supervisord</strong>,
+edit the <code class="file docutils literal notranslate"><span class="pre">supervisord.conf</span></code> file and <code class="docutils literal notranslate"><span class="pre">kill</span> <span class="pre">-HUP</span></code> or otherwise
+restart the <strong class="program">supervisord</strong> process.  This file has several
+example program definitions.</p>
+<p>The <strong class="command">supervisord</strong> command accepts a number of command-line
+options.  Each of these command line options overrides any equivalent
+value in the configuration file.</p>
+<section id="supervisord-command-line-options">
+<h3><strong class="command">supervisord</strong> Command-Line Options<a class="headerlink" href="#supervisord-command-line-options" title="Link to this heading">¶</a></h3>
+<dl class="option-list">
+<dt><kbd><span class="option">-c <var>FILE</var></span>, <span class="option">--configuration=<var>FILE</var></span></kbd></dt>
+<dd><p>The path to a <strong class="program">supervisord</strong> configuration file.</p>
+</dd>
+<dt><kbd><span class="option">-n</span>, <span class="option">--nodaemon</span></kbd></dt>
+<dd><p>Run <strong class="program">supervisord</strong> in the foreground.</p>
+</dd>
+<dt><kbd><span class="option">-s</span>, <span class="option">--silent</span></kbd></dt>
+<dd><p>No output directed to stdout.</p>
+</dd>
+<dt><kbd><span class="option">-h</span>, <span class="option">--help</span></kbd></dt>
+<dd><p>Show <strong class="command">supervisord</strong> command help.</p>
+</dd>
+<dt><kbd><span class="option">-u <var>USER</var></span>, <span class="option">--user=<var>USER</var></span></kbd></dt>
+<dd><p>UNIX username or numeric user id.  If <strong class="program">supervisord</strong> is
+started as the root user, setuid to this user as soon as possible
+during startup.</p>
+</dd>
+<dt><kbd><span class="option">-m <var>OCTAL</var></span>, <span class="option">--umask=<var>OCTAL</var></span></kbd></dt>
+<dd><p>Octal number (e.g. 022) representing the <a class="reference internal" href="glossary.html#term-umask"><span class="xref std std-term">umask</span></a> that should
+be used by <strong class="program">supervisord</strong> after it starts.</p>
+</dd>
+<dt><kbd><span class="option">-d <var>PATH</var></span>, <span class="option">--directory=<var>PATH</var></span></kbd></dt>
+<dd><p>When supervisord is run as a daemon, cd to this directory before
+daemonizing.</p>
+</dd>
+<dt><kbd><span class="option">-l <var>FILE</var></span>, <span class="option">--logfile=<var>FILE</var></span></kbd></dt>
+<dd><p>Filename path to use as the supervisord activity log.</p>
+</dd>
+<dt><kbd><span class="option">-y <var>BYTES</var></span>, <span class="option">--logfile_maxbytes=<var>BYTES</var></span></kbd></dt>
+<dd><p>Max size of the supervisord activity log file before a rotation
+occurs.  The value is suffix-multiplied, e.g “1” is one byte, “1MB”
+is 1 megabyte, “1GB” is 1 gigabyte.</p>
+</dd>
+<dt><kbd><span class="option">-z <var>NUM</var></span>, <span class="option">--logfile_backups=<var>NUM</var></span></kbd></dt>
+<dd><p>Number of backup copies of the supervisord activity log to keep
+around.  Each logfile will be of size <code class="docutils literal notranslate"><span class="pre">logfile_maxbytes</span></code>.</p>
+</dd>
+<dt><kbd><span class="option">-e <var>LEVEL</var></span>, <span class="option">--loglevel=<var>LEVEL</var></span></kbd></dt>
+<dd><p>The logging level at which supervisor should write to the activity
+log.  Valid levels are <code class="docutils literal notranslate"><span class="pre">trace</span></code>, <code class="docutils literal notranslate"><span class="pre">debug</span></code>, <code class="docutils literal notranslate"><span class="pre">info</span></code>, <code class="docutils literal notranslate"><span class="pre">warn</span></code>,
+<code class="docutils literal notranslate"><span class="pre">error</span></code>, and <code class="docutils literal notranslate"><span class="pre">critical</span></code>.</p>
+</dd>
+<dt><kbd><span class="option">-j <var>FILE</var></span>, <span class="option">--pidfile=<var>FILE</var></span></kbd></dt>
+<dd><p>The filename to which supervisord should write its pid file.</p>
+</dd>
+<dt><kbd><span class="option">-i <var>STRING</var></span>, <span class="option">--identifier=<var>STRING</var></span></kbd></dt>
+<dd><p>Arbitrary string identifier exposed by various client UIs for this
+instance of supervisor.</p>
+</dd>
+<dt><kbd><span class="option">-q <var>PATH</var></span>, <span class="option">--childlogdir=<var>PATH</var></span></kbd></dt>
+<dd><p>A path to a directory (it must already exist) where supervisor will
+write its <code class="docutils literal notranslate"><span class="pre">AUTO</span></code> -mode child process logs.</p>
+</dd>
+<dt><kbd><span class="option">-k</span>, <span class="option">--nocleanup</span></kbd></dt>
+<dd><p>Prevent <strong class="program">supervisord</strong> from performing cleanup (removal of
+old <code class="docutils literal notranslate"><span class="pre">AUTO</span></code> process log files) at startup.</p>
+</dd>
+<dt><kbd><span class="option">-a <var>NUM</var></span>, <span class="option">--minfds=<var>NUM</var></span></kbd></dt>
+<dd><p>The minimum number of file descriptors that must be available to
+the supervisord process before it will start successfully.</p>
+</dd>
+<dt><kbd><span class="option">-t</span>, <span class="option">--strip_ansi</span></kbd></dt>
+<dd><p>Strip ANSI escape sequences from all child log process.</p>
+</dd>
+<dt><kbd><span class="option">-v</span>, <span class="option">--version</span></kbd></dt>
+<dd><p>Print the supervisord version number out to stdout and exit.</p>
+</dd>
+<dt><kbd><span class="option">--profile_options=<var>LIST</var></span></kbd></dt>
+<dd><p>Comma-separated options list for profiling.  Causes
+<strong class="program">supervisord</strong> to run under a profiler, and output results
+based on the options, which is a comma-separated list of the
+following: <code class="docutils literal notranslate"><span class="pre">cumulative</span></code>, <code class="docutils literal notranslate"><span class="pre">calls</span></code>, <code class="docutils literal notranslate"><span class="pre">callers</span></code>.
+E.g. <code class="docutils literal notranslate"><span class="pre">cumulative,callers</span></code>.</p>
+</dd>
+<dt><kbd><span class="option">--minprocs=<var>NUM</var></span></kbd></dt>
+<dd><p>The minimum number of OS process slots that must be available to
+the supervisord process before it will start successfully.</p>
+</dd>
+</dl>
+</section>
+</section>
+<section id="running-supervisorctl">
+<h2>Running <strong class="program">supervisorctl</strong><a class="headerlink" href="#running-supervisorctl" title="Link to this heading">¶</a></h2>
+<p>To start <strong class="program">supervisorctl</strong>, run <code class="docutils literal notranslate"><span class="pre">$BINDIR/supervisorctl</span></code>.  A
+shell will be presented that will allow you to control the processes
+that are currently managed by <strong class="program">supervisord</strong>.  Type “help” at
+the prompt to get information about the supported commands.</p>
+<p>The <strong class="command">supervisorctl</strong> executable may be invoked with “one time”
+commands when invoked with arguments from a command line.  An example:
+<code class="docutils literal notranslate"><span class="pre">supervisorctl</span> <span class="pre">stop</span> <span class="pre">all</span></code>.  If arguments are present on the
+command-line, it will prevent the interactive shell from being
+invoked.  Instead, the command will be executed and <code class="docutils literal notranslate"><span class="pre">supervisorctl</span></code>
+will exit with a code of 0 for success or running and non-zero for
+error. An example: <code class="docutils literal notranslate"><span class="pre">supervisorctl</span> <span class="pre">status</span> <span class="pre">all</span></code> would return non-zero
+if any single process was not running.</p>
+<p>If <strong class="command">supervisorctl</strong> is invoked in interactive mode against a
+<strong class="program">supervisord</strong> that requires authentication, you will be asked
+for authentication credentials.</p>
+<section id="supervisorctl-command-line-options">
+<h3><strong class="command">supervisorctl</strong> Command-Line Options<a class="headerlink" href="#supervisorctl-command-line-options" title="Link to this heading">¶</a></h3>
+<dl class="option-list">
+<dt><kbd><span class="option">-c</span>, <span class="option">--configuration</span></kbd></dt>
+<dd><p>Configuration file path (default /etc/supervisord.conf)</p>
+</dd>
+<dt><kbd><span class="option">-h</span>, <span class="option">--help</span></kbd></dt>
+<dd><p>Print usage message and exit</p>
+</dd>
+<dt><kbd><span class="option">-i</span>, <span class="option">--interactive</span></kbd></dt>
+<dd><p>Start an interactive shell after executing commands</p>
+</dd>
+<dt><kbd><span class="option">-s</span>, <span class="option">--serverurl <var>URL</var></span></kbd></dt>
+<dd><p>URL on which supervisord server is listening (default “<a class="reference external" href="http://localhost:9001">http://localhost:9001</a>”).</p>
+</dd>
+<dt><kbd><span class="option">-u</span>, <span class="option">--username</span></kbd></dt>
+<dd><p>Username to use for authentication with server</p>
+</dd>
+<dt><kbd><span class="option">-p</span>, <span class="option">--password</span></kbd></dt>
+<dd><p>Password to use for authentication with server</p>
+</dd>
+<dt><kbd><span class="option">-r</span>, <span class="option">--history-file</span></kbd></dt>
+<dd><p>Keep a readline history (if readline is available)</p>
+</dd>
+</dl>
+<p><cite>action [arguments]</cite></p>
+<p>Actions are commands like “tail” or “stop”.  If -i is specified or no action is
+specified on the command line, a “shell” interpreting actions typed
+interactively is started.  Use the action “help” to find out about available
+actions.</p>
+</section>
+<section id="supervisorctl-actions">
+<h3><strong class="command">supervisorctl</strong> Actions<a class="headerlink" href="#supervisorctl-actions" title="Link to this heading">¶</a></h3>
+<p>help</p>
+<blockquote>
+<div><p>Print a list of available actions</p>
+</div></blockquote>
+<p>help &lt;action&gt;</p>
+<blockquote>
+<div><p>Print help for &lt;action&gt;</p>
+</div></blockquote>
+<p>add &lt;name&gt; […]</p>
+<blockquote>
+<div><p>Activates any updates in config for process/group</p>
+</div></blockquote>
+<p>remove &lt;name&gt; […]</p>
+<blockquote>
+<div><p>Removes process/group from active config</p>
+</div></blockquote>
+<p>update</p>
+<blockquote>
+<div><p>Reload config and add/remove as necessary, and will restart affected programs</p>
+</div></blockquote>
+<p>update all</p>
+<blockquote>
+<div><p>Reload config and add/remove as necessary, and will restart affected programs</p>
+</div></blockquote>
+<p>update &lt;gname&gt; […]</p>
+<blockquote>
+<div><p>Update specific groups, and will restart affected programs</p>
+</div></blockquote>
+<p>clear &lt;name&gt;</p>
+<blockquote>
+<div><p>Clear a process’ log files.</p>
+</div></blockquote>
+<p>clear &lt;name&gt; &lt;name&gt;</p>
+<blockquote>
+<div><p>Clear multiple process’ log files</p>
+</div></blockquote>
+<p>clear all</p>
+<blockquote>
+<div><p>Clear all process’ log files</p>
+</div></blockquote>
+<p>fg &lt;process&gt;</p>
+<blockquote>
+<div><p>Connect to a process in foreground mode
+Press Ctrl+C to exit foreground</p>
+</div></blockquote>
+<p>pid</p>
+<blockquote>
+<div><p>Get the PID of supervisord.</p>
+</div></blockquote>
+<p>pid &lt;name&gt;</p>
+<blockquote>
+<div><p>Get the PID of a single child process by name.</p>
+</div></blockquote>
+<p>pid all</p>
+<blockquote>
+<div><p>Get the PID of every child process, one per line.</p>
+</div></blockquote>
+<p>reload</p>
+<blockquote>
+<div><p>Restarts the remote supervisord</p>
+</div></blockquote>
+<p>reread</p>
+<blockquote>
+<div><p>Reload the daemon’s configuration files, without add/remove (no restarts)</p>
+</div></blockquote>
+<p>restart &lt;name&gt;</p>
+<blockquote>
+<div><p>Restart a process
+Note: restart does not reread config files. For that, see reread and update.</p>
+</div></blockquote>
+<p>restart &lt;gname&gt;:*</p>
+<blockquote>
+<div><p>Restart all processes in a group
+Note: restart does not reread config files. For that, see reread and update.</p>
+</div></blockquote>
+<p>restart &lt;name&gt; &lt;name&gt;</p>
+<blockquote>
+<div><p>Restart multiple processes or groups
+Note: restart does not reread config files. For that, see reread and update.</p>
+</div></blockquote>
+<p>restart all</p>
+<blockquote>
+<div><p>Restart all processes
+Note: restart does not reread config files. For that, see reread and update.</p>
+</div></blockquote>
+<p>signal</p>
+<blockquote>
+<div><p>No help on signal</p>
+</div></blockquote>
+<p>start &lt;name&gt;</p>
+<blockquote>
+<div><p>Start a process</p>
+</div></blockquote>
+<p>start &lt;gname&gt;:*</p>
+<blockquote>
+<div><p>Start all processes in a group</p>
+</div></blockquote>
+<p>start &lt;name&gt; &lt;name&gt;</p>
+<blockquote>
+<div><p>Start multiple processes or groups</p>
+</div></blockquote>
+<p>start all</p>
+<blockquote>
+<div><p>Start all processes</p>
+</div></blockquote>
+<p>status</p>
+<blockquote>
+<div><p>Get all process status info.</p>
+</div></blockquote>
+<p>status &lt;name&gt;</p>
+<blockquote>
+<div><p>Get status on a single process by name.</p>
+</div></blockquote>
+<p>status &lt;name&gt; &lt;name&gt;</p>
+<blockquote>
+<div><p>Get status on multiple named processes.</p>
+</div></blockquote>
+<p>stop &lt;name&gt;</p>
+<blockquote>
+<div><p>Stop a process</p>
+</div></blockquote>
+<p>stop &lt;gname&gt;:*</p>
+<blockquote>
+<div><p>Stop all processes in a group</p>
+</div></blockquote>
+<p>stop &lt;name&gt; &lt;name&gt;</p>
+<blockquote>
+<div><p>Stop multiple processes or groups</p>
+</div></blockquote>
+<p>stop all</p>
+<blockquote>
+<div><p>Stop all processes</p>
+</div></blockquote>
+<p>tail [-f] &lt;name&gt; [stdout|stderr] (default stdout)</p>
+<blockquote>
+<div><p>Output the last part of process logs
+Ex:
+tail -f &lt;name&gt;               Continuous tail of named process stdout Ctrl-C to exit.
+tail -100 &lt;name&gt;     last 100 <em>bytes</em> of process stdout
+tail &lt;name&gt; stderr   last 1600 <em>bytes</em> of process stderr</p>
+</div></blockquote>
+</section>
+</section>
+<section id="signals">
+<h2>Signals<a class="headerlink" href="#signals" title="Link to this heading">¶</a></h2>
+<p>The <strong class="program">supervisord</strong> program may be sent signals which cause it
+to perform certain actions while it’s running.</p>
+<p>You can send any of these signals to the single <strong class="program">supervisord</strong>
+process id.  This process id can be found in the file represented by
+the <code class="docutils literal notranslate"><span class="pre">pidfile</span></code> parameter in the <code class="docutils literal notranslate"><span class="pre">[supervisord]</span></code> section of the
+configuration file (by default it’s <code class="file docutils literal notranslate"><span class="pre">$CWD/supervisord.pid</span></code>).</p>
+<section id="signal-handlers">
+<h3>Signal Handlers<a class="headerlink" href="#signal-handlers" title="Link to this heading">¶</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">SIGTERM</span></code></p>
+<blockquote>
+<div><p><strong class="program">supervisord</strong> and all its subprocesses will shut down.
+This may take several seconds.</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">SIGINT</span></code></p>
+<blockquote>
+<div><p><strong class="program">supervisord</strong> and all its subprocesses will shut down.
+This may take several seconds.</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">SIGQUIT</span></code></p>
+<blockquote>
+<div><p><strong class="program">supervisord</strong> and all its subprocesses will shut down.
+This may take several seconds.</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">SIGHUP</span></code></p>
+<blockquote>
+<div><p><strong class="program">supervisord</strong> will stop all processes, reload the
+configuration from the first config file it finds, and start all
+processes.</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">SIGUSR2</span></code></p>
+<blockquote>
+<div><p><strong class="program">supervisord</strong> will close and reopen the main activity log
+and all child log files.</p>
+</div></blockquote>
+</section>
+</section>
+<section id="runtime-security">
+<h2>Runtime Security<a class="headerlink" href="#runtime-security" title="Link to this heading">¶</a></h2>
+<p>The developers have done their best to assure that use of a
+<strong class="program">supervisord</strong> process running as root cannot lead to
+unintended privilege escalation.  But <strong>caveat emptor</strong>.  Supervisor
+is not as paranoid as something like DJ Bernstein’s
+<a class="reference internal" href="glossary.html#term-daemontools"><span class="xref std std-term">daemontools</span></a>, inasmuch as <strong class="program">supervisord</strong> allows for
+arbitrary path specifications in its configuration file to which data
+may be written.  Allowing arbitrary path selections can create
+vulnerabilities from symlink attacks.  Be careful when specifying
+paths in your configuration.  Ensure that the <strong class="program">supervisord</strong>
+configuration file cannot be read from or written to by unprivileged
+users and that all files installed by the supervisor package have
+“sane” file permission protection settings.  Additionally, ensure that
+your <code class="docutils literal notranslate"><span class="pre">PYTHONPATH</span></code> is sane and that all Python standard
+library files have adequate file permission protections.</p>
+</section>
+<section id="running-supervisord-automatically-on-startup">
+<h2>Running <strong class="program">supervisord</strong> automatically on startup<a class="headerlink" href="#running-supervisord-automatically-on-startup" title="Link to this heading">¶</a></h2>
+<p>If you are using a distribution-packaged version of Supervisor, it should
+already be integrated into the service management infrastructure of your
+distribution.</p>
+<p>There are user-contributed scripts for various operating systems at:
+<a class="reference external" href="https://github.com/Supervisor/initscripts">https://github.com/Supervisor/initscripts</a></p>
+<p>There are some answers at Serverfault in case you get stuck:
+<a class="reference external" href="http://serverfault.com/questions/96499/how-to-automatically-start-supervisord-on-linux-ubuntu">How to automatically start supervisord on Linux (Ubuntu)</a></p>
+</section>
+</section>
+
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+            <p class="logo"><a href="index.html">
+              <img class="logo" src="_static/logo_hi.gif" alt="Logo of Supervisor"/>
+            </a></p>
+<h1 class="logo"><a href="index.html">Supervisor</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Go" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navigation</h3>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1"><a class="reference internal" href="installing.html">Installing</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Running Supervisor</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#adding-a-program">Adding a Program</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#running-supervisord">Running <strong class="program">supervisord</strong></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#running-supervisorctl">Running <strong class="program">supervisorctl</strong></a></li>
+<li class="toctree-l2"><a class="reference internal" href="#signals">Signals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#runtime-security">Runtime Security</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#running-supervisord-automatically-on-startup">Running <strong class="program">supervisord</strong> automatically on startup</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration File</a></li>
+<li class="toctree-l1"><a class="reference internal" href="subprocess.html">Subprocesses</a></li>
+<li class="toctree-l1"><a class="reference internal" href="logging.html">Logging</a></li>
+<li class="toctree-l1"><a class="reference internal" href="events.html">Events</a></li>
+<li class="toctree-l1"><a class="reference internal" href="xmlrpc.html">Extending Supervisor’s XML-RPC API</a></li>
+<li class="toctree-l1"><a class="reference internal" href="upgrading.html">Upgrading Supervisor 2 to 3</a></li>
+<li class="toctree-l1"><a class="reference internal" href="faq.html">Frequently Asked Questions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="development.html">Resources and Development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="glossary.html">Glossary</a></li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="api.html">XML-RPC API Documentation</a></li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="plugins.html">Third Party Applications and Libraries</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="index.html">Documentation overview</a><ul>
+      <li>Previous: <a href="installing.html" title="previous chapter">Installing</a></li>
+      <li>Next: <a href="configuration.html" title="next chapter">Configuration File</a></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2004-2026, Agendaless Consulting and Contributors.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.0</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+      |
+      <a href="_sources/running.rst.txt"
+          rel="nofollow">Page source</a>
+    </div>
+
+    
+
+    
+  </body>
+</html>

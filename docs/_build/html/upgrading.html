@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+
+<html lang="en" data-content_root="./">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Upgrading Supervisor 2 to 3 &#8212; Supervisor 4.4.0.dev0 documentation</title>
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=03e43079" />
+    <link rel="stylesheet" type="text/css" href="_static/repoze.css?v=c62951af" />
+    <script src="_static/documentation_options.js?v=87216af9"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Frequently Asked Questions" href="faq.html" />
+    <link rel="prev" title="Extending Supervisor’s XML-RPC API" href="xmlrpc.html" />
+   
+  <link rel="stylesheet" href="_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <section id="upgrading-supervisor-2-to-3">
+<h1>Upgrading Supervisor 2 to 3<a class="headerlink" href="#upgrading-supervisor-2-to-3" title="Link to this heading">¶</a></h1>
+<p>The following is true when upgrading an installation from Supervisor
+2.X to Supervisor 3.X:</p>
+<ol class="arabic">
+<li><p>In <code class="docutils literal notranslate"><span class="pre">[program:x]</span></code> sections, the keys <code class="docutils literal notranslate"><span class="pre">logfile</span></code>,
+<code class="docutils literal notranslate"><span class="pre">logfile_backups</span></code>, <code class="docutils literal notranslate"><span class="pre">logfile_maxbytes</span></code>, <code class="docutils literal notranslate"><span class="pre">log_stderr</span></code> and
+<code class="docutils literal notranslate"><span class="pre">log_stdout</span></code> are no longer valid.  Supervisor2 logged both
+stderr and stdout to a single log file.  Supervisor 3 logs stderr
+and stdout to separate log files.  You’ll need to rename
+<code class="docutils literal notranslate"><span class="pre">logfile</span></code> to <code class="docutils literal notranslate"><span class="pre">stdout_logfile</span></code>, <code class="docutils literal notranslate"><span class="pre">logfile_backups</span></code> to
+<code class="docutils literal notranslate"><span class="pre">stdout_logfile_backups</span></code>, and <code class="docutils literal notranslate"><span class="pre">logfile_maxbytes</span></code> to
+<code class="docutils literal notranslate"><span class="pre">stdout_logfile_maxbytes</span></code> at the very least to preserve your
+configuration.  If you created program sections where
+<code class="docutils literal notranslate"><span class="pre">log_stderr</span></code> was true, to preserve the behavior of sending
+stderr output to the stdout log, use the <code class="docutils literal notranslate"><span class="pre">redirect_stderr</span></code>
+boolean in the program section instead.</p></li>
+<li><p>The supervisor configuration file must include the following
+section verbatim for the XML-RPC interface (and thus the web
+interface and <strong class="program">supervisorctl</strong>) to work properly:</p>
+<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[rpcinterface:supervisor]</span>
+<span class="na">supervisor.rpcinterface_factory</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">supervisor.rpcinterface:make_main_rpcinterface</span>
+</pre></div>
+</div>
+</li>
+<li><p>The semantics of the <code class="docutils literal notranslate"><span class="pre">autorestart</span></code> parameter within
+<code class="docutils literal notranslate"><span class="pre">[program:x]</span></code> sections has changed.  This parameter used to
+accept only <code class="docutils literal notranslate"><span class="pre">true</span></code> or <code class="docutils literal notranslate"><span class="pre">false</span></code>.  It now accepts an additional
+value, <code class="docutils literal notranslate"><span class="pre">unexpected</span></code>, which indicates that the process should
+restart from the <code class="docutils literal notranslate"><span class="pre">EXITED</span></code> state only if its exit code does not
+match any of those represented by the <code class="docutils literal notranslate"><span class="pre">exitcode</span></code> parameter in
+the process’ configuration (implying a process crash).  In
+addition, the default for <code class="docutils literal notranslate"><span class="pre">autorestart</span></code> is now <code class="docutils literal notranslate"><span class="pre">unexpected</span></code>
+(it used to be <code class="docutils literal notranslate"><span class="pre">true</span></code>, which meant restart unconditionally).</p></li>
+<li><p>We now allow <strong class="program">supervisord</strong> to listen on both a UNIX
+domain socket and an inet socket instead of making listening on
+one mutually exclusive with listening on the other.  As a result,
+the options <code class="docutils literal notranslate"><span class="pre">http_port</span></code>, <code class="docutils literal notranslate"><span class="pre">http_username</span></code>, <code class="docutils literal notranslate"><span class="pre">http_password</span></code>,
+<code class="docutils literal notranslate"><span class="pre">sockchmod</span></code> and <code class="docutils literal notranslate"><span class="pre">sockchown</span></code> are no longer part of
+the <code class="docutils literal notranslate"><span class="pre">[supervisord]</span></code> section configuration. These have been
+supplanted by two other sections: <code class="docutils literal notranslate"><span class="pre">[unix_http_server]</span></code> and
+<code class="docutils literal notranslate"><span class="pre">[inet_http_server]</span></code>.  You’ll need to insert one or the other
+(depending on whether you want to listen on a UNIX domain socket
+or a TCP socket respectively) or both into your
+<code class="file docutils literal notranslate"><span class="pre">supervisord.conf</span></code> file.  These sections have their own
+options (where applicable) for <code class="docutils literal notranslate"><span class="pre">port</span></code>, <code class="docutils literal notranslate"><span class="pre">username</span></code>,
+<code class="docutils literal notranslate"><span class="pre">password</span></code>, <code class="docutils literal notranslate"><span class="pre">chmod</span></code>, and <code class="docutils literal notranslate"><span class="pre">chown</span></code>.</p></li>
+<li><p>All supervisord command-line options related to <code class="docutils literal notranslate"><span class="pre">http_port</span></code>,
+<code class="docutils literal notranslate"><span class="pre">http_username</span></code>, <code class="docutils literal notranslate"><span class="pre">http_password</span></code>, <code class="docutils literal notranslate"><span class="pre">sockchmod</span></code> and
+<code class="docutils literal notranslate"><span class="pre">sockchown</span></code> have been removed (see above point for rationale).</p></li>
+<li><p>The option that used to be <code class="docutils literal notranslate"><span class="pre">sockchown</span></code> within the
+<code class="docutils literal notranslate"><span class="pre">[supervisord]</span></code> section (and is now named <code class="docutils literal notranslate"><span class="pre">chown</span></code> within the
+<code class="docutils literal notranslate"><span class="pre">[unix_http_server]</span></code> section) used to accept a dot-separated
+(<code class="docutils literal notranslate"><span class="pre">user.group</span></code>) value.  The separator now must be a
+colon, e.g. <code class="docutils literal notranslate"><span class="pre">user:group</span></code>.  Unices allow for dots in
+usernames, so this change is a bugfix.</p></li>
+</ol>
+</section>
+
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+            <p class="logo"><a href="index.html">
+              <img class="logo" src="_static/logo_hi.gif" alt="Logo of Supervisor"/>
+            </a></p>
+<h1 class="logo"><a href="index.html">Supervisor</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Go" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navigation</h3>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1"><a class="reference internal" href="installing.html">Installing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="running.html">Running Supervisor</a></li>
+<li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration File</a></li>
+<li class="toctree-l1"><a class="reference internal" href="subprocess.html">Subprocesses</a></li>
+<li class="toctree-l1"><a class="reference internal" href="logging.html">Logging</a></li>
+<li class="toctree-l1"><a class="reference internal" href="events.html">Events</a></li>
+<li class="toctree-l1"><a class="reference internal" href="xmlrpc.html">Extending Supervisor’s XML-RPC API</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Upgrading Supervisor 2 to 3</a></li>
+<li class="toctree-l1"><a class="reference internal" href="faq.html">Frequently Asked Questions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="development.html">Resources and Development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="glossary.html">Glossary</a></li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="api.html">XML-RPC API Documentation</a></li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="plugins.html">Third Party Applications and Libraries</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="index.html">Documentation overview</a><ul>
+      <li>Previous: <a href="xmlrpc.html" title="previous chapter">Extending Supervisor’s XML-RPC API</a></li>
+      <li>Next: <a href="faq.html" title="next chapter">Frequently Asked Questions</a></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2004-2026, Agendaless Consulting and Contributors.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.0</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+      |
+      <a href="_sources/upgrading.rst.txt"
+          rel="nofollow">Page source</a>
+    </div>
+
+    
+
+    
+  </body>
+</html>

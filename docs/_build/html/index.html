@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+
+<html lang="en" data-content_root="./">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Supervisor: A Process Control System &#8212; Supervisor 4.4.0.dev0 documentation</title>
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=03e43079" />
+    <link rel="stylesheet" type="text/css" href="_static/repoze.css?v=c62951af" />
+    <script src="_static/documentation_options.js?v=87216af9"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Introduction" href="introduction.html" />
+   
+  <link rel="stylesheet" href="_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <section id="supervisor-a-process-control-system">
+<h1>Supervisor: A Process Control System<a class="headerlink" href="#supervisor-a-process-control-system" title="Link to this heading">¶</a></h1>
+<p>Supervisor is a client/server system that allows its users to monitor
+and control a number of processes on UNIX-like operating systems.</p>
+<p>It shares some of the same goals of programs like <a class="reference internal" href="glossary.html#term-launchd"><span class="xref std std-term">launchd</span></a>,
+<a class="reference internal" href="glossary.html#term-daemontools"><span class="xref std std-term">daemontools</span></a>, and <a class="reference internal" href="glossary.html#term-runit"><span class="xref std std-term">runit</span></a>. Unlike some of these programs,
+it is not meant to be run as a substitute for <code class="docutils literal notranslate"><span class="pre">init</span></code> as “process id
+1”. Instead it is meant to be used to control processes related to a
+project or a customer, and is meant to start like any other program at
+boot time.</p>
+<section id="narrative-documentation">
+<h2>Narrative Documentation<a class="headerlink" href="#narrative-documentation" title="Link to this heading">¶</a></h2>
+<div class="toctree-wrapper compound">
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="introduction.html#overview">Overview</a></li>
+<li class="toctree-l2"><a class="reference internal" href="introduction.html#features">Features</a></li>
+<li class="toctree-l2"><a class="reference internal" href="introduction.html#supervisor-components">Supervisor Components</a></li>
+<li class="toctree-l2"><a class="reference internal" href="introduction.html#platform-requirements">Platform Requirements</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="installing.html">Installing</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="installing.html#installing-to-a-system-with-internet-access">Installing to A System With Internet Access</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installing.html#installing-to-a-system-without-internet-access">Installing To A System Without Internet Access</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installing.html#installing-a-distribution-package">Installing a Distribution Package</a></li>
+<li class="toctree-l2"><a class="reference internal" href="installing.html#creating-a-configuration-file">Creating a Configuration File</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="running.html">Running Supervisor</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="running.html#adding-a-program">Adding a Program</a></li>
+<li class="toctree-l2"><a class="reference internal" href="running.html#running-supervisord">Running <strong class="program">supervisord</strong></a></li>
+<li class="toctree-l2"><a class="reference internal" href="running.html#running-supervisorctl">Running <strong class="program">supervisorctl</strong></a></li>
+<li class="toctree-l2"><a class="reference internal" href="running.html#signals">Signals</a></li>
+<li class="toctree-l2"><a class="reference internal" href="running.html#runtime-security">Runtime Security</a></li>
+<li class="toctree-l2"><a class="reference internal" href="running.html#running-supervisord-automatically-on-startup">Running <strong class="program">supervisord</strong> automatically on startup</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration File</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html#file-format">File Format</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html#unix-http-server-section-settings"><code class="docutils literal notranslate"><span class="pre">[unix_http_server]</span></code> Section Settings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html#inet-http-server-section-settings"><code class="docutils literal notranslate"><span class="pre">[inet_http_server]</span></code> Section Settings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html#supervisord-section-settings"><code class="docutils literal notranslate"><span class="pre">[supervisord]</span></code> Section Settings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html#supervisorctl-section-settings"><code class="docutils literal notranslate"><span class="pre">[supervisorctl]</span></code> Section Settings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html#program-x-section-settings"><code class="docutils literal notranslate"><span class="pre">[program:x]</span></code> Section Settings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html#include-section-settings"><code class="docutils literal notranslate"><span class="pre">[include]</span></code> Section Settings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html#group-x-section-settings"><code class="docutils literal notranslate"><span class="pre">[group:x]</span></code> Section Settings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html#fcgi-program-x-section-settings"><code class="docutils literal notranslate"><span class="pre">[fcgi-program:x]</span></code> Section Settings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html#eventlistener-x-section-settings"><code class="docutils literal notranslate"><span class="pre">[eventlistener:x]</span></code> Section Settings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html#rpcinterface-x-section-settings"><code class="docutils literal notranslate"><span class="pre">[rpcinterface:x]</span></code> Section Settings</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="subprocess.html">Subprocesses</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="subprocess.html#nondaemonizing-of-subprocesses">Nondaemonizing of Subprocesses</a></li>
+<li class="toctree-l2"><a class="reference internal" href="subprocess.html#pidproxy-program"><strong class="program">pidproxy</strong> Program</a></li>
+<li class="toctree-l2"><a class="reference internal" href="subprocess.html#subprocess-environment">Subprocess Environment</a></li>
+<li class="toctree-l2"><a class="reference internal" href="subprocess.html#process-states">Process States</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="logging.html">Logging</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="logging.html#activity-log">Activity Log</a></li>
+<li class="toctree-l2"><a class="reference internal" href="logging.html#child-process-logs">Child Process Logs</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="events.html">Events</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="events.html#event-listeners-and-event-notifications">Event Listeners and Event Notifications</a></li>
+<li class="toctree-l2"><a class="reference internal" href="events.html#event-types">Event Types</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="xmlrpc.html">Extending Supervisor’s XML-RPC API</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="xmlrpc.html#configuring-xml-rpc-interface-factories">Configuring XML-RPC Interface Factories</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="upgrading.html">Upgrading Supervisor 2 to 3</a></li>
+<li class="toctree-l1"><a class="reference internal" href="faq.html">Frequently Asked Questions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="development.html">Resources and Development</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="development.html#bug-tracker">Bug Tracker</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development.html#version-control-repository">Version Control Repository</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development.html#contributing">Contributing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="development.html#author-information">Author Information</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="glossary.html">Glossary</a></li>
+</ul>
+</div>
+</section>
+<section id="api-documentation">
+<h2>API Documentation<a class="headerlink" href="#api-documentation" title="Link to this heading">¶</a></h2>
+<div class="toctree-wrapper compound">
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="api.html">XML-RPC API Documentation</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="api.html#status-and-control">Status and Control</a></li>
+<li class="toctree-l2"><a class="reference internal" href="api.html#process-control">Process Control</a></li>
+<li class="toctree-l2"><a class="reference internal" href="api.html#process-logging">Process Logging</a></li>
+<li class="toctree-l2"><a class="reference internal" href="api.html#system-methods">System Methods</a></li>
+</ul>
+</li>
+</ul>
+</div>
+</section>
+<section id="plugins">
+<h2>Plugins<a class="headerlink" href="#plugins" title="Link to this heading">¶</a></h2>
+<div class="toctree-wrapper compound">
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="plugins.html">Third Party Applications and Libraries</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="plugins.html#dashboards-and-tools-for-multiple-supervisor-instances">Dashboards and Tools for Multiple Supervisor Instances</a></li>
+<li class="toctree-l2"><a class="reference internal" href="plugins.html#third-party-plugins-and-libraries-for-supervisor">Third Party Plugins and Libraries for Supervisor</a></li>
+<li class="toctree-l2"><a class="reference internal" href="plugins.html#libraries-that-integrate-third-party-applications-with-supervisor">Libraries that integrate Third Party Applications with Supervisor</a></li>
+</ul>
+</li>
+</ul>
+</div>
+</section>
+<section id="indices-and-tables">
+<h2>Indices and tables<a class="headerlink" href="#indices-and-tables" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><a class="reference internal" href="genindex.html"><span class="std std-ref">Index</span></a></p></li>
+<li><p><a class="reference internal" href="py-modindex.html"><span class="std std-ref">Module Index</span></a></p></li>
+<li><p><a class="reference internal" href="search.html"><span class="std std-ref">Search Page</span></a></p></li>
+</ul>
+</section>
+</section>
+
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+            <p class="logo"><a href="#">
+              <img class="logo" src="_static/logo_hi.gif" alt="Logo of Supervisor"/>
+            </a></p>
+<h1 class="logo"><a href="#">Supervisor</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Go" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navigation</h3>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1"><a class="reference internal" href="installing.html">Installing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="running.html">Running Supervisor</a></li>
+<li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration File</a></li>
+<li class="toctree-l1"><a class="reference internal" href="subprocess.html">Subprocesses</a></li>
+<li class="toctree-l1"><a class="reference internal" href="logging.html">Logging</a></li>
+<li class="toctree-l1"><a class="reference internal" href="events.html">Events</a></li>
+<li class="toctree-l1"><a class="reference internal" href="xmlrpc.html">Extending Supervisor’s XML-RPC API</a></li>
+<li class="toctree-l1"><a class="reference internal" href="upgrading.html">Upgrading Supervisor 2 to 3</a></li>
+<li class="toctree-l1"><a class="reference internal" href="faq.html">Frequently Asked Questions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="development.html">Resources and Development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="glossary.html">Glossary</a></li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="api.html">XML-RPC API Documentation</a></li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="plugins.html">Third Party Applications and Libraries</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="#">Documentation overview</a><ul>
+      <li>Next: <a href="introduction.html" title="next chapter">Introduction</a></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2004-2026, Agendaless Consulting and Contributors.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.0</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+      |
+      <a href="_sources/index.rst.txt"
+          rel="nofollow">Page source</a>
+    </div>
+
+    
+
+    
+  </body>
+</html>

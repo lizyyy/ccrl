@@ -1,0 +1,4 @@
+# Documentation build dependencies
+# Keep in sync with [testenv:docs] in tox.ini
+Sphinx
+pygments >= 2.19.1  # Sphinx build fails on 2.19.0 when highlighting ini block

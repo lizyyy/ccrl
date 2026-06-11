@@ -24,9 +24,10 @@ You can also install supervisor in a virtualenv via ``pip``.
 
 .. note::
 
-   If installing on a Python version before 3.8, first ensure that the
-   ``setuptools`` package is installed because it is a runtime
-   dependency of Supervisor.
+   On Python versions before 3.8, ``setuptools`` is required at runtime
+   because ``pkg_resources`` (part of ``setuptools``) is used to load
+   plugins.  Ensure that ``setuptools`` is installed before running
+   Supervisor.
 
 Internet-Installing Without Pip
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -48,8 +49,8 @@ finally install Supervisor itself.
 .. note::
 
    The ``setuptools`` package is required to run ``python setup.py install``.
-   On Python versions before 3.8, ``setuptools`` is also a runtime
-   dependency of Supervisor.
+   On Python versions before 3.8, ``setuptools`` is also required at runtime
+   because ``pkg_resources`` (part of ``setuptools``) is used to load plugins.
 
 Installing To A System Without Internet Access
 ----------------------------------------------
@@ -78,8 +79,8 @@ Finally, run supervisor's ``python setup.py install``.
 .. note::
 
    The ``setuptools`` package is required to run ``python setup.py install``.
-   On Python versions before 3.8, ``setuptools`` is also a runtime
-   dependency of Supervisor.
+   On Python versions before 3.8, ``setuptools`` is also required at runtime
+   because ``pkg_resources`` (part of ``setuptools``) is used to load plugins.
 
 Installing a Distribution Package
 ---------------------------------

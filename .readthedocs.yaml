@@ -15,9 +15,12 @@ build:
 sphinx:
   configuration: docs/conf.py
 
-# We recommend specifying your dependencies to enable reproducible builds:
-# https://docs.readthedocs.io/en/stable/guides/reproducible-builds.html
-# python:
-#   install:
-#   - requirements: docs/requirements.txt
+# Dependency and package installation for reproducible builds.
+# See https://docs.readthedocs.io/en/stable/guides/reproducible-builds.html
+# Keep docs/requirements.txt in sync with [testenv:docs] in tox.ini.
+python:
+  install:
+  - requirements: docs/requirements.txt
+  - method: pip
+    path: .
 
