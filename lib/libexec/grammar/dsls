@@ -19,6 +19,7 @@ AfterCall                             =>   control after_call
 BeforeRun                             =>   control before_run
 AfterRun                              =>   control after_run
 Pending                               =>   pending
+Note                                  =>   note
 Set                                   =>   control set
 Skip                                  =>   skip
 Intercept                             =>   control intercept
