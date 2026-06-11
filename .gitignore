@@ -1,0 +1,11 @@
+releases/
+tests/coverage
+tests/data/migrations/*
+!tests/data/migrations/.gitkeep
+.env
+/data/*
+
+dist/
+
+.idea/
+**/.DS_Store
