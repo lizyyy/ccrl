@@ -34,16 +34,83 @@ import java.util.regex.Pattern;
 /**
  * This class represents a criteria of fields used to match beacons.
  *
- * The uniqueId field is used to distinguish this Region in the system.  When you set up
- * monitoring or ranging based on a Region and later want to stop monitoring or ranging,
- * you must do so by passing a Region object that has the same uniqueId field value.  If it
- * doesn't match, you can't cancel the operation.  There is no other purpose to this field.
+ * <h3>Two distinct matching concepts</h3>
  *
- * The region can be constructed from a multi-part identifier.  The first identifier is the most
- * significant, the second the second most significant, etc.
+ * A Region participates in two separate kinds of matching that use <em>different</em> fields:
  *
- * When constructing a range, any or all of these identifiers may be set to null,
- * which indicates that they are a wildcard and will match any value.
+ * <ol>
+ *   <li><b>Region identity ({@link #equals}/{@link #hashCode}) &mdash; based solely on
+ *       {@code uniqueId}.</b>
+ *       The {@code uniqueId} is the key used by {@link BeaconManager} to pair a
+ *       {@code startRanging}/{@code startMonitoring} call with the corresponding
+ *       {@code stopRanging}/{@code stopMonitoring} call.  All internal collections
+ *       ({@code Set<Region>}, {@code Map<Region, …>}) use this identity.
+ *       Two Region objects with the same {@code uniqueId} are considered <em>equal</em>
+ *       regardless of their identifiers, Bluetooth address, or beacon parser.
+ *       <p><b>Common pitfall:</b> if you create a new Region with a <em>different</em>
+ *       {@code uniqueId} and pass it to a stop method, the previously started region will
+ *       <em>not</em> be cancelled because the two Region objects are not equal.
+ *       Always reuse the same {@code uniqueId} string for start and stop.</p></li>
+ *
+ *   <li><b>Beacon filtering ({@link #matchesBeacon}) &mdash; based on identifiers,
+ *       Bluetooth MAC address, and {@link BeaconParser}.</b>
+ *       At scan time, each detected beacon is checked against registered regions via
+ *       {@code matchesBeacon}.  This method never looks at {@code uniqueId}; it examines
+ *       only the following fields, all of which must pass for a match:
+ *       <ul>
+ *         <li><b>Identifiers</b> &ndash; compared positionally.  A {@code null} entry in
+ *             the region's identifier list acts as a <em>wildcard</em> and matches any value
+ *             (including {@code null}) at that position.  If the region's identifier list is
+ *             shorter than the beacon's, the extra beacon identifiers are ignored.</li>
+ *         <li><b>Bluetooth MAC address</b> &ndash; if set on the region (non-{@code null}),
+ *             the beacon's address must match (case-insensitive).  The MAC format must be
+ *             six colon-separated hex bytes, e.g. {@code "01:02:03:04:05:06"}.
+ *             If the region's MAC is {@code null}, any beacon address is accepted.
+ *             MAC filtering is independent of identifier filtering; both constraints are
+ *             applied together (logical AND).</li>
+ *         <li><b>BeaconParser</b> &ndash; if set on the region and the parser has a non-null
+ *             {@linkplain BeaconParser#getIdentifier() identifier}, the beacon's
+ *             {@linkplain Beacon#getParserIdentifier() parser identifier} must match it.
+ *             This restricts the region to beacons decoded by a specific parser, which is
+ *             useful when multiple beacon formats are active simultaneously.
+ *             When using the {@link BeaconManager#startRangingBeacons(Region)} or
+ *             {@link BeaconManager#startMonitoring(Region)} auto-bind methods, the parser
+ *             attached to the region is automatically added to the manager's parser list.</li>
+ *       </ul></li>
+ * </ol>
+ *
+ * <h3>Usage example (Java)</h3>
+ * <pre>{@code
+ * // The uniqueId "my-region" ties start and stop together.
+ * // id1 is fixed; id2 and id3 are null wildcards.
+ * Region region = new Region("my-region",
+ *         Identifier.parse("2F234454-CF6D-4A0F-ADF2-F4911BA9FFA6"), null, null);
+ *
+ * BeaconManager mgr = BeaconManager.getInstanceForApplication(context);
+ * mgr.addRangeNotifier((beacons, reg) -> {
+ *     for (Beacon b : beacons) {
+ *         Log.d(TAG, "Beacon " + b + " is " + b.getDistance() + "m away");
+ *     }
+ * });
+ *
+ * // Start ranging
+ * mgr.startRangingBeacons(region);
+ *
+ * // Later, stop ranging — must use the same uniqueId ("my-region").
+ * // Identifiers, MAC, and parser are irrelevant for the stop lookup.
+ * mgr.stopRangingBeacons(region);
+ *
+ * // --- Filtering by Bluetooth MAC ---
+ * Region macRegion = new Region("mac-region", "01:02:03:04:05:06");
+ * mgr.startRangingBeacons(macRegion);
+ *
+ * // --- Filtering by custom BeaconParser ---
+ * BeaconParser eddystone = new BeaconParser("eddystone-uid")
+ *         .setBeaconLayout("s:0-1=feaa,m:2-2=00,p:3-3:-41,i:4-13,i:14-19");
+ * Region eddyRegion = new Region("eddy-region", eddystone,
+ *         Identifier.parse("0x00010203040506070809"), null, null);
+ * mgr.startRangingBeacons(eddyRegion);
+ * }</pre>
  *
  * @author dyoung
  *
@@ -213,9 +280,29 @@ public class Region implements Parcelable, Serializable {
     public String getBluetoothAddress() { return mBluetoothAddress; }
 
     /**
-     * Checks to see if an Beacon object is included in the matching criteria of this Region
+     * Checks whether a detected {@link Beacon} satisfies this region's filtering criteria.
+     *
+     * <p>The match is determined by three independent checks, all of which must pass:
+     * <ol>
+     *   <li><b>BeaconParser filter</b> &ndash; if this region has a {@link BeaconParser} with a
+     *       non-null {@linkplain BeaconParser#getIdentifier() identifier}, the beacon's
+     *       {@linkplain Beacon#getParserIdentifier() parser identifier} must be equal to it.
+     *       If no parser is set, this check is skipped.</li>
+     *   <li><b>Identifier filter</b> &ndash; each non-null identifier in this region must
+     *       {@link Identifier#equals equal} the beacon's identifier at the same position.
+     *       A {@code null} entry acts as a wildcard and matches any value.  If this region's
+     *       identifier list is shorter than the beacon's, unmatched beacon identifiers are
+     *       ignored.</li>
+     *   <li><b>Bluetooth MAC filter</b> &ndash; if this region has a non-null
+     *       {@link #getBluetoothAddress()}, the beacon's Bluetooth address must match
+     *       (case-insensitive).  If the region's address is {@code null}, any MAC is accepted.</li>
+     * </ol>
+     *
+     * <p>Note: this method does <em>not</em> consider {@link #getUniqueId()}.  The {@code uniqueId}
+     * is used only for region identity (see {@link #equals}).
+     *
      * @param beacon the beacon to check to see if it is in the Region
-     * @return true if is covered
+     * @return {@code true} if the beacon matches all of this region's filtering criteria
      */
     public boolean matchesBeacon(Beacon beacon) {
         // If the region has a beacon parser type, it must match the beacon
@@ -242,11 +329,38 @@ public class Region implements Parcelable, Serializable {
         return true;
     }
 
+    /**
+     * Returns a hash code based solely on {@link #getUniqueId()}.
+     *
+     * <p>Identifiers, Bluetooth MAC address, and {@link BeaconParser} are <em>not</em> included
+     * in the hash.  This is intentional: {@link BeaconManager} stores regions in
+     * {@link java.util.Set} and {@link java.util.Map} collections keyed by {@code uniqueId},
+     * so that a stop call with the same {@code uniqueId} will find and remove the previously
+     * started region regardless of its other fields.
+     *
+     * @return hash code derived from {@code uniqueId}
+     */
     @Override
     public int hashCode() {
         return this.mUniqueId.hashCode();
     }
 
+    /**
+     * Two {@code Region} objects are equal if and only if they have the same
+     * {@link #getUniqueId()}.
+     *
+     * <p><b>Important:</b> identifiers, Bluetooth MAC address, and {@link BeaconParser} are
+     * <em>not</em> compared.  This means a Region created with different identifiers but the
+     * same {@code uniqueId} is considered equal to the original, which is exactly how
+     * {@link BeaconManager#stopRangingBeacons(Region)} and
+     * {@link BeaconManager#stopMonitoring(Region)} locate the region to cancel.
+     *
+     * <p>To compare the actual filtering criteria of two regions, use
+     * {@link #hasSameIdentifiers(Region)} instead.
+     *
+     * @param other the object to compare
+     * @return {@code true} if {@code other} is a {@code Region} with the same {@code uniqueId}
+     */
     @Override
     public boolean equals(Object other) {
         if (other instanceof Region) {
@@ -255,6 +369,19 @@ public class Region implements Parcelable, Serializable {
         return false;
     }
 
+    /**
+     * Compares the identifier lists of two regions element by element.
+     *
+     * <p>Unlike {@link #equals(Object)}, this method ignores {@code uniqueId} and examines only
+     * the identifiers.  Two regions have the "same identifiers" when their lists are the same
+     * length and every corresponding pair is either both {@code null} or
+     * {@link Identifier#equals equal}.
+     *
+     * <p>Bluetooth MAC address and {@link BeaconParser} are <em>not</em> compared by this method.
+     *
+     * @param region the region to compare identifiers with
+     * @return {@code true} if both regions have identical identifier lists
+     */
     public boolean hasSameIdentifiers(Region region) {
         if (region.mIdentifiers.size() == this.mIdentifiers.size()) {
             for (int i = 0 ; i < region.mIdentifiers.size(); i++) {

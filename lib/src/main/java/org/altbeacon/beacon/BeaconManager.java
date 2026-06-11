@@ -1169,20 +1169,32 @@ public class BeaconManager {
     }
 
     /**
-     * Tells the <code>BeaconService</code> tteo start looking for beacons that match the passed
+     * Tells the <code>BeaconService</code> to start looking for beacons that match the passed
      * <code>Region</code> object, and providing updates on the estimated mDistance every seconds while
      * beacons in the Region are visible.  Note that the Region's unique identifier must be retained to
      * later call the stopRangingBeaconsInRegion method.
      *
-     * This is an auto-binding variant of the call that relies on a single beacon consumer.  Do not
+     * <p><b>Region identity:</b> internally, ranged regions are stored in a {@link java.util.Set}
+     * keyed by {@link Region#getUniqueId()} (via {@link Region#equals}/{@link Region#hashCode}).
+     * Calling this method with a Region whose {@code uniqueId} matches an already-ranged region
+     * <em>replaces</em> the old region (and its filtering criteria) with the new one.
+     *
+     * <p><b>Beacon filtering:</b> which beacons are reported is determined by
+     * {@link Region#matchesBeacon}, which examines only identifiers, Bluetooth MAC, and
+     * {@link BeaconParser} &mdash; never the {@code uniqueId}.
+     *
+     * <p>If the Region has a {@link BeaconParser} with a non-null
+     * {@linkplain BeaconParser#getIdentifier() identifier}, that parser is automatically added
+     * to the manager's {@link #getBeaconParsers() parser list} if not already present.
+     *
+     * <p>This is an auto-binding variant of the call that relies on a single beacon consumer.  Do not
      * combine calls to this method with manual calls to bind() and unbind().
      *
-     * @param region
-     * @see BeaconManager#setRangeNotifier(RangeNotifier)
-     * @see BeaconManager#stopRangingBeaconsInRegion(Region region)
-     * @see RangeNotifier
+     * @param region the region defining the beacons to range.  Its {@code uniqueId} will be
+     *               needed later to call {@link #stopRangingBeacons(Region)}.
+     * @see #stopRangingBeacons(Region)
+     * @see #addRangeNotifier(RangeNotifier)
      * @see Region
-     *
      */
     @TargetApi(18)
     public void startRangingBeacons(@NonNull Region region) {
@@ -1249,8 +1261,20 @@ public class BeaconManager {
      * Tells the library to stop looking for beacons that match the passed
      * <code>Region</code> object and providing distance information for them.
      *
-     * @param region
-     * @see #startRangingBeacons(Region region)
+     * <p><b>Matching is by {@code uniqueId} only:</b> the region passed here is matched to a
+     * previously started region using {@link Region#equals}, which compares only
+     * {@link Region#getUniqueId()}.  The identifiers, Bluetooth MAC, and
+     * {@link BeaconParser} on the supplied Region are <em>ignored</em> for this lookup.
+     * As long as the {@code uniqueId} matches the one used in the corresponding
+     * {@link #startRangingBeacons(Region)} call, the ranging will be stopped successfully.
+     *
+     * <p><b>Common mistake:</b> creating a new Region with a different {@code uniqueId} string
+     * (even if identifiers are identical) will <em>not</em> cancel a previously started ranging
+     * session.
+     *
+     * @param region a Region whose {@link Region#getUniqueId()} matches the region passed to
+     *               {@link #startRangingBeacons(Region)}
+     * @see #startRangingBeacons(Region)
      *
      * This is an auto-bind variant of this method.  Do not combine use of this method with manual
      * calls to bind() and unbind()
@@ -1379,12 +1403,25 @@ public class BeaconManager {
     /**
      * Tells the <code>BeaconService</code> to start looking for beacons that match the passed
      * <code>Region</code> object.  Note that the Region's unique identifier must be retained to
-     * later call the stopMonitoringBeaconsInRegion method.
+     * later call the stopMonitoring method.
      *
-     * @param region
-     * @see BeaconManager#addMonitorNotifier(MonitorNotifier)
+     * <p><b>Region identity:</b> internally, monitored regions are stored in a {@link java.util.Map}
+     * keyed by {@link Region#getUniqueId()} (via {@link Region#equals}/{@link Region#hashCode}).
+     * Calling this method with a Region whose {@code uniqueId} matches an already-monitored
+     * region <em>replaces</em> the old region (and its filtering criteria) with the new one.
      *
-     * @see BeaconManager#stopMonitoring(Region region)
+     * <p><b>Beacon filtering:</b> which beacons trigger enter/exit events is determined by
+     * {@link Region#matchesBeacon}, which examines only identifiers, Bluetooth MAC, and
+     * {@link BeaconParser} &mdash; never the {@code uniqueId}.
+     *
+     * <p>If the Region has a {@link BeaconParser} with a non-null
+     * {@linkplain BeaconParser#getIdentifier() identifier}, that parser is automatically added
+     * to the manager's {@link #getBeaconParsers() parser list} if not already present.
+     *
+     * @param region the region defining the beacons to monitor.  Its {@code uniqueId} will be
+     *               needed later to call {@link #stopMonitoring(Region)}.
+     * @see #addMonitorNotifier(MonitorNotifier)
+     * @see #stopMonitoring(Region)
      * @see MonitorNotifier
      * @see Region
      *
@@ -1475,7 +1512,19 @@ public class BeaconManager {
      * <code>Region</code> object.  Note that the Region's unique identifier is used to match it to
      * an existing monitored Region.
      *
-     * @param region
+     * <p><b>Matching is by {@code uniqueId} only:</b> the region passed here is matched to a
+     * previously started region using {@link Region#equals}, which compares only
+     * {@link Region#getUniqueId()}.  The identifiers, Bluetooth MAC, and
+     * {@link BeaconParser} on the supplied Region are <em>ignored</em> for this lookup.
+     * As long as the {@code uniqueId} matches the one used in the corresponding
+     * {@link #startMonitoring(Region)} call, the monitoring will be stopped successfully.
+     *
+     * <p><b>Common mistake:</b> creating a new Region with a different {@code uniqueId} string
+     * (even if identifiers are identical) will <em>not</em> cancel a previously started monitoring
+     * session.
+     *
+     * @param region a Region whose {@link Region#getUniqueId()} matches the region passed to
+     *               {@link #startMonitoring(Region)}
      * @see BeaconManager#addMonitorNotifier(MonitorNotifier)
      * @see BeaconManager#startMonitoring(Region region)
      * @see MonitorNotifier
