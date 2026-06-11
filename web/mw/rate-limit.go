@@ -45,6 +45,9 @@ func RateLimit(cfg config.AppConfig, r rueidis.Client) echo.MiddlewareFunc {
 		fmt.Sprintf("%d", cfg.RateLimit.LimitCount),
 	}
 
+	limit := int64(cfg.RateLimit.LimitCount)
+	limitStr := strconv.FormatInt(limit, 10)
+
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			ip := c.RealIP()
@@ -61,7 +64,7 @@ func RateLimit(cfg config.AppConfig, r rueidis.Client) echo.MiddlewareFunc {
 				rateLimitKey = "chii:rate-limit:rate:3:ip:" + ip
 			}
 
-			banned, err := script.Exec(c.Request().Context(), r, []string{longBanKey, rateLimitKey}, args).ToInt64()
+			results, err := script.Exec(c.Request().Context(), r, []string{longBanKey, rateLimitKey}, args).ToArray()
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
 					logger.Error("failed to apply rate limit", zap.Error(err))
@@ -69,13 +72,41 @@ func RateLimit(cfg config.AppConfig, r rueidis.Client) echo.MiddlewareFunc {
 				return err
 			}
 
+			if len(results) < 4 {
+				logger.Error("unexpected rate limit lua result length", zap.Int("len", len(results)))
+				return next(c)
+			}
+
+			banned, _ := results[0].ToInt64()
+			current, _ := results[1].ToInt64()
+			windowTTL, _ := results[2].ToInt64()
+			banTTL, _ := results[3].ToInt64()
+
+			h := c.Response().Header()
+			h.Set("X-RateLimit-Limit", limitStr)
+
 			if banned != 0 {
+				h.Set("X-RateLimit-Remaining", "0")
+				if banTTL > 0 {
+					retryAfter := strconv.FormatInt(banTTL, 10)
+					h.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Unix()+banTTL, 10))
+					h.Set("Retry-After", retryAfter)
+				}
 				return c.JSON(http.StatusTooManyRequests,
 					res.Error{
 						Title:       "Too Many Request",
 						Description: `too many request, you have be rate limited`,
 					},
 				)
+			}
+
+			remaining := limit - current
+			if remaining < 0 {
+				remaining = 0
+			}
+			h.Set("X-RateLimit-Remaining", strconv.FormatInt(remaining, 10))
+			if windowTTL > 0 {
+				h.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Unix()+windowTTL, 10))
 			}
 
 			return next(c)
