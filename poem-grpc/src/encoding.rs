@@ -140,12 +140,22 @@ pub(crate) fn create_encode_response_body<T: Encoder>(
         while let Some(item) = stream.next().await {
             match item {
                 Ok(message) => {
-                    if let Ok(data) = encode_data_frame(&mut encoder, &mut buf, message, compression).await {
-                        yield Frame::data(data);
+                    match encode_data_frame(&mut encoder, &mut buf, message, compression).await {
+                        Ok(data) => yield Frame::data(data),
+                        Err(err) => {
+                            // The message failed to encode. Report it to the client as
+                            // a gRPC error status in the trailers instead of silently
+                            // dropping the message and finishing with `OK`.
+                            yield Frame::trailers(Status::from_std_error(err).to_headers());
+                            return;
+                        }
                     }
                 }
                 Err(status) => {
+                    // A terminal error status ends the stream; do not append `OK`
+                    // trailers afterwards.
                     yield Frame::trailers(status.to_headers());
+                    return;
                 }
             }
         }
@@ -223,14 +233,19 @@ pub(crate) fn create_decode_response_body<T: Decoder>(
 
 #[cfg(test)]
 mod tests {
-    use bytes::Bytes;
+    use bytes::{BufMut, Bytes, BytesMut};
     use futures_util::TryStreamExt;
     use http::HeaderMap;
+    use http_body_util::BodyExt;
     use poem::Body;
     use prost::Message;
 
-    use super::create_decode_response_body;
-    use crate::codec::{Codec, ProstCodec};
+    use super::{create_decode_response_body, create_encode_response_body};
+    use crate::{
+        Code, Status, Streaming,
+        client::BoxBody,
+        codec::{Codec, Encoder, ProstCodec},
+    };
 
     #[derive(Clone, PartialEq, Message)]
     struct TestMsg {
@@ -275,5 +290,77 @@ mod tests {
             .expect("one message");
 
         assert_eq!(msg, stream_msg);
+    }
+
+    #[tokio::test]
+    async fn encode_error_yields_status_trailers_instead_of_ok() {
+        // An encoder that fails to encode the Nth message it is asked to encode.
+        struct FailingEncoder {
+            fail_on: usize,
+            count: usize,
+        }
+
+        impl Encoder for FailingEncoder {
+            type Item = String;
+
+            fn encode(&mut self, message: Self::Item, buf: &mut BytesMut) -> std::io::Result<()> {
+                self.count += 1;
+                if self.count == self.fail_on {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "boom: failed to encode message",
+                    ));
+                }
+                buf.put_slice(message.as_bytes());
+                Ok(())
+            }
+        }
+
+        // Three messages, the second of which fails to encode.
+        let stream = Streaming::new(futures_util::stream::iter(vec![
+            Ok::<_, Status>("one".to_string()),
+            Ok("two".to_string()),
+            Ok("three".to_string()),
+        ]));
+
+        let body = create_encode_response_body(
+            FailingEncoder {
+                fail_on: 2,
+                count: 0,
+            },
+            stream,
+            None,
+        );
+
+        // Drain every frame the response body produces.
+        let mut body: BoxBody = body.into();
+        let mut data_frames = 0usize;
+        let mut trailers: Option<HeaderMap> = None;
+
+        while let Some(frame) = body.frame().await {
+            let frame = frame.expect("response frame should not error");
+            if frame.is_data() {
+                data_frames += 1;
+            } else if frame.is_trailers() {
+                assert!(
+                    trailers.is_none(),
+                    "a gRPC response must emit exactly one trailers frame"
+                );
+                trailers = Some(frame.into_trailers().unwrap());
+            }
+        }
+
+        // Only the first message is encoded; the stream terminates at the
+        // failure and never encodes "three".
+        assert_eq!(data_frames, 1);
+
+        // The encode failure must be surfaced as an `Internal` status in the
+        // trailers, rather than being silently dropped and finishing with `Ok`.
+        let trailers = trailers.expect("response must end with status trailers");
+        let status = Status::from_headers(&trailers)
+            .expect("status headers should be valid")
+            .expect("grpc-status must be present");
+        assert_eq!(status.code(), Code::Internal);
+        assert_eq!(status.message(), Some("boom: failed to encode message"));
     }
 }
