@@ -74,6 +74,9 @@ $ semantic-release --branches next
 
 **Note**: When configuring via `package.json`, the configuration must be under the `release` property. However, when using a `.releaserc` or a `release.config` file, the configuration must be set without a `release` property.
 
+> [!WARNING]
+> **Common mistake**: Copying the `release` block from `package.json` into a `.releaserc` or `release.config.js` file is a frequent source of confusion. In `package.json`, the `release` wrapper is **required**; in standalone config files, it must be **omitted**. If you accidentally leave a top-level `release` field in a standalone config file, **semantic-release** will throw an `ERELEASEFIELD` error to alert you. See the examples above for the correct format.
+
 ## Options
 
 ### extends

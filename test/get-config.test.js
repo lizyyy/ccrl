@@ -727,3 +727,82 @@ test('Convert "ci" option to "noCi" when set from extended config', async (t) =>
   t.is(result.ci, false);
   t.is(result.noCi, true);
 });
+
+test.serial("Throw error if .releaserc.json has a top-level `release` field", async (t) => {
+  const { cwd } = await gitRepo();
+  await outputJson(path.resolve(cwd, ".releaserc.json"), {
+    release: { branches: ["main"], repositoryUrl: "https://host.null/owner/module.git" },
+  });
+
+  await t.throwsAsync(t.context.getConfig({ cwd }), {
+    message: /Unexpected `release` field in configuration file/,
+    instanceOf: Error,
+  });
+});
+
+test.serial("Throw error if .releaserc.yml has a top-level `release` field", async (t) => {
+  const { cwd } = await gitRepo();
+  await writeFile(
+    path.resolve(cwd, ".releaserc.yml"),
+    yaml.dump({ release: { branches: ["main"], repositoryUrl: "https://host.null/owner/module.git" } })
+  );
+
+  await t.throwsAsync(t.context.getConfig({ cwd }), {
+    message: /Unexpected `release` field in configuration file/,
+    instanceOf: Error,
+  });
+});
+
+test.serial("Throw error if release.config.js has a top-level `release` field", async (t) => {
+  const { cwd } = await gitRepo();
+  await writeFile(
+    path.resolve(cwd, "release.config.js"),
+    `module.exports = ${JSON.stringify({ release: { branches: ["main"], repositoryUrl: "https://host.null/owner/module.git" } })}`
+  );
+
+  await t.throwsAsync(t.context.getConfig({ cwd }), {
+    message: /Unexpected `release` field in configuration file/,
+    instanceOf: Error,
+  });
+});
+
+test.serial("Throw error if .releaserc (plain JSON) has a top-level `release` field", async (t) => {
+  const { cwd } = await gitRepo();
+  await outputJson(path.resolve(cwd, ".releaserc"), {
+    release: { branches: ["main"], repositoryUrl: "https://host.null/owner/module.git" },
+  });
+
+  await t.throwsAsync(t.context.getConfig({ cwd }), {
+    message: /Unexpected `release` field in configuration file/,
+    instanceOf: Error,
+  });
+});
+
+test.serial("Throw error if release.config.mjs has a top-level `release` field", async (t) => {
+  const { cwd } = await gitRepo();
+  await writeFile(
+    path.resolve(cwd, "release.config.mjs"),
+    `export default ${JSON.stringify({ release: { branches: ["main"], repositoryUrl: "https://host.null/owner/module.git" } })}`
+  );
+
+  await t.throwsAsync(t.context.getConfig({ cwd }), {
+    message: /Unexpected `release` field in configuration file/,
+    instanceOf: Error,
+  });
+});
+
+test.serial("Do NOT throw when package.json has `release` field (normal usage)", async (t) => {
+  const { cwd } = await gitRepo();
+  const options = {
+    branches: ["test_branch"],
+    repositoryUrl: "https://host.null/owner/module.git",
+    tagFormat: `v\${version}`,
+    plugins: false,
+  };
+  td.when(plugins({ cwd, options }, {})).thenResolve(pluginsConfig);
+  await outputJson(path.resolve(cwd, "package.json"), { release: options });
+
+  const result = await t.context.getConfig({ cwd });
+
+  t.deepEqual(result, { options, plugins: pluginsConfig });
+});
