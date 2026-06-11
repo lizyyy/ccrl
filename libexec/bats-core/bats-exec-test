@@ -125,7 +125,7 @@ bats_exit_trap() {
       exit_metadata+=" $BATS_TEST_SKIPPED"
     fi
   elif [[ "${BATS_TIMED_OUT-NOTSET}" != NOTSET ]]; then
-    exit_metadata=" # timeout after ${BATS_TEST_TIMEOUT}s"
+    exit_metadata=" # timeout after ${BATS_EFFECTIVE_TEST_TIMEOUT:-$BATS_TEST_TIMEOUT}s"
   fi
 
   BATS_TEST_TIME=''
@@ -266,6 +266,33 @@ bats_kill_processes_of() { # <parent-pid> [<signal>]
   kill "-$signal" "${child_pids[@]}"
 }
 
+# compute effective timeout by applying BATS_TIMEOUT_MULTIPLIER
+bats_compute_effective_timeout() { # <base-timeout>
+  local base_timeout=$1
+  local multiplier="${BATS_TIMEOUT_MULTIPLIER:-}"
+  if [[ -z "$multiplier" || "$multiplier" == "1" ]]; then
+    printf '%s' "$base_timeout"
+    return
+  fi
+  if [[ ! "$multiplier" =~ ^[0-9]*\.?[0-9]+$ ]]; then
+    printf "Error: BATS_TIMEOUT_MULTIPLIER '%s' must be a positive number\n" "$multiplier" >&2
+    exit 1
+  fi
+  local result
+  result=$(awk -v t="$base_timeout" -v m="$multiplier" 'BEGIN {
+    val = t * m
+    if (val < 1) { printf "0"; exit }
+    frac = val - int(val)
+    if (frac >= 0.5) printf "%d", int(val) + 1
+    else printf "%d", int(val)
+  }')
+  if [[ "$result" -le 0 ]]; then
+    printf "Error: BATS_TIMEOUT_MULTIPLIER must result in a positive timeout (got %d from %s * %s)\n" "$result" "$base_timeout" "$multiplier" >&2
+    exit 1
+  fi
+  printf '%s' "$result"
+}
+
 # sets a timeout for this process
 bats_start_timeout_countdown() { # <timeout>
   local -ri timeout=$1
@@ -337,7 +364,8 @@ bats_perform_test() {
   fi
 
   if [[ -n "${BATS_TEST_TIMEOUT:-}" ]]; then
-    bats_start_timeout_countdown "$BATS_TEST_TIMEOUT"
+    BATS_EFFECTIVE_TEST_TIMEOUT=$(bats_compute_effective_timeout "$BATS_TEST_TIMEOUT")
+    bats_start_timeout_countdown "$BATS_EFFECTIVE_TEST_TIMEOUT"
     declare -r BATS_killer_pid=$!
   fi
   BATS_TEST_COMPLETED=

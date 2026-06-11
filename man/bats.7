@@ -217,6 +217,8 @@ There are several global variables you can use to introspect on Bats tests:
 .IP "\[ci]" 4
 \fBBATS_TEST_TIMEOUT\fR is the number of seconds after which a test (including setup) will be aborted and marked as failed\. Updates to this value in \fBsetup()\fR or \fB@test\fR cannot change the running timeout countdown, so the latest useful update location is \fBsetup_file()\fR\.
 .IP "\[ci]" 4
+\fB$BATS_TIMEOUT_MULTIPLIER\fR is an optional positive number that scales \fB$BATS_TEST_TIMEOUT\fR before the countdown starts\. For example, setting it to \fB2\fR doubles every test\'s timeout\. This is useful on slow CI machines\. Can also be set via \fB\-\-timeout\-multiplier\fR\.
+.IP "\[ci]" 4
 \fB$BATS_TEST_NUMBER\fR is the (1\-based) index of the current test case in the test file\.
 .IP "\[ci]" 4
 \fB$BATS_SUITE_TEST_NUMBER\fR is the (1\-based) index of the current test case in the test suite (over all files)\.

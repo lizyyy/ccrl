@@ -720,6 +720,9 @@ There are several global variables you can use to introspect on Bats tests:
   will be aborted and marked as failed. Updates to this value in `setup()` or `@test`
   cannot change the running timeout countdown, so the latest useful update location
   is `setup_file()`.
+- `$BATS_TIMEOUT_MULTIPLIER` is an optional positive number that multiplies
+  `$BATS_TEST_TIMEOUT` before the countdown starts (e.g. `2` doubles every timeout).
+  This is useful on slow CI machines. Can also be set via `--timeout-multiplier`.
 - `$BATS_TEST_NUMBER` is the (1-based) index of the current test case in the test file.
 - `$BATS_SUITE_TEST_NUMBER` is the (1-based) index of the current test case in the test suite (over all files).
 - `$BATS_TEST_TAGS` the tags of the current test.

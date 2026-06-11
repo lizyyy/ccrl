@@ -83,6 +83,8 @@ HELP_TEXT_HEADER
                             Print output of passing tests
   -t, --tap                 Shorthand for "--formatter tap"
   -T, --timing              Add timing information to tests
+  --timeout-multiplier <n>  Multiply each test's $BATS_TEST_TIMEOUT by <n> (positive number);
+                            also settable via $BATS_TIMEOUT_MULTIPLIER
   -x, --trace               Print test commands as they are executed (like `set -x`)
   --verbose-run             Make `run` print `$output` by default
   -v, --version             Display the version number
@@ -271,6 +273,10 @@ while [[ "$#" -ne 0 ]]; do
     ;;
   --verbose-run)
     flags+=(--verbose-run)
+    ;;
+  --timeout-multiplier)
+    shift
+    export BATS_TIMEOUT_MULTIPLIER="$1"
     ;;
   --gather-test-outputs-in)
     shift

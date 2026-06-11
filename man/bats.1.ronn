@@ -133,6 +133,9 @@ OPTIONS
     Shorthand for "--formatter tap"
   * `-T`, `--timing`:
     Add timing information to tests
+  * `--timeout-multiplier <n>`:
+    Multiply each test's `$BATS_TEST_TIMEOUT` by the given positive number.
+    Can also be set via `$BATS_TIMEOUT_MULTIPLIER`.
   * `-x`, `--trace`:
     Print test commands as they are executed (like `set -x`)
   * `--verbose-run`:

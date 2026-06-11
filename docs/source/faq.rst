@@ -144,8 +144,12 @@ If you need the library inside `setup_file` or `teardown_file` you need to load 
 How to set a test timeout in bats?
 ----------------------------------
 
-Set the variable `$BATS_TEST_TIMEOUT` before `setup()` starts. This means you can set it either on the command line,
-in free code in the test file or in `setup_file()`.
+Set the variable ``$BATS_TEST_TIMEOUT`` before ``setup()`` starts. This means you can set it either on the command line,
+in free code in the test file or in ``setup_file()``.
+
+To scale all timeouts proportionally (e.g. on slow CI), set ``$BATS_TIMEOUT_MULTIPLIER`` to a positive number
+or pass ``--timeout-multiplier <n>`` on the command line. The multiplier is applied to each test's ``$BATS_TEST_TIMEOUT``
+before the countdown starts.
 
 How can I lint/shell-format my bats tests?
 ------------------------------------------

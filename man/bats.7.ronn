@@ -375,6 +375,9 @@ case.
 * `BATS_TEST_TIMEOUT` is the number of seconds after which a test (including setup)
   will be aborted and marked as failed. Updates to this value in `setup()` or `@test`
   cannot change the running timeout countdown, so the latest useful update location is `setup_file()`.
+* `$BATS_TIMEOUT_MULTIPLIER` is an optional positive number that scales `$BATS_TEST_TIMEOUT`
+  before the countdown starts. For example, setting it to `2` doubles every test's timeout.
+  This is useful on slow CI machines. Can also be set via `--timeout-multiplier`.
 * `$BATS_TEST_NUMBER` is the (1-based) index of the current test case
 in the test file.
 * `$BATS_SUITE_TEST_NUMBER` is the (1-based) index of the current test
