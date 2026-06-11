@@ -342,6 +342,81 @@ func TestComputeBytesPerSecond(t *testing.T) {
 	assert.Equal(t, uint64(20000), bytesDown)
 }
 
+func TestComputeBytesPerSecondCounterDecrease(t *testing.T) {
+	a := &Agent{}
+
+	// Simulate NIC restart: current total drops below previous baseline.
+	// Without the fix, unsigned subtraction would wrap to ~2^64.
+	prev := system.NetIoStats{BytesSent: 50_000_000, BytesRecv: 80_000_000}
+
+	// Both counters decreased (full NIC restart)
+	bytesUp, bytesDown := a.computeBytesPerSecond(1000, 1_000, 2_000, prev)
+	assert.Equal(t, uint64(0), bytesUp, "sent rate must be 0 when counter decreases")
+	assert.Equal(t, uint64(0), bytesDown, "recv rate must be 0 when counter decreases")
+
+	// Only sent counter decreased (partial wrap / one NIC restart)
+	bytesUp, bytesDown = a.computeBytesPerSecond(1000, 10_000, 90_000_000, prev)
+	assert.Equal(t, uint64(0), bytesUp, "sent rate must be 0 when sent counter decreases")
+	assert.Equal(t, uint64(10_000_000), bytesDown, "recv rate should be normal when recv counter grew")
+
+	// Only recv counter decreased
+	bytesUp, bytesDown = a.computeBytesPerSecond(1000, 60_000_000, 500, prev)
+	assert.Equal(t, uint64(10_000_000), bytesUp, "sent rate should be normal when sent counter grew")
+	assert.Equal(t, uint64(0), bytesDown, "recv rate must be 0 when recv counter decreases")
+
+	// Counters equal (no traffic) — should produce zero, not wrap
+	bytesUp, bytesDown = a.computeBytesPerSecond(1000, 50_000_000, 80_000_000, prev)
+	assert.Equal(t, uint64(0), bytesUp)
+	assert.Equal(t, uint64(0), bytesDown)
+}
+
+func TestComputeBytesPerSecondNormalGrowth(t *testing.T) {
+	a := &Agent{}
+
+	tests := []struct {
+		name         string
+		msElapsed    uint64
+		totalSent    uint64
+		totalRecv    uint64
+		prevSent     uint64
+		prevRecv     uint64
+		expectSent   uint64
+		expectRecv   uint64
+	}{
+		{
+			name:       "Steady 1 MB/s each direction",
+			msElapsed:  1000,
+			totalSent:  2_000_000, totalRecv: 2_000_000,
+			prevSent: 1_000_000, prevRecv: 1_000_000,
+			expectSent: 1_000_000, expectRecv: 1_000_000,
+		},
+		{
+			name:       "Half-second interval",
+			msElapsed:  500,
+			totalSent:  5_000_000, totalRecv: 3_000_000,
+			prevSent: 4_000_000, prevRecv: 2_000_000,
+			// (5M-4M)*1000/500 = 2_000_000; (3M-2M)*1000/500 = 2_000_000
+			expectSent: 2_000_000, expectRecv: 2_000_000,
+		},
+		{
+			name:       "Large counters (10 GB range) — no wraparound",
+			msElapsed:  1000,
+			totalSent:  10_000_500_000, totalRecv: 10_000_800_000,
+			prevSent: 10_000_000_000, prevRecv: 10_000_000_000,
+			expectSent: 500_000, expectRecv: 800_000,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			up, down := a.computeBytesPerSecond(tt.msElapsed, tt.totalSent, tt.totalRecv,
+				system.NetIoStats{BytesSent: tt.prevSent, BytesRecv: tt.prevRecv})
+			assert.Equal(t, tt.expectSent, up)
+			assert.Equal(t, tt.expectRecv, down)
+		})
+	}
+}
+
 func TestSumAndTrackPerNicDeltas(t *testing.T) {
 	a := &Agent{
 		netInterfaces:             map[string]struct{}{"eth0": {}, "wlan0": {}},

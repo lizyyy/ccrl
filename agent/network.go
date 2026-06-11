@@ -195,11 +195,24 @@ func (a *Agent) sumAndTrackPerNicDeltas(cacheTimeMs uint16, msElapsed uint64, ne
 	return totalBytesSent, totalBytesRecv
 }
 
-// computeBytesPerSecond calculates per-second totals from elapsed time and totals
+// computeBytesPerSecond calculates per-second totals from elapsed time and totals.
+// When a NIC is restarted or a kernel counter wraps around, the current total may be
+// lower than the previous baseline. In that case the delta is unreliable, so we report
+// zero instead of letting unsigned subtraction wrap to a huge value.
 func (a *Agent) computeBytesPerSecond(msElapsed, totalBytesSent, totalBytesRecv uint64, nis system.NetIoStats) (bytesSentPerSecond, bytesRecvPerSecond uint64) {
 	if msElapsed > 0 {
-		bytesSentPerSecond = (totalBytesSent - nis.BytesSent) * 1000 / msElapsed
-		bytesRecvPerSecond = (totalBytesRecv - nis.BytesRecv) * 1000 / msElapsed
+		if totalBytesSent >= nis.BytesSent {
+			bytesSentPerSecond = (totalBytesSent - nis.BytesSent) * 1000 / msElapsed
+		} else {
+			slog.Warn("Network sent counter decreased (possible NIC restart or wrap)",
+				"prev", nis.BytesSent, "curr", totalBytesSent)
+		}
+		if totalBytesRecv >= nis.BytesRecv {
+			bytesRecvPerSecond = (totalBytesRecv - nis.BytesRecv) * 1000 / msElapsed
+		} else {
+			slog.Warn("Network recv counter decreased (possible NIC restart or wrap)",
+				"prev", nis.BytesRecv, "curr", totalBytesRecv)
+		}
 	}
 	return bytesSentPerSecond, bytesRecvPerSecond
 }
