@@ -94,6 +94,17 @@ func svcResetNextCronTime(t *TransGlobal) error {
 }
 
 func svcRegisterBranch(transType string, branch *TransBranch, data map[string]string) error {
+	branch.Gid = dtmimp.Escape(branch.Gid)
+	branch.BranchID = dtmimp.Escape(branch.BranchID)
+	if branch.Gid == "" {
+		return fmt.Errorf("field gid must not be empty. %w", dtmcli.ErrFailure)
+	}
+	if branch.BranchID == "" {
+		return fmt.Errorf("field branch_id must not be empty. %w", dtmcli.ErrFailure)
+	}
+	if transType == "" {
+		return fmt.Errorf("field trans_type must not be empty. %w", dtmcli.ErrFailure)
+	}
 	branches := []TransBranch{*branch, *branch}
 	if transType == "tcc" {
 		for i, b := range []string{dtmimp.OpCancel, dtmimp.OpConfirm} {
