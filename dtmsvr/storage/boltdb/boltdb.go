@@ -130,10 +130,13 @@ func cleanupBranchWithGids(t *bolt.Tx, gids map[string]struct{}) {
 	for gid := range gids {
 		cursor := bucket.Cursor()
 		for k, v := cursor.Seek([]byte(gid)); k != nil; k, v = cursor.Next() {
+			if !strings.HasPrefix(string(k), gid) {
+				break
+			}
 			b := storage.TransBranchStore{}
 			dtmimp.MustUnmarshal(v, &b)
 			if b.Gid != gid {
-				break
+				continue
 			}
 
 			branchKeys = append(branchKeys, string(k))
@@ -156,7 +159,7 @@ func cleanupIndexWithGids(t *bolt.Tx, gids map[string]struct{}) {
 	indexKeys := []string{}
 	cursor := bucket.Cursor()
 	for k, _ := cursor.First(); k != nil; k, _ = cursor.Next() {
-		ks := strings.Split(string(k), "-")
+		ks := strings.SplitN(string(k), "-", 2)
 		if len(ks) != 2 {
 			continue
 		}
@@ -198,10 +201,13 @@ func tGetBranches(t *bolt.Tx, gid string) []storage.TransBranchStore {
 	branches := []storage.TransBranchStore{}
 	cursor := t.Bucket(bucketBranches).Cursor()
 	for k, v := cursor.Seek([]byte(gid)); k != nil; k, v = cursor.Next() {
+		if !strings.HasPrefix(string(k), gid) {
+			break
+		}
 		b := storage.TransBranchStore{}
 		dtmimp.MustUnmarshal(v, &b)
 		if b.Gid != gid {
-			break
+			continue
 		}
 		branches = append(branches, b)
 	}
