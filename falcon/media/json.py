@@ -158,7 +158,7 @@ class JSONHandler(BaseHandler):
     def __init__(
         self,
         dumps: Callable[[Any], str | bytes] | None = None,
-        loads: Callable[[str], Any] | None = None,
+        loads: Callable[[str | bytes], Any] | None = None,
     ) -> None:
         self._dumps = dumps or partial(json.dumps, ensure_ascii=False)
         self._loads = loads or json.loads
@@ -174,11 +174,26 @@ class JSONHandler(BaseHandler):
             self.serialize = self._serialize_b  # type: ignore[method-assign]
             self.serialize_async = self._serialize_async_b  # type: ignore[method-assign]
 
+        # PERF(vytas): Detect whether the provided loads function accepts
+        #   bytes directly (e.g. orjson, msgspec) or only str (e.g. stdlib
+        #   json). This lets us avoid an unnecessary decode step for
+        #   bytes-only libraries while remaining compatible with str-only
+        #   ones.
+        self._loads_accepts_bytes = False
+        try:
+            self._loads(b'{"falcon": "test"}')
+            self._loads_accepts_bytes = True
+        except Exception:
+            pass
+
         # PERF(vytas): Try to detect nonstandard deserialization exception
         #   classes (that do not subclass ValueError) up front, and add them to
         #   the tuple of known deserialization errors.
+        _probe_input: str | bytes = (
+            b'frozenset({1})' if self._loads_accepts_bytes else 'frozenset({1})'
+        )
         try:
-            self._loads('frozenset({1})')
+            self._loads(_probe_input)  # type: ignore[arg-type]
         except Exception as ex:
             error_cls = type(ex)
             if not issubclass(error_cls, ValueError):
@@ -194,6 +209,8 @@ class JSONHandler(BaseHandler):
         if not data:
             raise errors.MediaNotFoundError('JSON')
         try:
+            if self._loads_accepts_bytes:
+                return self._loads(data)
             return self._loads(data.decode())
         except self._deserialization_errors as ex:
             raise errors.MediaMalformedError('JSON') from ex
