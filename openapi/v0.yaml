@@ -57,6 +57,14 @@ paths:
               properties:
                 keyword:
                   type: string
+                match_summary:
+                  type: boolean
+                  default: false
+                  description: |
+                    是否返回匹配摘要（命中摘要）。
+
+                    开启后，每个搜索结果会包含 `match_summary` 字段，
+                    说明搜索关键字在哪些字段中命中（name, aliases, tags, summary）。
                 sort:
                   enum:
                     - "match"
@@ -146,7 +154,7 @@ paths:
           content:
             application/json:
               schema:
-                "$ref": "#/components/schemas/Paged_Subject"
+                "$ref": "#/components/schemas/Paged_SearchSubjectResult"
 
   "/v0/search/characters":
     post:
@@ -2657,6 +2665,73 @@ components:
           items:
             "$ref": "#/components/schemas/Subject"
           default: []
+    Paged_SearchSubjectResult:
+      title: Paged[SearchSubjectResult]
+      type: object
+      properties:
+        total:
+          title: Total
+          type: integer
+          default: 0
+        limit:
+          title: Limit
+          type: integer
+          default: 0
+        offset:
+          title: Offset
+          type: integer
+          default: 0
+        data:
+          title: Data
+          type: array
+          items:
+            "$ref": "#/components/schemas/SearchSubjectResult"
+          default: []
+    SearchSubjectResult:
+      title: SearchSubjectResult
+      description: 搜索结果中的条目，可能包含匹配摘要
+      allOf:
+        - "$ref": "./components/subject_v0.yaml"
+        - type: object
+          properties:
+            match_summary:
+              "$ref": "#/components/schemas/MatchSummary"
+    MatchSummary:
+      title: MatchSummary
+      type: object
+      description: |
+        匹配摘要，说明搜索关键字在哪些字段中命中。
+        仅当请求中 `match_summary` 为 `true` 时返回。
+        所有子字段均为可选，未命中的字段不会出现。
+      properties:
+        name:
+          type: array
+          description: 原始名称中的命中位置（字符级别）
+          items:
+            "$ref": "#/components/schemas/MatchPosition"
+        aliases:
+          type: array
+          description: 别名（含中文名）中的命中位置
+          items:
+            "$ref": "#/components/schemas/MatchPosition"
+        tags:
+          type: array
+          description: 命中的标签名称列表
+          items:
+            type: string
+        summary:
+          type: boolean
+          description: 简介中是否包含搜索关键字
+    MatchPosition:
+      title: MatchPosition
+      type: object
+      properties:
+        start:
+          type: integer
+          description: 匹配起始位置（字符偏移）
+        length:
+          type: integer
+          description: 匹配长度（字符数）
     Paged_Character:
       title: Paged[Character]
       type: object

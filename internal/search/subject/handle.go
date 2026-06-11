@@ -44,9 +44,10 @@ const defaultLimit = 10
 const maxLimit = 20
 
 type Req struct {
-	Keyword string    `json:"keyword"`
-	Sort    string    `json:"sort"`
-	Filter  ReqFilter `json:"filter"`
+	Keyword      string    `json:"keyword"`
+	Sort         string    `json:"sort"`
+	Filter       ReqFilter `json:"filter"`
+	MatchSummary bool      `json:"match_summary"` // 是否返回匹配摘要，默认 false
 }
 
 type ReqFilter struct { //nolint:musttag
@@ -63,7 +64,29 @@ type ReqFilter struct { //nolint:musttag
 }
 
 type hit struct {
-	ID model.SubjectID `json:"id"`
+	ID              model.SubjectID     `json:"id"`
+	MatchesPosition map[string][]meiliPos `json:"_matchesPosition"` //nolint:tagliatelle
+}
+
+// meiliPos 是 meilisearch _matchesPosition 中的单个命中位置.
+type meiliPos struct {
+	Start  int `json:"start"`
+	Length int `json:"length"`
+}
+
+// MatchSummary 描述一条搜索结果在哪些字段上命中了搜索关键字.
+// 仅当请求中 match_summary=true 时才会出现在响应中.
+type MatchSummary struct {
+	Name    []MatchPosition `json:"name,omitempty"`    // 原名中的命中位置
+	Aliases []MatchPosition `json:"aliases,omitempty"` // 别名(含中文名)中的命中位置
+	Tags    []string        `json:"tags,omitempty"`    // 命中的标签名称列表
+	Summary bool            `json:"summary,omitempty"` // 简介中是否包含搜索关键字
+}
+
+// MatchPosition 描述单个命中位置的字符级偏移.
+type MatchPosition struct {
+	Start  int `json:"start"`
+	Length int `json:"length"`
 }
 
 type ResponseSubject struct {
@@ -88,6 +111,7 @@ type ResponseSubject struct {
 	NSFW          bool                      `json:"nsfw"`
 	TypeID        model.SubjectType         `json:"type"`
 	Redirect      model.SubjectID           `json:"-"`
+	MatchSummary  *MatchSummary             `json:"match_summary,omitempty"` // 匹配摘要，仅 match_summary=true 时返回
 }
 
 //nolint:funlen
@@ -112,7 +136,7 @@ func (c *client) Handle(ctx *echo.Context) error {
 		return err
 	}
 
-	result, err := c.doSearch(r.Keyword, meiliFilter, r.Sort, q.Limit, q.Offset)
+	result, err := c.doSearch(r.Keyword, meiliFilter, r.Sort, q.Limit, q.Offset, r.MatchSummary)
 	if err != nil {
 		return errgo.Wrap(err, "search")
 	}
@@ -122,6 +146,15 @@ func (c *client) Handle(ctx *echo.Context) error {
 		return errgo.Wrap(err, "json.Unmarshal")
 	}
 	ids := slice.Map(hits, func(h hit) model.SubjectID { return h.ID })
+
+	// 当请求 match_summary 时，预先构建每个 hit 的 meilisearch 命中摘要
+	var hitMatchMap map[model.SubjectID]MatchSummary
+	if r.MatchSummary {
+		hitMatchMap = make(map[model.SubjectID]MatchSummary, len(hits))
+		for _, h := range hits {
+			hitMatchMap[h.ID] = extractMeiliMatchSummary(h)
+		}
+	}
 
 	subjects, err := c.repo.GetByIDs(ctx.Request().Context(), ids, subject.Filter{})
 	if err != nil {
@@ -143,7 +176,15 @@ func (c *client) Handle(ctx *echo.Context) error {
 			metaTags = append(metaTags, tag.Tag{Name: t, Count: 1})
 		}
 
-		data = append(data, toResponseSubject(s, metaTags))
+		rs := toResponseSubject(s, metaTags)
+
+		if r.MatchSummary {
+			ms := hitMatchMap[id]
+			supplementMatchSummary(&ms, s, r.Keyword)
+			rs.MatchSummary = &ms
+		}
+
+		data = append(data, rs)
 	}
 
 	return ctx.JSON(http.StatusOK, res.Paged{
@@ -162,6 +203,7 @@ func (c *client) doSearch(
 	filter [][]string,
 	sort string,
 	limit, offset int,
+	matchSummary bool,
 ) (*meiliSearchResponse, error) {
 	if limit == 0 {
 		limit = 10
@@ -183,10 +225,11 @@ func (c *client) doSearch(
 	}
 
 	raw, err := c.index.SearchRaw(words, &meilisearch.SearchRequest{
-		Offset: int64(offset),
-		Limit:  int64(limit),
-		Filter: filter,
-		Sort:   sortOpt,
+		Offset:              int64(offset),
+		Limit:               int64(limit),
+		Filter:              filter,
+		Sort:                sortOpt,
+		ShowMatchesPosition: matchSummary,
 	})
 	if err != nil {
 		return nil, errgo.Wrap(err, "meilisearch search")
@@ -355,6 +398,43 @@ func isDigitsOnly(s string) bool {
 		}
 	}
 	return true
+}
+
+// extractMeiliMatchSummary 从 meilisearch 的 _matchesPosition 提取 name/aliases 命中位置.
+func extractMeiliMatchSummary(h hit) MatchSummary {
+	var ms MatchSummary
+	for field, positions := range h.MatchesPosition {
+		mp := make([]MatchPosition, len(positions))
+		for i, p := range positions {
+			mp[i] = MatchPosition{Start: p.Start, Length: p.Length}
+		}
+		switch field {
+		case "name":
+			ms.Name = mp
+		case "aliases":
+			ms.Aliases = mp
+		}
+	}
+	return ms
+}
+
+// supplementMatchSummary 在 Go 侧对 tags 和 summary 做关键字匹配，
+// 补充 meilisearch 无法提供的命中信息(tag 和 summary 非 searchable 字段).
+func supplementMatchSummary(ms *MatchSummary, s model.Subject, keyword string) {
+	if keyword == "" {
+		return
+	}
+	kw := strings.ToLower(keyword)
+
+	for _, t := range s.Tags {
+		if strings.Contains(strings.ToLower(t.Name), kw) {
+			ms.Tags = append(ms.Tags, t.Name)
+		}
+	}
+
+	if s.Summary != "" && strings.Contains(strings.ToLower(s.Summary), kw) {
+		ms.Summary = true
+	}
 }
 
 func toResponseSubject(s model.Subject, metaTags []tag.Tag) ResponseSubject {
