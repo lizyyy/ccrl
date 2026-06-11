@@ -92,6 +92,15 @@ func (app *App) registerRoutes(pool *state.AgentPool, webapp *fiber.App) {
 	// Add endpoint for getting agent config metadata
 	webapp.Get("/api/meta/agent/config", app.GetAgentConfigMeta(app.config.CustomActionsDir))
 
+	// Scheduler task management API
+	webapp.Get("/api/agent/:name/tasks", app.ListTasks(pool))
+	webapp.Post("/api/agent/:name/tasks", app.CreateScheduledTask(pool))
+	webapp.Get("/api/agent/:name/tasks/:taskId", app.GetScheduledTask(pool))
+	webapp.Delete("/api/agent/:name/tasks/:taskId", app.DeleteScheduledTask(pool))
+	webapp.Put("/api/agent/:name/tasks/:taskId/pause", app.PauseScheduledTask(pool))
+	webapp.Put("/api/agent/:name/tasks/:taskId/resume", app.ResumeScheduledTask(pool))
+	webapp.Get("/api/agent/:name/tasks/:taskId/runs", app.GetScheduledTaskRuns(pool))
+
 	webapp.Post("/api/action/:name/definition", app.GetActionDefinition(pool))
 	webapp.Post("/api/action/:name/run", app.ExecuteAction(pool))
 	webapp.Get("/api/actions", app.ListActions())

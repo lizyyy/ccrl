@@ -16,6 +16,7 @@ type TaskScheduler interface {
 	DeleteTask(id string) error
 	PauseTask(id string) error
 	ResumeTask(id string) error
+	GetTaskRuns(taskID string, limit int) ([]*scheduler.TaskRun, error)
 }
 
 // State is the structure
