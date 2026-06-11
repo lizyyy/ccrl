@@ -5,6 +5,22 @@ import (
 	"time"
 )
 
+// Refresh state constants.
+const (
+	RefreshStateRunning   = "running"
+	RefreshStateCompleted = "completed"
+	RefreshStateFailed    = "failed"
+)
+
+// RefreshStatus tracks the state of a sources-refresh operation for a collection.
+type RefreshStatus struct {
+	State            string     `json:"state"`                       // running | completed | failed
+	StartedAt        time.Time  `json:"started_at"`
+	CompletedAt      *time.Time `json:"completed_at,omitempty"`
+	SourcesRefreshed int        `json:"sources_refreshed"`
+	Error            string     `json:"error,omitempty"`
+}
+
 // SearchResult is a single search result (content + metadata) for API responses.
 type SearchResult struct {
 	Content    string            `json:"content"`
@@ -38,6 +54,16 @@ type Backend interface {
 	// GetEntryFilePath returns the filesystem path of the stored file for the
 	// given entry. This is used to serve the original uploaded binary file.
 	GetEntryFilePath(collection, entry string) (string, error)
+
+	// RefreshSources triggers an asynchronous re-crawl of all external sources
+	// for the given collection. Returns immediately. Returns an error if the
+	// collection does not exist, the backend does not support refresh, or a
+	// refresh is already in progress.
+	RefreshSources(collection string) error
+	// GetRefreshStatus returns the status of the most recent sources-refresh
+	// operation for the given collection. Returns nil status (no error) when
+	// no refresh has ever been triggered.
+	GetRefreshStatus(collection string) (*RefreshStatus, error)
 }
 
 // Config holds the configuration for the in-process collections backend.

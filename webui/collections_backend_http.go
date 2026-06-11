@@ -135,3 +135,30 @@ func (b *collectionsBackendHTTP) EntryExists(collection, entry string) bool {
 	}
 	return false
 }
+
+func (b *collectionsBackendHTTP) RefreshSources(collection string) error {
+	return b.client.RefreshSources(collection)
+}
+
+func (b *collectionsBackendHTTP) GetRefreshStatus(collection string) (*CollectionRefreshStatus, error) {
+	resp, err := b.client.GetRefreshStatus(collection)
+	if err != nil {
+		return nil, err
+	}
+	if resp == nil {
+		return nil, nil
+	}
+	st := &CollectionRefreshStatus{
+		State:            resp.State,
+		SourcesRefreshed: resp.SourcesRefreshed,
+		Error:            resp.Error,
+	}
+	if resp.StartedAt != "" {
+		st.StartedAt, _ = time.Parse(time.RFC3339, resp.StartedAt)
+	}
+	if resp.CompletedAt != "" {
+		t, _ := time.Parse(time.RFC3339, resp.CompletedAt)
+		st.CompletedAt = &t
+	}
+	return st, nil
+}

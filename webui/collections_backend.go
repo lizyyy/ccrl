@@ -10,3 +10,4 @@ type CollectionSourceInfo = collections.SourceInfo
 type CollectionsBackend = collections.Backend
 type CollectionsState = collections.State
 type CollectionList = collections.CollectionList
+type CollectionRefreshStatus = collections.RefreshStatus

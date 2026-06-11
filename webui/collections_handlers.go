@@ -30,6 +30,7 @@ const (
 	errCodeInternalError  = "INTERNAL_ERROR"
 	errCodeUnauthorized   = "UNAUTHORIZED"
 	errCodeConflict       = "CONFLICT"
+	errCodeNotSupported   = "NOT_SUPPORTED"
 )
 
 func collectionsSuccessResponse(message string, data interface{}) collectionsAPIResponse {
@@ -81,6 +82,8 @@ func (app *App) RegisterCollectionRoutes(webapp *fiber.App, cfg *Config, backend
 	webapp.Post("/api/collections/:name/sources", app.registerExternalSource(backend))
 	webapp.Delete("/api/collections/:name/sources", app.removeExternalSource(backend))
 	webapp.Get("/api/collections/:name/sources", app.listSources(backend))
+	webapp.Post("/api/collections/:name/refresh", app.refreshSources(backend))
+	webapp.Get("/api/collections/:name/refresh", app.getRefreshStatus(backend))
 }
 
 func collectionErrStatus(err error, collection string) int {
@@ -358,5 +361,78 @@ func (app *App) listSources(backend CollectionsBackend) func(c *fiber.Ctx) error
 			"sources":    sourcesList,
 			"count":      len(sourcesList),
 		}))
+	}
+}
+
+func (app *App) refreshSources(backend CollectionsBackend) func(c *fiber.Ctx) error {
+	return func(c *fiber.Ctx) error {
+		name := c.Params("name")
+
+		if err := backend.RefreshSources(name); err != nil {
+			errMsg := err.Error()
+			if strings.Contains(errMsg, "collection not found") {
+				return c.Status(fiber.StatusNotFound).JSON(
+					collectionsErrorResponse(errCodeNotFound, "Collection not found",
+						fmt.Sprintf("Collection '%s' does not exist", name)))
+			}
+			if strings.Contains(errMsg, "already in progress") {
+				return c.Status(fiber.StatusConflict).JSON(
+					collectionsErrorResponse(errCodeConflict, "Refresh already in progress",
+						fmt.Sprintf("A refresh is already running for collection '%s'", name)))
+			}
+			if strings.Contains(errMsg, "not supported") || strings.Contains(errMsg, "not implemented") {
+				return c.Status(fiber.StatusNotImplemented).JSON(
+					collectionsErrorResponse(errCodeNotSupported, "Refresh not supported",
+						"The current backend does not support source refresh"))
+			}
+			return c.Status(fiber.StatusInternalServerError).JSON(
+				collectionsErrorResponse(errCodeInternalError, "Failed to refresh sources", errMsg))
+		}
+
+		return c.Status(fiber.StatusAccepted).JSON(
+			collectionsSuccessResponse("Source refresh triggered", map[string]interface{}{
+				"collection": name,
+				"started_at": time.Now().Format(time.RFC3339),
+			}))
+	}
+}
+
+func (app *App) getRefreshStatus(backend CollectionsBackend) func(c *fiber.Ctx) error {
+	return func(c *fiber.Ctx) error {
+		name := c.Params("name")
+
+		status, err := backend.GetRefreshStatus(name)
+		if err != nil {
+			if strings.Contains(err.Error(), "collection not found") {
+				return c.Status(fiber.StatusNotFound).JSON(
+					collectionsErrorResponse(errCodeNotFound, "Collection not found",
+						fmt.Sprintf("Collection '%s' does not exist", name)))
+			}
+			return c.Status(fiber.StatusInternalServerError).JSON(
+				collectionsErrorResponse(errCodeInternalError, "Failed to get refresh status", err.Error()))
+		}
+
+		if status == nil {
+			// No refresh has ever been triggered — return a sensible default.
+			return c.JSON(collectionsSuccessResponse("No refresh has been triggered yet", map[string]interface{}{
+				"collection": name,
+				"status":     nil,
+			}))
+		}
+
+		data := map[string]interface{}{
+			"collection":       name,
+			"state":            status.State,
+			"started_at":       status.StartedAt.Format(time.RFC3339),
+			"sources_refreshed": status.SourcesRefreshed,
+		}
+		if status.CompletedAt != nil {
+			data["completed_at"] = status.CompletedAt.Format(time.RFC3339)
+		}
+		if status.Error != "" {
+			data["error"] = status.Error
+		}
+
+		return c.JSON(collectionsSuccessResponse("Refresh status retrieved", data))
 	}
 }

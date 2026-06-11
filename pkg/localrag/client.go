@@ -631,3 +631,66 @@ func (c *Client) ListSources(collection string) ([]SourceInfo, error) {
 	}
 	return data.Sources, nil
 }
+
+// RefreshStatusResponse is the API contract for refresh status from a remote LocalRAG service.
+type RefreshStatusResponse struct {
+	State            string `json:"state"`
+	StartedAt        string `json:"started_at"`
+	CompletedAt      string `json:"completed_at,omitempty"`
+	SourcesRefreshed int    `json:"sources_refreshed"`
+	Error            string `json:"error,omitempty"`
+}
+
+// RefreshSources triggers an asynchronous refresh of all external sources for a collection.
+func (c *Client) RefreshSources(collection string) error {
+	reqURL := fmt.Sprintf("%s/api/collections/%s/refresh", c.BaseURL, collection)
+	req, err := http.NewRequest(http.MethodPost, reqURL, nil)
+	if err != nil {
+		return err
+	}
+	c.addAuthHeader(req)
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		b, _ := io.ReadAll(resp.Body)
+		return parseAPIError(resp, b, "failed to refresh sources")
+	}
+	return nil
+}
+
+// GetRefreshStatus returns the status of the most recent sources-refresh for a collection.
+func (c *Client) GetRefreshStatus(collection string) (*RefreshStatusResponse, error) {
+	reqURL := fmt.Sprintf("%s/api/collections/%s/refresh", c.BaseURL, collection)
+	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	c.addAuthHeader(req)
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, parseAPIError(resp, body, "failed to get refresh status")
+	}
+	var wrap apiResponse
+	if err := json.Unmarshal(body, &wrap); err != nil || !wrap.Success {
+		if wrap.Error != nil {
+			return nil, errors.New(wrap.Error.Message)
+		}
+		return nil, fmt.Errorf("invalid response: %w", err)
+	}
+	var data RefreshStatusResponse
+	if err := json.Unmarshal(wrap.Data, &data); err != nil {
+		return nil, err
+	}
+	return &data, nil
+}

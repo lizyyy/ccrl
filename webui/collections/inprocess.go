@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/mudler/localrecall/rag"
@@ -59,6 +61,9 @@ type backendInProcess struct {
 	state        *State
 	cfg          *Config
 	openAIClient *openai.Client
+
+	refreshMu        sync.Mutex
+	refreshStatuses  map[string]*RefreshStatus
 }
 
 var _ Backend = (*backendInProcess)(nil)
@@ -252,6 +257,120 @@ func (b *backendInProcess) EntryExists(collection, entry string) bool {
 	return kb.EntryExists(entry)
 }
 
+func (b *backendInProcess) RefreshSources(collection string) error {
+	kb, exists := b.lookup(collection)
+	if !exists {
+		return fmt.Errorf("collection not found: %s", collection)
+	}
+
+	b.refreshMu.Lock()
+	// Check if a refresh is already running.
+	if st, ok := b.refreshStatuses[collection]; ok && st.State == RefreshStateRunning {
+		b.refreshMu.Unlock()
+		return fmt.Errorf("refresh already in progress for collection: %s", collection)
+	}
+	now := time.Now()
+	b.refreshStatuses[collection] = &RefreshStatus{
+		State:     RefreshStateRunning,
+		StartedAt: now,
+	}
+	b.refreshMu.Unlock()
+
+	// Trigger the actual crawl in the background.
+	go func() {
+		srcs := kb.GetExternalSources()
+		srcCount := len(srcs)
+		var lastErr error
+
+		for _, src := range srcs {
+			content, err := sources.SourceRouter(src.URL, &sources.Config{})
+			if err != nil {
+				xlog.Error("Refresh: failed to fetch source", "url", src.URL, "error", err)
+				lastErr = err
+				continue
+			}
+			if len(content) == 0 {
+				xlog.Warn("Refresh: empty content from source", "url", src.URL)
+				continue
+			}
+
+			// Write to temp file and store via StoreOrReplace (mirrors SourceManager.updateSource).
+			sanitized := sanitizeSourceURL(src.URL)
+			fileName := fmt.Sprintf("source-%s-%s.txt", collection, sanitized)
+			tmpDir := filepath.Join(os.TempDir(), fmt.Sprintf("source-refresh-%d", time.Now().UnixNano()))
+			if mkErr := os.MkdirAll(tmpDir, 0755); mkErr != nil {
+				xlog.Error("Refresh: failed to create temp dir", "error", mkErr)
+				lastErr = mkErr
+				continue
+			}
+			tmpFile := filepath.Join(tmpDir, fileName)
+			if wrErr := os.WriteFile(tmpFile, []byte(content), 0644); wrErr != nil {
+				xlog.Error("Refresh: failed to write temp file", "error", wrErr)
+				os.RemoveAll(tmpDir)
+				lastErr = wrErr
+				continue
+			}
+			if _, stErr := kb.StoreOrReplace(tmpFile, map[string]string{"url": src.URL}); stErr != nil {
+				xlog.Error("Refresh: failed to store source", "url", src.URL, "error", stErr)
+				lastErr = stErr
+			}
+			os.RemoveAll(tmpDir)
+		}
+
+		b.refreshMu.Lock()
+		defer b.refreshMu.Unlock()
+		completed := time.Now()
+		st := b.refreshStatuses[collection]
+		st.CompletedAt = &completed
+		st.SourcesRefreshed = srcCount
+		if lastErr != nil {
+			st.State = RefreshStateFailed
+			st.Error = lastErr.Error()
+			xlog.Error("Refresh completed with errors", "collection", collection, "error", lastErr)
+		} else {
+			st.State = RefreshStateCompleted
+		}
+	}()
+
+	return nil
+}
+
+// sanitizeSourceURL produces a filesystem-safe key for a source URL.
+// Mirrors the unexported rag.sanitizeURL helper.
+func sanitizeSourceURL(u string) string {
+	replacer := strings.NewReplacer(
+		"://", "-", "/", "-", "?", "-", "&", "-", "=", "-",
+		"#", "-", "@", "-", ":", "-", ".", "-", "+", "-", " ", "-",
+	)
+	s := replacer.Replace(strings.ToLower(u))
+	for strings.Contains(s, "--") {
+		s = strings.ReplaceAll(s, "--", "-")
+	}
+	s = strings.Trim(s, "-")
+	if len(s) > 255 {
+		s = s[:255]
+	}
+	return s
+}
+
+func (b *backendInProcess) GetRefreshStatus(collection string) (*RefreshStatus, error) {
+	_, exists := b.lookup(collection)
+	if !exists {
+		return nil, fmt.Errorf("collection not found: %s", collection)
+	}
+
+	b.refreshMu.Lock()
+	defer b.refreshMu.Unlock()
+	st, ok := b.refreshStatuses[collection]
+	if !ok {
+		// No refresh has ever been triggered — return nil status (no error).
+		return nil, nil
+	}
+	// Return a copy so the caller doesn't hold a reference to the mutable state.
+	cp := *st
+	return &cp, nil
+}
+
 // NewInProcessBackend creates in-process state (load from disk, start sourceManager) and returns
 // a Backend and the State. The caller can use RAGProviderFromState to create a RAG provider.
 func NewInProcessBackend(cfg *Config) (Backend, *State) {
@@ -299,6 +418,11 @@ func NewInProcessBackend(cfg *Config) (Backend, *State) {
 
 	st.SourceManager.Start()
 
-	backend := &backendInProcess{state: st, cfg: cfg, openAIClient: openAIClient}
+	backend := &backendInProcess{
+		state:           st,
+		cfg:             cfg,
+		openAIClient:    openAIClient,
+		refreshStatuses: make(map[string]*RefreshStatus),
+	}
 	return backend, st
 }
