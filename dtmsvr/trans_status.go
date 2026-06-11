@@ -25,6 +25,8 @@ import (
 // delay = 0 ,use ctype set nextCronTime and nextCronInterval
 // delay > 0 ,use delay set nextCronTime ，use ctype set nextCronInterval
 func (t *TransGlobal) touchCronTime(ctype cronType, delay uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.lastTouched = time.Now()
 	nextCronInterval := t.getNextCronInterval(ctype)
 
@@ -232,15 +234,22 @@ func (t *TransGlobal) execBranch(ctx context.Context, branch *TransBranch, branc
 		t.changeBranchStatus(branch, status, branchPos)
 	}
 	branchMetrics(t, branch, status == dtmcli.StatusSucceed)
+	// snapshot shared state under lock to avoid data race with concurrent goroutines
+	t.mu.Lock()
+	lastTouched := t.lastTouched
+	nextCronInterval := t.NextCronInterval
+	t.mu.Unlock()
 	// if time pass 1500ms and NextCronInterval is not default, then reset NextCronInterval
-	if err == nil && (time.Since(t.lastTouched)+NowForwardDuration >= 1500*time.Millisecond ||
-		t.NextCronInterval > conf.RetryInterval && t.NextCronInterval > t.RetryInterval) {
+	if err == nil && (time.Since(lastTouched)+NowForwardDuration >= 1500*time.Millisecond ||
+		nextCronInterval > conf.RetryInterval && nextCronInterval > t.RetryInterval) {
 		t.touchCronTime(cronReset, 0)
 	} else if err == dtmimp.ErrOngoing {
 		t.touchCronTime(cronKeep, 0)
 	} else if err != nil {
 		t.touchCronTime(cronBackoff, 0)
+		t.mu.Lock()
 		v := t.NextCronInterval / t.getNextCronInterval(cronReset)
+		t.mu.Unlock()
 		retryCount := int64(math.Log2(float64(v)))
 		logger.Debugf("origin: %d v: %d retryCount: %d", t.getNextCronInterval(cronReset), v, retryCount)
 		if retryCount >= conf.AlertRetryLimit && conf.AlertWebHook != "" {

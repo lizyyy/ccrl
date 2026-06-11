@@ -2,6 +2,7 @@ package dtmsvr
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/dtm-labs/dtm/client/dtmcli"
@@ -17,8 +18,9 @@ type TransGlobal struct {
 	storage.TransGlobalStore
 	ReqExtra         map[string]string `json:"req_extra"`
 	Context          context.Context
-	lastTouched      time.Time // record the start time of process
+	lastTouched      time.Time  // record the start time of process
 	updateBranchSync bool
+	mu               sync.Mutex // protects lastTouched and NextCronInterval during concurrent branch execution
 }
 
 func (t *TransGlobal) setupPayloads() {

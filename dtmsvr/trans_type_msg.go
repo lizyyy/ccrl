@@ -86,6 +86,9 @@ func (t *transMsgProcessor) ProcessOnce(ctx context.Context, branches []TransBra
 	var started int
 	resultsChan := make(chan error, len(branches))
 	var err error
+	if t.Concurrent {
+		t.updateBranchSync = true
+	}
 	for i := range branches {
 		b := &branches[i]
 		if b.Op != dtmimp.OpAction || b.Status != dtmcli.StatusPrepared {
@@ -94,9 +97,9 @@ func (t *transMsgProcessor) ProcessOnce(ctx context.Context, branches []TransBra
 		if t.Concurrent {
 			copyCtx := NewAsyncContext(ctx)
 			started++
-			go func(ctx context.Context, pos int) {
-				resultsChan <- t.execBranch(ctx, b, pos)
-			}(copyCtx, i)
+			go func(ctx context.Context, branch *TransBranch, pos int) {
+				resultsChan <- t.execBranch(ctx, branch, pos)
+			}(copyCtx, b, i)
 		} else {
 			err = t.execBranch(ctx, b, i)
 			if err != nil {
