@@ -29,4 +29,5 @@ jobs:
           cache: pnpm
       - run: pnpm install
       - run: pnpm build
+      - run: pnpm check:pwa-assets
       - run: pnpx pkg-pr-new publish --compact --no-template --pnpm

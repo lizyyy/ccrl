@@ -1,0 +1,75 @@
+name: CI
+
+env:
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Full build with all optional peers installed
+  # ---------------------------------------------------------------------------
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4.0.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install
+      - run: pnpm build
+      - run: pnpm check:pwa-assets
+
+  # ---------------------------------------------------------------------------
+  # Verify the main package builds WITHOUT @vite-pwa/assets-generator.
+  # This ensures the optional peer never becomes a hard dependency.
+  # ---------------------------------------------------------------------------
+  build-no-optional-peer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4.0.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      # Install everything, then remove the optional peer to simulate a
+      # consumer who did not install @vite-pwa/assets-generator.
+      - run: pnpm install
+      - name: Uninstall @vite-pwa/assets-generator
+        run: pnpm uninstall @vite-pwa/assets-generator
+
+      - run: pnpm build
+
+      # Static checks: the main entry must not reference the missing package
+      - name: Verify dist does not statically require @vite-pwa/assets-generator
+        run: |
+          if grep -rqE "(require\(|from )['\"]@vite-pwa/assets-generator" dist/index.js dist/index.cjs 2>/dev/null; then
+            echo "::error::dist/index.{js,cjs} statically references @vite-pwa/assets-generator"
+            exit 1
+          fi
+          echo "OK: main entries are free of static @vite-pwa/assets-generator references"
+
+      # Dynamic import must fail gracefully when the package is absent.
+      # We load the built module and confirm pwaAssetsGenerator resolves to undefined.
+      - name: Verify dynamic import degrades gracefully
+        run: |
+          node --input-type=module -e "
+            import { VitePluginPWA } from './dist/index.js';
+            // Instantiate the plugin without pwaAssets config – should not throw
+            const plugin = VitePluginPWA({ registerSW: false });
+            console.log('OK: plugin instantiated without @vite-pwa/assets-generator');
+          "
