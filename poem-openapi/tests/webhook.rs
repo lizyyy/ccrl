@@ -1,6 +1,6 @@
-use poem::http::Method;
+use poem::{Route, http::Method, test::TestClient};
 use poem_openapi::{
-    OpenApiService, Tags, Webhook,
+    OpenApi, OpenApiService, Tags, Webhook,
     param::{Path, Query},
     payload::Json,
     registry::{
@@ -222,4 +222,79 @@ async fn external_docs() {
             description: None
         })
     );
+}
+
+#[tokio::test]
+async fn url_prefix_preserved_after_webhooks() {
+    struct Api;
+
+    #[OpenApi]
+    impl Api {
+        #[oai(path = "/hello", method = "get")]
+        async fn hello(&self) -> Json<String> {
+            Json("hello".to_string())
+        }
+    }
+
+    #[Webhook]
+    trait MyWebhooks {
+        #[oai(method = "post")]
+        #[allow(dead_code)]
+        fn on_event(&self, _body: Json<String>);
+    }
+
+    // url_prefix set BEFORE webhooks() — must NOT be silently dropped.
+    let service = OpenApiService::new(Api, "test", "1.0")
+        .url_prefix("/api")
+        .webhooks::<&dyn MyWebhooks>();
+
+    let spec: serde_json::Value = serde_json::from_str(&service.spec()).unwrap();
+
+    // The path in the spec must carry the /api prefix so it matches the
+    // runtime route when the service is mounted with Route::nest("/api", …).
+    assert!(
+        spec["paths"].get("/api/hello").is_some(),
+        "expected /api/hello in spec paths, got: {:?}",
+        spec["paths"]
+    );
+}
+
+#[tokio::test]
+async fn url_prefix_with_nested_route_spec_and_runtime_match() {
+    struct Api;
+
+    #[OpenApi]
+    impl Api {
+        #[oai(path = "/items", method = "get")]
+        async fn list_items(&self) -> Json<Vec<String>> {
+            Json(vec!["a".into(), "b".into()])
+        }
+    }
+
+    #[Webhook]
+    trait EventHooks {
+        #[oai(method = "post")]
+        #[allow(dead_code)]
+        fn item_created(&self, _body: Json<String>);
+    }
+
+    let service = OpenApiService::new(Api, "test", "1.0")
+        .webhooks::<&dyn EventHooks>()
+        .url_prefix("/api");
+
+    // Spec paths must include the /api prefix
+    let spec: serde_json::Value = serde_json::from_str(&service.spec()).unwrap();
+    assert!(
+        spec["paths"].get("/api/items").is_some(),
+        "spec should contain /api/items, got: {:?}",
+        spec["paths"]
+    );
+
+    // Runtime routes must also be reachable under the nested /api prefix.
+    let app = Route::new().nest("/api", service);
+    let cli = TestClient::new(app);
+    cli.get("/api/items")
+        .send()
+        .await
+        .assert_status_is_ok();
 }

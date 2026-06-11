@@ -308,7 +308,7 @@ impl<T, W> OpenApiService<T, W> {
             cookie_key: self.cookie_key,
             extra_response_headers: self.extra_response_headers,
             extra_request_headers: self.extra_request_headers,
-            url_prefix: None,
+            url_prefix: self.url_prefix,
         }
     }
 
