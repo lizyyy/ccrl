@@ -31,6 +31,7 @@ import com.dtstack.flink.sql.sink.rdb.writer.AppendOnlyWriter;
 import com.dtstack.flink.sql.sink.rdb.writer.JDBCWriter;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.flink.api.java.tuple.Tuple2;
+import org.apache.flink.metrics.Counter;
 import org.apache.flink.types.Row;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -83,6 +84,9 @@ public class JDBCUpsertOutputFormat extends AbstractJDBCOutputFormat<Tuple2<Bool
 
     private transient ScheduledExecutorService scheduler;
     private transient ScheduledFuture scheduledFuture;
+
+    static final String RECONNECT_ATTEMPTS_METRIC = "dtReconnectAttempts";
+    transient Counter reconnectAttempts;
 
     public JDBCUpsertOutputFormat(
             String name,
@@ -142,6 +146,7 @@ public class JDBCUpsertOutputFormat extends AbstractJDBCOutputFormat<Tuple2<Bool
                 password
             );
             initMetric();
+            reconnectAttempts = getRuntimeContext().getMetricGroup().counter(RECONNECT_ATTEMPTS_METRIC);
             if(jdbcWriter == null){
                 if (StringUtils.equalsIgnoreCase(updateMode, EUpdateMode.APPEND.name()) || keyFields == null || keyFields.length == 0) {
                     String insertSql = dialect.getInsertIntoStatement(schema, tableName, fieldNames, partitionFields);
@@ -191,19 +196,32 @@ public class JDBCUpsertOutputFormat extends AbstractJDBCOutputFormat<Tuple2<Bool
     }
 
     private void checkConnectionOpen() {
+        boolean valid = false;
         try {
-            if (!connection.isValid(10)) {
-                LOG.info("db connection reconnect..");
-                connection = JdbcConnectionUtil.getConnectionWithRetry(
-                    driverName,
-                    dbURL,
-                    username,
-                    password
-                );
-                jdbcWriter.prepareStatement(connection);
-            }
+            valid = connection.isValid(10);
         } catch (SQLException e) {
-            LOG.error("check connection open failed..", e);
+            LOG.warn("Connection validity check threw an exception, treating as invalid.", e);
+        }
+        if (valid) {
+            return;
+        }
+        LOG.warn("DB connection to [{}] is invalid, attempting reconnect.", dbURL);
+        try {
+            connection = JdbcConnectionUtil.getConnectionWithRetry(
+                driverName, dbURL, username, password);
+            jdbcWriter.prepareStatement(connection);
+            reconnectAttempts.inc();
+            LOG.info("DB connection reconnected successfully to [{}]. Total reconnect attempts: {}.",
+                dbURL, reconnectAttempts.getCount());
+        } catch (SQLException e) {
+            reconnectAttempts.inc();
+            LOG.error("DB connection reconnect failed to [{}]. Total reconnect attempts: {}.",
+                dbURL, reconnectAttempts.getCount(), e);
+        } catch (RuntimeException e) {
+            reconnectAttempts.inc();
+            LOG.error("DB connection reconnect failed to [{}]. Total reconnect attempts: {}.",
+                dbURL, reconnectAttempts.getCount(), e);
+            throw e;
         }
     }
 
