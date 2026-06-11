@@ -174,6 +174,34 @@ func TestGetBatteryStats_UnknownStatusOnly(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestGetBatteryStats_NegativeCapacitySkipped(t *testing.T) {
+	_, addBattery := setupFakeSysfs(t)
+	addBattery("BAT0", "-1", "Discharging")
+
+	_, _, err := GetBatteryStats()
+	assert.Error(t, err, "negative capacity should be skipped, leaving no valid batteries")
+}
+
+func TestGetBatteryStats_Over100CapacitySkipped(t *testing.T) {
+	_, addBattery := setupFakeSysfs(t)
+	addBattery("BAT0", "256", "Discharging")
+
+	_, _, err := GetBatteryStats()
+	assert.Error(t, err, "capacity > 100 should be skipped")
+}
+
+func TestGetBatteryStats_AnomalousCapacityWithValidBattery(t *testing.T) {
+	_, addBattery := setupFakeSysfs(t)
+	addBattery("BAT0", "50", "Discharging")
+	addBattery("BAT1", "-5", "Discharging")
+	addBattery("BAT2", "200", "Charging")
+
+	pct, state, err := GetBatteryStats()
+	assert.NoError(t, err)
+	assert.Equal(t, uint8(50), pct, "only BAT0 should be counted")
+	assert.Equal(t, stateDischarging, state)
+}
+
 func TestHasReadableBattery_True(t *testing.T) {
 	_, addBattery := setupFakeSysfs(t)
 	addBattery("BAT0", "50", "Charging")

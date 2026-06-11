@@ -99,7 +99,7 @@ func GetBatteryStats() (batteryPercent uint8, batteryState uint8, err error) {
 			continue
 		}
 		cap, parseErr := strconv.Atoi(capStr)
-		if parseErr != nil {
+		if parseErr != nil || cap < 0 || cap > 100 {
 			continue
 		}
 		totalPercent += cap
