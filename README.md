@@ -171,6 +171,75 @@ All Ruby definition files bundled with ruby-build include checksums for packages
 
 See the next section for more information on how to author checksums.
 
+#### Package Caching
+
+ruby-build can cache downloaded tarballs to avoid re-downloading them on
+subsequent installs. This is especially useful on corporate intranets where
+machines may have limited or no access to the public internet.
+
+##### Enabling the cache
+
+Set `RUBY_BUILD_CACHE_PATH` to a directory that **already exists**:
+
+```sh
+mkdir -p ~/.ruby-build-cache
+export RUBY_BUILD_CACHE_PATH=~/.ruby-build-cache
+ruby-build 3.4.9 ~/.rubies/ruby-3.4.9
+```
+
+When invoked as an rbenv plugin (`rbenv install`), the cache path defaults to
+`~/.rbenv/cache` if that directory exists. To enable it:
+
+```sh
+mkdir -p "$(rbenv root)/cache"
+rbenv install 3.4.9
+```
+
+> [!NOTE]
+> ruby-build never creates the cache directory itself. If the path does not
+> point to an existing directory, caching is silently disabled.
+
+##### How the cache works
+
+When `RUBY_BUILD_CACHE_PATH` is set and valid:
+
+1. Before downloading, ruby-build checks whether the tarball already exists in
+   the cache directory **and** passes checksum verification. If so, the download
+   is skipped entirely.
+2. If the cached copy is missing or fails checksum verification, ruby-build
+   downloads the package from the mirror/origin as usual.
+3. After a successful download, the file is moved into the cache directory so
+   that future installs can reuse it.
+
+##### Pre-populating the cache (air-gapped / intranet installs)
+
+You can place tarballs into the cache directory ahead of time. The filename
+must match what ruby-build expects, which is `<package_name>.tar.gz` (or
+`.tar.bz2`). For example, to pre-seed Ruby 3.4.9:
+
+```sh
+mkdir -p "$(rbenv root)/cache"
+cp ruby-3.4.9.tar.gz "$(rbenv root)/cache/"
+rbenv install 3.4.9   # uses the cached file, no download needed
+```
+
+The file will be verified against the checksum embedded in the build definition
+before use. If verification fails (e.g. the file is corrupt or is a different
+version), ruby-build will fall back to downloading from the original URL and
+then **replace** the invalid cached file with the freshly downloaded one.
+
+If the build definition does not include a checksum, the cached file is matched
+by filename alone with no integrity check. Similarly, if no checksum tool
+(`shasum`, `sha256sum`, etc.) is available on the system, verification is
+skipped and the cached file is used as-is.
+
+##### Git repository caching
+
+For git-based installs (e.g. `ruby-dev`), the cache stores a bare clone of the
+repository under `RUBY_BUILD_CACHE_PATH`. Subsequent installs run `git fetch`
+to update the bare clone, then clone locally from it, avoiding a full remote
+fetch each time.
+
 #### Package Mirrors
 
 You may specify a custom mirror by setting `RUBY_BUILD_MIRROR_URL`. When set,
