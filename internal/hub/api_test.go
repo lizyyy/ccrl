@@ -202,6 +202,65 @@ func TestApiRoutesAuthentication(t *testing.T) {
 			ExpectedContent: []string{"The authorized record is not allowed to perform this action."},
 			TestAppFactory:  testAppFactory,
 		},
+		// --- universal-token: no echo-back of unmatched tokens ---
+		{
+			Name:   "GET /universal-token - unmatched token should not be echoed (permanent)",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?token=attacker-probe-xyz",
+			Headers: map[string]string{
+				"Authorization": userToken,
+			},
+			ExpectedStatus:     200,
+			ExpectedContent:    []string{`"active":false`, `"token":""`},
+			NotExpectedContent: []string{"attacker-probe-xyz"},
+			TestAppFactory:     testAppFactory,
+		},
+		{
+			Name:   "GET /universal-token - disable should not echo token",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?enable=0&token=disable-probe-xyz",
+			Headers: map[string]string{
+				"Authorization": userToken,
+			},
+			ExpectedStatus:     200,
+			ExpectedContent:    []string{`"active":false`, `"token":""`},
+			NotExpectedContent: []string{"disable-probe-xyz"},
+			TestAppFactory:     testAppFactory,
+		},
+		{
+			Name:   "GET /universal-token - enable ephemeral should return token",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?enable=1&token=ephemeral-valid-token",
+			Headers: map[string]string{
+				"Authorization": userToken,
+			},
+			ExpectedStatus:  200,
+			ExpectedContent: []string{`"active":true`, "ephemeral-valid-token", `"permanent":false`},
+			TestAppFactory:  testAppFactory,
+		},
+		{
+			Name:   "GET /universal-token - matching ephemeral token should be returned",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?token=ephemeral-valid-token",
+			Headers: map[string]string{
+				"Authorization": userToken,
+			},
+			ExpectedStatus:  200,
+			ExpectedContent: []string{`"active":true`, "ephemeral-valid-token"},
+			TestAppFactory:  testAppFactory,
+		},
+		{
+			Name:   "GET /universal-token - unmatched token should not be echoed (ephemeral)",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?token=ephemeral-wrong-xyz",
+			Headers: map[string]string{
+				"Authorization": userToken,
+			},
+			ExpectedStatus:     200,
+			ExpectedContent:    []string{`"active":false`, `"token":""`},
+			NotExpectedContent: []string{"ephemeral-wrong-xyz"},
+			TestAppFactory:     testAppFactory,
+		},
 		{
 			Name:   "POST /smart/refresh - missing system should fail 400 with user auth",
 			Method: http.MethodPost,

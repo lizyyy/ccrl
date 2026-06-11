@@ -223,7 +223,7 @@ func (h *Hub) getUniversalToken(e *core.RequestEvent) error {
 	if enable == "0" {
 		tokenMap.RemovebyValue(userID)
 		_ = deletePermanent()
-		return e.JSON(http.StatusOK, map[string]any{"token": token, "active": false, "permanent": false})
+		return e.JSON(http.StatusOK, map[string]any{"token": "", "active": false, "permanent": false})
 	}
 
 	// Enable universal token (ephemeral or permanent)
@@ -255,8 +255,8 @@ func (h *Hub) getUniversalToken(e *core.RequestEvent) error {
 		if token == "" || token == dbToken {
 			return e.JSON(http.StatusOK, map[string]any{"token": dbToken, "active": true, "permanent": true})
 		}
-		// Token doesn't match their permanent token (avoid leaking other info)
-		return e.JSON(http.StatusOK, map[string]any{"token": token, "active": false, "permanent": false})
+		// Token doesn't match their permanent token — don't echo the request token
+		return e.JSON(http.StatusOK, map[string]any{"token": "", "active": false, "permanent": false})
 	}
 
 	// No permanent token; fall back to ephemeral token map.
@@ -272,8 +272,11 @@ func (h *Hub) getUniversalToken(e *core.RequestEvent) error {
 	// Token is considered active only if it belongs to the current user.
 	activeUser, ok := tokenMap.GetOk(token)
 	active := ok && activeUser == userID
-	response := map[string]any{"token": token, "active": active, "permanent": false}
-	return e.JSON(http.StatusOK, response)
+	responseToken := ""
+	if active {
+		responseToken = token
+	}
+	return e.JSON(http.StatusOK, map[string]any{"token": responseToken, "active": active, "permanent": false})
 }
 
 // getHeartbeatStatus returns current heartbeat configuration and whether it's enabled
