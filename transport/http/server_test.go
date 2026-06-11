@@ -3,6 +3,7 @@ package http_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/ioutil"
 	"net/http"
 	"net/http/httptest"
@@ -412,6 +413,37 @@ func TestNoOpRequestDecoder(t *testing.T) {
 	handler.ServeHTTP(resw, req)
 	if resw.Code != http.StatusOK {
 		t.Errorf("Expected status code %d but got %d", http.StatusOK, resw.Code)
+	}
+}
+
+func TestWrappedError(t *testing.T) {
+	// An enhancedError wrapped with fmt.Errorf should still have its
+	// StatusCode, Headers, and JSON body honored by DefaultErrorEncoder.
+	handler := httptransport.NewServer(
+		func(context.Context, interface{}) (interface{}, error) {
+			return nil, fmt.Errorf("wrapped: %w", enhancedError{})
+		},
+		func(context.Context, *http.Request) (interface{}, error) { return struct{}{}, nil },
+		func(_ context.Context, w http.ResponseWriter, _ interface{}) error { return nil },
+	)
+
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	resp, err := http.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if want, have := http.StatusTeapot, resp.StatusCode; want != have {
+		t.Errorf("StatusCode: want %d, have %d", want, have)
+	}
+	if want, have := "1", resp.Header.Get("X-Enhanced"); want != have {
+		t.Errorf("X-Enhanced: want %q, have %q", want, have)
+	}
+	buf, _ := ioutil.ReadAll(resp.Body)
+	if want, have := `{"err":"enhanced"}`, strings.TrimSpace(string(buf)); want != have {
+		t.Errorf("Body: want %s, have %s", want, have)
 	}
 }
 
