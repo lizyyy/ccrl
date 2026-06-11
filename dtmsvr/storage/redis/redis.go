@@ -71,9 +71,12 @@ func (s *Store) ScanTransGlobalStores(position *string, limit int64, condition s
 	globals := []storage.TransGlobalStore{}
 	redis := redisGet()
 	for {
-		limit -= int64(len(globals))
-		keys, nextCursor, err := redis.Scan(ctx, lid, conf.Store.RedisPrefix+"_g_*", limit).Result()
-		logger.Debugf("calling redis scan: SCAN %d MATCH %s COUNT %d ,scan result: nextCursor:%d keys_len:%d", lid, conf.Store.RedisPrefix+"_g_*", limit, nextCursor, len(keys))
+		remaining := limit - int64(len(globals))
+		if remaining <= 0 {
+			break
+		}
+		keys, nextCursor, err := redis.Scan(ctx, lid, conf.Store.RedisPrefix+"_g_*", remaining).Result()
+		logger.Debugf("calling redis scan: SCAN %d MATCH %s COUNT %d ,scan result: nextCursor:%d keys_len:%d", lid, conf.Store.RedisPrefix+"_g_*", remaining, nextCursor, len(keys))
 
 		dtmimp.E2P(err)
 
@@ -90,14 +93,14 @@ func (s *Store) ScanTransGlobalStores(position *string, limit int64, condition s
 					globals = append(globals, global)
 				}
 				// redis.Scan may return more records than limit
-				if len(globals) >= int(limit) {
+				if int64(len(globals)) >= limit {
 					break
 				}
 			}
 		}
 
 		lid = nextCursor
-		if len(globals) >= int(limit) || nextCursor == 0 {
+		if int64(len(globals)) >= limit || nextCursor == 0 {
 			break
 		}
 	}
@@ -377,9 +380,12 @@ func (s *Store) ScanKV(cat string, position *string, limit int64) []storage.KVSt
 	kvs := []storage.KVStore{}
 	redis := redisGet()
 	for {
-		limit -= int64(len(kvs))
-		keys, nextCursor, err := redis.Scan(ctx, lid, conf.Store.RedisPrefix+"_kv_"+cat+"_*", limit).Result()
-		logger.Debugf("calling redis scan: SCAN %d MATCH %s COUNT %d ,scan result: nextCursor:%d keys_len:%d", lid, conf.Store.RedisPrefix+"_kv_"+cat+"_*", limit, nextCursor, len(keys))
+		remaining := limit - int64(len(kvs))
+		if remaining <= 0 {
+			break
+		}
+		keys, nextCursor, err := redis.Scan(ctx, lid, conf.Store.RedisPrefix+"_kv_"+cat+"_*", remaining).Result()
+		logger.Debugf("calling redis scan: SCAN %d MATCH %s COUNT %d ,scan result: nextCursor:%d keys_len:%d", lid, conf.Store.RedisPrefix+"_kv_"+cat+"_*", remaining, nextCursor, len(keys))
 		dtmimp.E2P(err)
 		if len(keys) > 0 {
 			values, err := redis.MGet(ctx, keys...).Result()
@@ -392,12 +398,16 @@ func (s *Store) ScanKV(cat string, position *string, limit int64) []storage.KVSt
 				kv := storage.KVStore{}
 				dtmimp.MustUnmarshalString(v.(string), &kv)
 				kvs = append(kvs, kv)
+				// redis.Scan may return more records than limit
+				if int64(len(kvs)) >= limit {
+					break
+				}
 			}
 		}
 
 		lid = nextCursor
 		// for redis, `count` in `scan` command is only a hint, may return more than `count` items
-		if len(kvs) >= int(limit) || nextCursor == 0 {
+		if int64(len(kvs)) >= limit || nextCursor == 0 {
 			break
 		}
 	}
