@@ -76,7 +76,8 @@ func (t *transSagaProcessor) ProcessOnce(ctx context.Context, branches []TransBr
 	// resultStats
 	var rsAToStart, rsAStarted, rsADone, rsAFailed, rsASucceed, rsCToStart, rsCDone, rsCSucceed int
 	var failureError error
-	branchResults := make([]branchResult, n) // save the branch result
+	branchResults := make([]branchResult, n)  // save the branch result
+	branchRetryCount := make(map[int]int64) // per-branch retry counter
 	for i := 0; i < n; i++ {
 		b := branches[i]
 		if b.Op == dtmimp.OpAction {
@@ -173,19 +174,19 @@ func (t *transSagaProcessor) ProcessOnce(ctx context.Context, branches []TransBr
 			br := &branchResults[r.index]
 			br.status = r.status
 			if r.op == dtmimp.OpAction {
-				// if t.RetryLimit > 0, should check the retry count
+				// if t.RetryLimit > 0, should check the per-branch retry count
 				if t.RetryLimit > 0 && (r.status == dtmcli.StatusPrepared || r.status == dtmcli.StatusSubmitted) {
-					// if t.RetryCount < t.RetryLimit, branch will be retried util RetryLimit = 0
-					if t.RetryCount < t.RetryLimit {
-						t.RetryCount++
-						logger.Infof("Retrying branch %s %s %s, t.RetryLimit: %d, t.RetryCount: %d",
-							branches[r.index].BranchID, branches[r.index].Op, branches[r.index].URL, t.RetryLimit, t.RetryCount)
+					// if per-branch RetryCount < RetryLimit, branch will be retried
+					if branchRetryCount[r.index] < t.RetryLimit {
+						branchRetryCount[r.index]++
+						logger.Infof("Retrying branch %s %s %s, RetryLimit: %d, branchRetryCount: %d",
+							branches[r.index].BranchID, branches[r.index].Op, branches[r.index].URL, t.RetryLimit, branchRetryCount[r.index])
 						copyCtx := NewAsyncContext(ctx)
 						go asyncExecBranch(copyCtx, r.index)
 						break
 					}
-					// if t.RetryCount = t.RetryLimit, trans will be aborted
-					t.changeStatus(dtmcli.StatusAborting, withRollbackReason(fmt.Sprintf("RetryCount is greater than RetryLimit, RetryLimit: %v", t.RetryLimit)))
+					// if per-branch RetryCount >= RetryLimit, trans will be aborted
+					t.changeStatus(dtmcli.StatusAborting, withRollbackReason(fmt.Sprintf("branch %s RetryCount is greater than RetryLimit, RetryLimit: %v", branches[r.index].BranchID, t.RetryLimit)))
 					break
 				}
 				rsADone++

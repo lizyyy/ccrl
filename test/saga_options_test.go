@@ -166,5 +166,22 @@ func TestSagaGlobalTransWithRetryLimitNo(t *testing.T) {
 	waitTransProcessed(gid)
 	assert.Equal(t, StatusFailed, getTransStatus(saga.Gid))
 	assert.Equal(t, []string{StatusSucceed, StatusSucceed, StatusSucceed, StatusPrepared}, getBranchesStatus(saga.Gid))
-	assert.Equal(t, `RetryCount is greater than RetryLimit, RetryLimit: 1`, getTrans(gid).RollbackReason)
+	assert.Equal(t, `branch 02 RetryCount is greater than RetryLimit, RetryLimit: 1`, getTrans(gid).RollbackReason)
+}
+
+func TestSagaRetryLimitPerBranch(t *testing.T) {
+	saga := genSaga(dtmimp.GetFuncName(), false, false)
+	saga.SetConcurrent()
+	saga.WaitResult = true
+	saga.WithRetryLimit(1)
+	// Both branches fail once then succeed on retry.
+	// With global counting, total retries = 2 >= RetryLimit(1), causing premature abort.
+	// With per-branch counting, each branch retries once independently and succeeds.
+	busi.MainSwitch.TransOutResult.SetOnce("ERROR")
+	busi.MainSwitch.TransInResult.SetOnce("ERROR")
+	err := saga.Submit()
+	assert.Nil(t, err)
+	waitTransProcessed(saga.Gid)
+	assert.Equal(t, StatusSucceed, getTransStatus(saga.Gid))
+	assert.Equal(t, []string{StatusPrepared, StatusSucceed, StatusPrepared, StatusSucceed}, getBranchesStatus(saga.Gid))
 }
