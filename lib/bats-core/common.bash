@@ -267,8 +267,14 @@ bats_approx_realpath() { # <output-variable> <path>
 
 bats_format_file_line_reference_uri() {
   local filename=${1?} line=${2?}
-  bats_approx_realpath filename "$filename"
-  printf -v "$output" "file://%s:%d" "$filename" "$line"
+  if [[ -n "${BATS_SOURCE_URI_BASE:-}" ]]; then
+    # produce clickable link: {base}/{relative_path}#L{line}
+    local rel_path="${filename#"$BATS_CWD"/}"
+    printf -v "$output" "%s/%s#L%d" "$BATS_SOURCE_URI_BASE" "$rel_path" "$line"
+  else
+    bats_approx_realpath filename "$filename"
+    printf -v "$output" "file://%s:%d" "$filename" "$line"
+  fi
 }
 
 # execute command with backed up path

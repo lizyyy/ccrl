@@ -176,7 +176,12 @@ bats_normalize_windows_dir_path() { # <output-var> <path>
 bats_emit_trace_context() {
   local padding='$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$'
   local reference
-  bats_format_file_line_reference reference "${file##*/}" "$line"
+  local trace_file="${file##*/}" # default: basename for compact display
+  if [[ -n "${BATS_SOURCE_URI_BASE:-}" && "$BATS_LINE_REFERENCE_FORMAT" == uri ]]; then
+    # use relative path so the URI is a valid link
+    trace_file="${file#"$BATS_CWD"/}"
+  fi
+  bats_format_file_line_reference reference "$trace_file" "$line"
   printf '%s [%s]\n' "${padding::${#BASH_LINENO[@]}-limit-3}" "$reference" >&4
 }
 
