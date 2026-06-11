@@ -331,7 +331,7 @@ Event Listener Error Conditions
 +++++++++++++++++++++++++++++++
 
 If the event listener process dies while the event is being
-transmitted to its stdin, or if it dies before sending an result
+transmitted to its stdin, or if it dies before sending a result
 structure back to supervisord, the event is assumed to not be
 processed and will be rebuffered by supervisord and sent again later.
 
@@ -341,6 +341,136 @@ event listener is in, the event listener will be placed into the
 ``UNKNOWN`` state, and no further event notifications will be sent to
 it.  If an event was being processed by the listener during this time,
 it will be rebuffered and sent again later.
+
+.. _event_listener_troubleshooting:
+
+Troubleshooting Event Listeners
++++++++++++++++++++++++++++++++
+
+When a Python event listener is stuck in ``BUSY``, stops receiving
+events, or exits immediately after startup, the cause is almost always
+a violation of the stdout protocol.  This section lists the most
+common pitfalls and how to fix them.
+
+**Only protocol messages may be written to stdout.**
+
+Supervisor parses every byte that an event listener writes to its
+stdout.  The only valid stdout output is:
+
+- ``READY\n`` (to transition from ``ACKNOWLEDGED`` to ``READY``), and
+- ``RESULT <length>\n<content>`` (to acknowledge an event).
+
+Any other data on stdout — including debug prints, tracebacks, or
+accidental whitespace — causes the listener to enter the ``UNKNOWN``
+state.  Once in ``UNKNOWN``, the listener will **never** receive
+another event for the remainder of its process lifetime.  Supervisor
+logs a warning when this happens:
+
+.. code-block:: text
+
+   <name>: has entered the UNKNOWN state and will no longer receive
+   events, this usually indicates the process violated the
+   eventlistener protocol
+
+Checklist: stdout protocol
+@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+- **Never use ``print()`` for logging.**  Python's ``print()`` writes
+  to stdout by default.  Use ``sys.stderr`` for all diagnostic output
+  (see the example listener above).
+
+- **Never print tracebacks to stdout.**  If an exception occurs while
+  the listener is in the ``READY`` state, any stdout output (even a
+  single byte) immediately triggers the ``UNKNOWN`` state.
+
+- **The ``RESULT`` line must use the exact format**
+  ``RESULT <length>\n<content>`` where ``<length>`` is a decimal
+  integer representing the byte length of ``<content>``.  For example
+  ``RESULT 2\nOK`` is correct; ``RESULT OK\n`` or ``RESULT 2\nOK\n``
+  (trailing newline included in the count) will be rejected.
+
+- **The default result handler only accepts ``OK``.**  Any result
+  content other than the two bytes ``OK`` causes the event to be
+  rejected and rebuffered for later retry.  Returning ``FAIL`` is a
+  valid way to signal that the listener could not process the event
+  and wants it retried.
+
+Checklist: stdout flushing
+@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+- **Flush stdout after every protocol message.**  Python buffers
+  stdout by default.  If ``READY\n`` or ``RESULT 2\nOK`` sits in
+  Python's internal buffer and is never flushed, supervisor never
+  receives it.  The listener stays in ``ACKNOWLEDGED`` (startup) or
+  ``BUSY`` (after receiving an event) forever.  Always call
+  ``sys.stdout.flush()`` after writing a protocol message.
+
+- **Set ``PYTHONUNBUFFERED=1``** in the environment, or run the
+  listener with ``python -u``, to disable Python's stdout buffering
+  entirely.  This is the simplest defense against forgotten flush
+  calls:
+
+  .. code-block:: ini
+
+     [eventlistener:mylistener]
+     command=python -u /path/to/mylistener.py
+     events=PROCESS_STATE
+     environment=PYTHONUNBUFFERED="1"
+
+Checklist: stderr logging
+@@@@@@@@@@@@@@@@@@@@@@@@@
+
+- **Use stderr for all diagnostic output.**  The listener may write
+  freely to stderr without affecting the protocol.  Stderr output is
+  logged to the file configured by ``stderr_logfile`` in the
+  ``[eventlistener:x]`` section (subject to rotation via
+  ``stderr_logfile_maxbytes`` and ``stderr_logfile_backups``).
+
+- **Never set ``redirect_stderr=true``** in an ``[eventlistener:x]``
+  section.  When ``redirect_stderr`` is true, supervisor merges the
+  stderr pipe into stdout.  Any stderr output then arrives on stdout
+  and is parsed as protocol data, immediately causing the ``UNKNOWN``
+  state.  Supervisor will reject this configuration at startup.
+
+Checklist: startup and exit
+@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+- **The listener must send ``READY\n`` on startup.**  After the
+  process starts, supervisor places it in the ``ACKNOWLEDGED`` state
+  and waits.  Until the listener writes ``READY\n`` to stdout (and
+  flushes it), no events will be dispatched.  If the listener performs
+  long-running initialization before sending ``READY\n``, it will
+  appear to be "stuck" during that period.
+
+- **If the listener exits before sending ``READY\n``**, supervisor
+  treats it as a normal process exit and may restart it (depending on
+  ``autorestart``).  Check ``stderr_logfile`` for Python tracebacks
+  that occur during import or initialization.
+
+- **If the listener crashes while ``BUSY``** (exits before sending a
+  ``RESULT``), the event is rebuffered and will be retried with
+  another process in the pool (or after restart).
+
+Checklist: pool and buffer limits
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+
+- **``buffer_size`` controls the event queue depth.**  The default is
+  10.  When the queue is full and a new event arrives, supervisor
+  **discards the oldest event** and logs an error.  If events are
+  being silently dropped, increase ``buffer_size`` or add more
+  listener processes (``numprocs``).
+
+- **Pool congestion causes buffering, not loss.**  If all listeners
+  in the pool are ``BUSY`` (or in ``UNKNOWN`` state), new events are
+  held in the buffer queue and retried on each iteration of the
+  supervisor main loop.  Supervisor logs a warning when events cannot
+  be dispatched immediately.
+
+- **Listeners in ``UNKNOWN`` state count as unavailable.**  They
+  remain running but consume a slot in the pool.  If all listeners
+  enter ``UNKNOWN``, the pool can never dispatch events.  Use
+  ``supervisorctl status`` to check listener process state and review
+  the supervisor log for protocol violation warnings.
 
 Miscellaneous
 +++++++++++++

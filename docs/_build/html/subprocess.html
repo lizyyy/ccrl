@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+
+<html lang="en" data-content_root="./">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Subprocesses &#8212; Supervisor 4.4.0.dev0 documentation</title>
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=03e43079" />
+    <link rel="stylesheet" type="text/css" href="_static/repoze.css?v=c62951af" />
+    <script src="_static/documentation_options.js?v=87216af9"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Logging" href="logging.html" />
+    <link rel="prev" title="Configuration File" href="configuration.html" />
+   
+  <link rel="stylesheet" href="_static/custom.css" type="text/css" />
+  
+
+  
+  
+
+  </head><body>
+  
+
+    <div class="document">
+      <div class="documentwrapper">
+        <div class="bodywrapper">
+          
+
+          <div class="body" role="main">
+            
+  <section id="subprocesses">
+<h1>Subprocesses<a class="headerlink" href="#subprocesses" title="Link to this heading">¶</a></h1>
+<p><strong class="program">supervisord</strong>’s primary purpose is to create and manage
+processes based on data in its configuration file.  It does this by
+creating subprocesses.  Each subprocess spawned by supervisor is
+managed for the entirety of its lifetime by supervisord
+(<strong class="program">supervisord</strong> is the parent process of each process it
+creates).  When a child dies, supervisor is notified of its death via
+the <code class="docutils literal notranslate"><span class="pre">SIGCHLD</span></code> signal, and it performs the appropriate operation.</p>
+<section id="nondaemonizing-of-subprocesses">
+<span id="id1"></span><h2>Nondaemonizing of Subprocesses<a class="headerlink" href="#nondaemonizing-of-subprocesses" title="Link to this heading">¶</a></h2>
+<p>Programs meant to be run under supervisor should not daemonize
+themselves.  Instead, they should run in the foreground.  They should
+not detach from the terminal from which they are started.</p>
+<p>The easiest way to tell if a program will run in the foreground is to
+run the command that invokes the program from a shell prompt.  If it
+gives you control of the terminal back, but continues running, it’s
+daemonizing itself and that will almost certainly be the wrong way to
+run it under supervisor.  You want to run a command that essentially
+requires you to press <kbd class="kbd docutils literal notranslate">Ctrl</kbd>-<kbd class="kbd docutils literal notranslate">C</kbd> to get control of the terminal
+back.  If it gives you a shell prompt back after running it without
+needing to press <kbd class="kbd docutils literal notranslate">Ctrl</kbd>-<kbd class="kbd docutils literal notranslate">C</kbd>, it’s not useful under supervisor.  All
+programs have options to be run in the foreground but there’s no
+“standard way” to do it; you’ll need to read the documentation for
+each program.</p>
+<p>Below are configuration file examples that are known to start
+common programs in “foreground” mode under Supervisor.</p>
+<section id="examples-of-program-configurations">
+<h3>Examples of Program Configurations<a class="headerlink" href="#examples-of-program-configurations" title="Link to this heading">¶</a></h3>
+<p>Here are some “real world” program configuration examples:</p>
+<section id="apache-2-2-6">
+<h4>Apache 2.2.6<a class="headerlink" href="#apache-2-2-6" title="Link to this heading">¶</a></h4>
+<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[program:apache2]</span>
+<span class="na">command</span><span class="o">=</span><span class="s">/path/to/httpd -c &quot;ErrorLog /dev/stdout&quot; -DFOREGROUND</span>
+<span class="na">redirect_stderr</span><span class="o">=</span><span class="s">true</span>
+</pre></div>
+</div>
+</section>
+<section id="two-zope-2-x-instances-and-one-zeo-server">
+<h4>Two Zope 2.X instances and one ZEO server<a class="headerlink" href="#two-zope-2-x-instances-and-one-zeo-server" title="Link to this heading">¶</a></h4>
+<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[program:zeo]</span>
+<span class="na">command</span><span class="o">=</span><span class="s">/path/to/runzeo</span>
+<span class="na">priority</span><span class="o">=</span><span class="s">1</span>
+
+<span class="k">[program:zope1]</span>
+<span class="na">command</span><span class="o">=</span><span class="s">/path/to/instance/home/bin/runzope</span>
+<span class="na">priority</span><span class="o">=</span><span class="s">2</span>
+<span class="na">redirect_stderr</span><span class="o">=</span><span class="s">true</span>
+
+<span class="k">[program:zope2]</span>
+<span class="na">command</span><span class="o">=</span><span class="s">/path/to/another/instance/home/bin/runzope</span>
+<span class="na">priority</span><span class="o">=</span><span class="s">2</span>
+<span class="na">redirect_stderr</span><span class="o">=</span><span class="s">true</span>
+</pre></div>
+</div>
+</section>
+<section id="postgres-8-x">
+<h4>Postgres 8.X<a class="headerlink" href="#postgres-8-x" title="Link to this heading">¶</a></h4>
+<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[program:postgres]</span>
+<span class="na">command</span><span class="o">=</span><span class="s">/path/to/postmaster</span>
+<span class="c1">; we use the &quot;fast&quot; shutdown signal SIGINT</span>
+<span class="na">stopsignal</span><span class="o">=</span><span class="s">INT</span>
+<span class="na">redirect_stderr</span><span class="o">=</span><span class="s">true</span>
+</pre></div>
+</div>
+</section>
+<section id="openldap-slapd">
+<h4>OpenLDAP <strong class="program">slapd</strong><a class="headerlink" href="#openldap-slapd" title="Link to this heading">¶</a></h4>
+<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[program:slapd]</span>
+<span class="na">command</span><span class="o">=</span><span class="s">/path/to/slapd -f /path/to/slapd.conf -h ldap://0.0.0.0:8888</span>
+<span class="na">redirect_stderr</span><span class="o">=</span><span class="s">true</span>
+</pre></div>
+</div>
+</section>
+</section>
+<section id="other-examples">
+<h3>Other Examples<a class="headerlink" href="#other-examples" title="Link to this heading">¶</a></h3>
+<p>Other examples of shell scripts that could be used to start services
+under <strong class="program">supervisord</strong> can be found at
+<a class="reference external" href="http://thedjbway.b0llix.net/services.html">http://thedjbway.b0llix.net/services.html</a>.  These examples are
+actually for <strong class="program">daemontools</strong> but the premise is the same for
+supervisor.</p>
+<p>Another collection of recipes for starting various programs in the
+foreground is available from <a class="reference external" href="http://smarden.org/runit/runscripts.html">http://smarden.org/runit/runscripts.html</a>.</p>
+</section>
+</section>
+<section id="pidproxy-program">
+<h2><strong class="program">pidproxy</strong> Program<a class="headerlink" href="#pidproxy-program" title="Link to this heading">¶</a></h2>
+<p>Some processes (like <strong class="program">mysqld</strong>) ignore signals sent to the
+actual process which is spawned by <strong class="program">supervisord</strong>.  Instead, a
+“special” thread/process is created by these kinds of programs which
+is responsible for handling signals.  This is problematic because
+<strong class="program">supervisord</strong> can only kill a process which it creates
+itself.  If a process created by <strong class="program">supervisord</strong> creates its
+own child processes, <strong class="program">supervisord</strong> cannot kill them.</p>
+<p>Fortunately, these types of programs typically write a “pidfile” which
+contains the “special” process’ PID, and is meant to be read and used
+in order to kill the process.  As a workaround for this case, a
+special <strong class="program">pidproxy</strong> program can handle startup of these kinds
+of processes.  The <strong class="program">pidproxy</strong> program is a small shim that
+starts a process, and upon the receipt of a signal, sends the signal
+to the pid provided in a pidfile.  A sample configuration program
+entry for a pidproxy-enabled program is provided below.</p>
+<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[program:mysql]</span>
+<span class="na">command</span><span class="o">=</span><span class="s">/path/to/pidproxy /path/to/pidfile /path/to/mysqld_safe</span>
+</pre></div>
+</div>
+<p>The <strong class="program">pidproxy</strong> program is put into your configuration’s
+<code class="docutils literal notranslate"><span class="pre">$BINDIR</span></code> when supervisor is installed (it is a “console script”).</p>
+</section>
+<section id="subprocess-environment">
+<span id="id2"></span><h2>Subprocess Environment<a class="headerlink" href="#subprocess-environment" title="Link to this heading">¶</a></h2>
+<p>Subprocesses will inherit the environment of the shell used to start
+the <strong class="program">supervisord</strong> program.  Several environment variables
+will be set by <strong class="program">supervisord</strong> itself in the child’s
+environment also, including <span class="target" id="index-0"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">SUPERVISOR_ENABLED</span></code> (a flag
+indicating the process is under supervisor control),
+<span class="target" id="index-1"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">SUPERVISOR_PROCESS_NAME</span></code> (the config-file-specified process
+name for this process) and <span class="target" id="index-2"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">SUPERVISOR_GROUP_NAME</span></code> (the
+config-file-specified process group name for the child process).</p>
+<p>These environment variables may be overridden within the
+<code class="docutils literal notranslate"><span class="pre">[supervisord]</span></code> section config option named <code class="docutils literal notranslate"><span class="pre">environment</span></code> (applies
+to all subprocesses) or within the per- <code class="docutils literal notranslate"><span class="pre">[program:x]</span></code> section
+<code class="docutils literal notranslate"><span class="pre">environment</span></code> config option (applies only to the subprocess
+specified within the <code class="docutils literal notranslate"><span class="pre">[program:x]</span></code> section).  These “environment”
+settings are additive.  In other words, each subprocess’ environment
+will consist of:</p>
+<blockquote>
+<div><p>The environment variables set within the shell used to start
+supervisord…</p>
+<p>… added-to/overridden-by …</p>
+<dl>
+<dt>… the environment variables set within the “environment” global</dt><dd><blockquote>
+<div><p>config option …</p>
+</div></blockquote>
+<p>… added-to/overridden-by …</p>
+<dl class="simple">
+<dt>… supervisor-specific environment variables</dt><dd><p>(<span class="target" id="index-3"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">SUPERVISOR_ENABLED</span></code>,
+<span class="target" id="index-4"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">SUPERVISOR_PROCESS_NAME</span></code>,
+<span class="target" id="index-5"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">SUPERVISOR_GROUP_NAME</span></code>) ..</p>
+</dd>
+</dl>
+<p>… added-to/overridden-by …</p>
+<dl class="simple">
+<dt>… the environment variables set within the per-process</dt><dd><p>“environment” config option.</p>
+</dd>
+</dl>
+</dd>
+</dl>
+</div></blockquote>
+<p>No shell is executed by <strong class="program">supervisord</strong> when it runs a
+subprocess, so environment variables such as <span class="target" id="index-6"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">USER</span></code>,
+<span class="target" id="index-7"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">PATH</span></code>, <span class="target" id="index-8"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">HOME</span></code>, <span class="target" id="index-9"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">SHELL</span></code>, <span class="target" id="index-10"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">LOGNAME</span></code>,
+etc. are not changed from their defaults or otherwise reassigned.
+This is particularly important to note when you are running a program
+from a <strong class="program">supervisord</strong> run as root with a <code class="docutils literal notranslate"><span class="pre">user=</span></code> stanza in
+the configuration.  Unlike <strong class="program">cron</strong>, <strong class="program">supervisord</strong>
+does not attempt to divine and override “fundamental” environment
+variables like <span class="target" id="index-11"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">USER</span></code>, <span class="target" id="index-12"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">PATH</span></code>, <span class="target" id="index-13"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">HOME</span></code>, and
+<span class="target" id="index-14"></span><code class="xref std std-envvar docutils literal notranslate"><span class="pre">LOGNAME</span></code> when it performs a setuid to the user defined within
+the <code class="docutils literal notranslate"><span class="pre">user=</span></code> program config option.  If you need to set environment
+variables for a particular program that might otherwise be set by a
+shell invocation for a particular user, you must do it explicitly
+within the <code class="docutils literal notranslate"><span class="pre">environment=</span></code> program config option.  An
+example of setting these environment variables is as below.</p>
+<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[program:apache2]</span>
+<span class="na">command</span><span class="o">=</span><span class="s">/home/chrism/bin/httpd -c &quot;ErrorLog /dev/stdout&quot; -DFOREGROUND</span>
+<span class="na">user</span><span class="o">=</span><span class="s">chrism</span>
+<span class="na">environment=HOME</span><span class="o">=</span><span class="s">&quot;/home/chrism&quot;</span><span class="na">,USER</span><span class="o">=</span><span class="s">&quot;chrism&quot;</span>
+</pre></div>
+</div>
+</section>
+<section id="process-states">
+<span id="id3"></span><h2>Process States<a class="headerlink" href="#process-states" title="Link to this heading">¶</a></h2>
+<p>A process controlled by supervisord will be in one of the below states
+at any given time.  You may see these state names in various user
+interface elements in clients.</p>
+<p><code class="docutils literal notranslate"><span class="pre">STOPPED</span></code> (0)</p>
+<blockquote>
+<div><p>The process has been stopped due to a stop request or
+has never been started.</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">STARTING</span></code> (10)</p>
+<blockquote>
+<div><p>The process is starting due to a start request.</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">RUNNING</span></code> (20)</p>
+<blockquote>
+<div><p>The process is running.</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">BACKOFF</span></code> (30)</p>
+<blockquote>
+<div><p>The process entered the <code class="docutils literal notranslate"><span class="pre">STARTING</span></code> state but subsequently exited
+too quickly (before the time defined in <code class="docutils literal notranslate"><span class="pre">startsecs</span></code>) to move to
+the <code class="docutils literal notranslate"><span class="pre">RUNNING</span></code> state.</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">STOPPING</span></code> (40)</p>
+<blockquote>
+<div><p>The process is stopping due to a stop request.</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">EXITED</span></code> (100)</p>
+<blockquote>
+<div><p>The process exited from the <code class="docutils literal notranslate"><span class="pre">RUNNING</span></code> state (expectedly or
+unexpectedly).</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">FATAL</span></code> (200)</p>
+<blockquote>
+<div><p>The process could not be started successfully.</p>
+</div></blockquote>
+<p><code class="docutils literal notranslate"><span class="pre">UNKNOWN</span></code> (1000)</p>
+<blockquote>
+<div><p>The process is in an unknown state (<strong class="program">supervisord</strong>
+programming error).</p>
+</div></blockquote>
+<p>Each process run under supervisor progresses through these states as
+per the following directed graph.</p>
+<figure class="align-default" id="id4">
+<img alt="Subprocess State Transition Graph" src="_images/subprocess-transitions.png" />
+<figcaption>
+<p><span class="caption-text">Subprocess State Transition Graph</span><a class="headerlink" href="#id4" title="Link to this image">¶</a></p>
+</figcaption>
+</figure>
+<p>A process is in the <code class="docutils literal notranslate"><span class="pre">STOPPED</span></code> state if it has been stopped
+administratively or if it has never been started.</p>
+<p>When an autorestarting process is in the <code class="docutils literal notranslate"><span class="pre">BACKOFF</span></code> state, it will be
+automatically restarted by <strong class="program">supervisord</strong>.  It will switch
+between <code class="docutils literal notranslate"><span class="pre">STARTING</span></code> and <code class="docutils literal notranslate"><span class="pre">BACKOFF</span></code> states until it becomes evident
+that it cannot be started because the number of <code class="docutils literal notranslate"><span class="pre">startretries</span></code> has
+exceeded the maximum, at which point it will transition to the
+<code class="docutils literal notranslate"><span class="pre">FATAL</span></code> state.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Retries will take increasingly more time depending on the number of
+subsequent attempts made, adding one second each time.</p>
+<p>So if you set <code class="docutils literal notranslate"><span class="pre">startretries=3</span></code>, <strong class="program">supervisord</strong> will wait one,
+two and then three seconds between each restart attempt, for a total of
+6 seconds.</p>
+</div>
+<p>When a process is in the <code class="docutils literal notranslate"><span class="pre">EXITED</span></code> state, it will
+automatically restart:</p>
+<ul class="simple">
+<li><p>never if its <code class="docutils literal notranslate"><span class="pre">autorestart</span></code> parameter is set to <code class="docutils literal notranslate"><span class="pre">false</span></code>.</p></li>
+<li><p>unconditionally if its <code class="docutils literal notranslate"><span class="pre">autorestart</span></code> parameter is set to <code class="docutils literal notranslate"><span class="pre">true</span></code>.</p></li>
+<li><p>conditionally if its <code class="docutils literal notranslate"><span class="pre">autorestart</span></code> parameter is set to
+<code class="docutils literal notranslate"><span class="pre">unexpected</span></code>.  If it exited with an exit code that doesn’t match
+one of the exit codes defined in the <code class="docutils literal notranslate"><span class="pre">exitcodes</span></code> configuration
+parameter for the process, it will be restarted.</p></li>
+</ul>
+<p>A process automatically transitions from <code class="docutils literal notranslate"><span class="pre">EXITED</span></code> to <code class="docutils literal notranslate"><span class="pre">RUNNING</span></code> as
+a result of being configured to autorestart conditionally or
+unconditionally.  The number of transitions between <code class="docutils literal notranslate"><span class="pre">RUNNING</span></code> and
+<code class="docutils literal notranslate"><span class="pre">EXITED</span></code> is not limited in any way: it is possible to create a
+configuration that endlessly restarts an exited process.  This is a
+feature, not a bug.</p>
+<p>An autorestarted process will never be automatically restarted if it
+ends up in the <code class="docutils literal notranslate"><span class="pre">FATAL</span></code> state (it must be manually restarted from
+this state).</p>
+<p>A process transitions into the <code class="docutils literal notranslate"><span class="pre">STOPPING</span></code> state via an
+administrative stop request, and will then end up in the
+<code class="docutils literal notranslate"><span class="pre">STOPPED</span></code> state.</p>
+<p>A process that cannot be stopped successfully will stay in the
+<code class="docutils literal notranslate"><span class="pre">STOPPING</span></code> state forever.  This situation should never be reached
+during normal operations as it implies that the process did not
+respond to a final <code class="docutils literal notranslate"><span class="pre">SIGKILL</span></code> signal sent to it by supervisor, which
+is “impossible” under UNIX.</p>
+<p>State transitions which always require user action to invoke are
+these:</p>
+<p><code class="docutils literal notranslate"><span class="pre">FATAL</span></code>   -&gt; <code class="docutils literal notranslate"><span class="pre">STARTING</span></code></p>
+<p><code class="docutils literal notranslate"><span class="pre">RUNNING</span></code> -&gt; <code class="docutils literal notranslate"><span class="pre">STOPPING</span></code></p>
+<p>State transitions which typically, but not always, require user
+action to invoke are these, with exceptions noted:</p>
+<p><code class="docutils literal notranslate"><span class="pre">STOPPED</span></code> -&gt; <code class="docutils literal notranslate"><span class="pre">STARTING</span></code> (except at supervisord startup if process
+is configured to autostart)</p>
+<p><code class="docutils literal notranslate"><span class="pre">EXITED</span></code> -&gt; <code class="docutils literal notranslate"><span class="pre">STARTING</span></code> (except if process is configured to
+autorestart)</p>
+<p>All other state transitions are managed by supervisord automatically.</p>
+</section>
+</section>
+
+
+          </div>
+          
+        </div>
+      </div>
+      <div class="sphinxsidebar" role="navigation" aria-label="Main">
+        <div class="sphinxsidebarwrapper">
+            <p class="logo"><a href="index.html">
+              <img class="logo" src="_static/logo_hi.gif" alt="Logo of Supervisor"/>
+            </a></p>
+<h1 class="logo"><a href="index.html">Supervisor</a></h1>
+
+
+
+
+
+
+
+
+
+<search id="searchbox" style="display: none" role="search">
+    <div class="searchformwrapper">
+    <form class="search" action="search.html" method="get">
+      <input type="text" name="q" aria-labelledby="searchlabel" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search"/>
+      <input type="submit" value="Go" />
+    </form>
+    </div>
+</search>
+<script>document.getElementById('searchbox').style.display = "block"</script><h3>Navigation</h3>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1"><a class="reference internal" href="installing.html">Installing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="running.html">Running Supervisor</a></li>
+<li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration File</a></li>
+<li class="toctree-l1 current"><a class="current reference internal" href="#">Subprocesses</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="#nondaemonizing-of-subprocesses">Nondaemonizing of Subprocesses</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#pidproxy-program"><strong class="program">pidproxy</strong> Program</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#subprocess-environment">Subprocess Environment</a></li>
+<li class="toctree-l2"><a class="reference internal" href="#process-states">Process States</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="logging.html">Logging</a></li>
+<li class="toctree-l1"><a class="reference internal" href="events.html">Events</a></li>
+<li class="toctree-l1"><a class="reference internal" href="xmlrpc.html">Extending Supervisor’s XML-RPC API</a></li>
+<li class="toctree-l1"><a class="reference internal" href="upgrading.html">Upgrading Supervisor 2 to 3</a></li>
+<li class="toctree-l1"><a class="reference internal" href="faq.html">Frequently Asked Questions</a></li>
+<li class="toctree-l1"><a class="reference internal" href="development.html">Resources and Development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="glossary.html">Glossary</a></li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="api.html">XML-RPC API Documentation</a></li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="plugins.html">Third Party Applications and Libraries</a></li>
+</ul>
+
+<div class="relations">
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="index.html">Documentation overview</a><ul>
+      <li>Previous: <a href="configuration.html" title="previous chapter">Configuration File</a></li>
+      <li>Next: <a href="logging.html" title="next chapter">Logging</a></li>
+  </ul></li>
+</ul>
+</div>
+
+
+
+
+
+
+
+
+        </div>
+      </div>
+      <div class="clearer"></div>
+    </div>
+    <div class="footer">
+      &#169;2004-2026, Agendaless Consulting and Contributors.
+      
+      |
+      Powered by <a href="https://www.sphinx-doc.org/">Sphinx 9.1.0</a>
+      &amp; <a href="https://alabaster.readthedocs.io">Alabaster 1.0.0</a>
+      
+      |
+      <a href="_sources/subprocess.rst.txt"
+          rel="nofollow">Page source</a>
+    </div>
+
+    
+
+    
+  </body>
+</html>
