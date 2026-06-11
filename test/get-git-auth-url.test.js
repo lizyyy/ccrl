@@ -358,16 +358,55 @@ test('Return the "https" formatted URL if "gitCredentials" is defined with "BITB
   );
 });
 
-test('Return the "https" formatted URL if "GITHUB_ACTION" is set', async (t) => {
+test('Return the "https" formatted URL if "GITHUB_ACTIONS" is set with "GITHUB_TOKEN"', async (t) => {
   const { cwd } = await gitRepo();
 
   t.is(
     await getAuthUrl({
       cwd,
-      env: { ...env, GITHUB_ACTION: "foo", GITHUB_TOKEN: "token" },
+      env: { ...env, GITHUB_ACTIONS: "true", GITHUB_TOKEN: "token" },
       options: { branch: "master", repositoryUrl: "git@host.null:owner/repo.git" },
     }),
     "https://x-access-token:token@host.null/owner/repo.git"
+  );
+});
+
+test('Return the "https" formatted URL with "x-access-token:" prefix when "GITHUB_ACTIONS" is set with "GITHUB_TOKEN" and https URL', async (t) => {
+  const { cwd } = await gitRepo();
+
+  t.is(
+    await getAuthUrl({
+      cwd,
+      env: { ...env, GITHUB_ACTIONS: "true", GITHUB_TOKEN: "token" },
+      options: { branch: "master", repositoryUrl: "https://host.null/owner/repo.git" },
+    }),
+    "https://x-access-token:token@host.null/owner/repo.git"
+  );
+});
+
+test('Do not add "x-access-token:" prefix for "GH_TOKEN" even when "GITHUB_ACTIONS" is set', async (t) => {
+  const { cwd } = await gitRepo();
+
+  t.is(
+    await getAuthUrl({
+      cwd,
+      env: { ...env, GITHUB_ACTIONS: "true", GH_TOKEN: "token" },
+      options: { branch: "master", repositoryUrl: "git@host.null:owner/repo.git" },
+    }),
+    "https://token@host.null/owner/repo.git"
+  );
+});
+
+test('Do not add "x-access-token:" prefix for "GITHUB_TOKEN" when "GITHUB_ACTIONS" is not set', async (t) => {
+  const { cwd } = await gitRepo();
+
+  t.is(
+    await getAuthUrl({
+      cwd,
+      env: { ...env, GITHUB_TOKEN: "token" },
+      options: { branch: "master", repositoryUrl: "git@host.null:owner/repo.git" },
+    }),
+    "https://token@host.null/owner/repo.git"
   );
 });
 
