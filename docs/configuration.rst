@@ -36,20 +36,154 @@ file.  It has sections (each denoted by a ``[header]``) and key / value
 pairs within the sections.  The sections and their allowable values
 are described below.
 
-Environment Variables
-~~~~~~~~~~~~~~~~~~~~~
+String Expansions
+~~~~~~~~~~~~~~~~~
 
-Environment variables that are present in the environment at the time that
-:program:`supervisord` is started can be used in the configuration file
-using the Python string expression syntax ``%(ENV_X)s``:
+Supervisor supports ``%(...)s`` string expressions in configuration values,
+evaluated using Python's ``%``-style string formatting.  These expansions
+are **not** shell expansions: shell syntax such as ``$HOME``, ``$VAR``, or
+``~`` (tilde) is **never** interpreted by Supervisor.  All variable
+substitution must use the ``%(name)s`` form described below.
+
+.. warning::
+
+   Shell-style variable expansion is **not supported**.  The following will
+   **not** work and will be treated as literal strings:
+
+   .. code-block:: ini
+
+       ; WRONG — these are NOT expanded
+       [program:example]
+       command=$HOME/bin/myapp            ; literal "$HOME" passed to exec
+       directory=~/logs                   ; literal "~" passed to exec
+       stdout_logfile=$HOME/logs/out.log  ; literal "$HOME" in path
+
+   Use ``%(ENV_HOME)s`` or ``%(here)s`` instead:
+
+   .. code-block:: ini
+
+       ; CORRECT
+       [program:example]
+       command=%(ENV_HOME)s/bin/myapp
+       directory=%(here)s/logs
+       stdout_logfile=%(ENV_HOME)s/logs/out.log
+
+Available Expansions
+''''''''''''''''''''
+
+The following expansion keys are available.  Which keys can be used depends
+on the configuration section and option; see each option's description for
+the exact set.
+
+``%(ENV_X)s``
+  Expands to the value of the environment variable ``X``.  Two sources are
+  merged (in order of increasing priority):
+
+  1. OS environment variables present when :program:`supervisord` is started.
+  2. Variables defined via the ``environment=`` option in the
+     ``[supervisord]`` section (applies globally).
+  3. Variables defined via the ``environment=`` option in a ``[program:x]``
+     or ``[eventlistener:x]`` section (overrides the global value for that
+     program only).
+
+  For example, if the shell environment contains ``LOGLEVEL=debug``:
+
+  .. code-block:: ini
+
+      [program:example]
+      command=/usr/bin/example --loglevel=%(ENV_LOGLEVEL)s
+
+  expands to ``/usr/bin/example --loglevel=debug``.
+
+  Variables set in ``environment=`` are also available for ``%(ENV_X)s``
+  expansion within the same section and subsequent sections:
+
+  .. code-block:: ini
+
+      [supervisord]
+      environment=APP_ENV="production"
+
+      [program:webapp]
+      ; %(ENV_APP_ENV)s resolves to "production" because it was defined
+      ; in [supervisord] environment= above.
+      command=/usr/bin/webapp --env=%(ENV_APP_ENV)s
+      directory=/var/www/%(ENV_APP_ENV)s
+
+      [program:worker]
+      ; Program-level environment= overrides [supervisord] level for
+      ; this program only.
+      environment=APP_ENV="staging"
+      command=/usr/bin/worker --env=%(ENV_APP_ENV)s
+      ; %(ENV_APP_ENV)s resolves to "staging" here.
+
+``%(here)s``
+  Expands to the **directory containing the configuration file** in which
+  the expression appears.  For the main :file:`supervisord.conf`, this is
+  the directory of that file.  For files pulled in via ``[include]``,
+  ``%(here)s`` resolves to the directory of the *included* file, not the
+  root config file.  This is useful for portable configurations:
+
+  .. code-block:: ini
+
+      [supervisord]
+      logfile=%(here)s/logs/supervisord.log
+      pidfile=%(here)s/supervisord.pid
+
+      [unix_http_server]
+      file=%(here)s/supervisor.sock
+
+``%(program_name)s``
+  Expands to the name given in the ``[program:name]`` section header.
+  Available in ``[program:x]``, ``[eventlistener:x]``, and
+  ``[fcgi-program:x]`` sections:
+
+  .. code-block:: ini
+
+      [program:celery_worker]
+      command=/usr/bin/celery worker
+      process_name=%(program_name)s
+      ; process_name becomes "celery_worker"
+      stdout_logfile=%(here)s/logs/%(program_name)s.log
+
+``%(process_num)s``
+  Expands to the integer index of the process instance when ``numprocs`` is
+  greater than 1.  Combined with ``%(program_name)s``, it lets each
+  instance get a unique name and port:
+
+  .. code-block:: ini
+
+      [program:worker]
+      command=/usr/bin/worker --port=90%(process_num)02d
+      process_name=%(program_name)s_%(process_num)02d
+      numprocs=3
+
+  This starts three processes named ``worker_00``, ``worker_01``, and
+  ``worker_02``, listening on ports 9000, 9001, and 9002 respectively.
+  The ``02d`` format specifier zero-pads the number to two digits.
+
+``%(numprocs)d``
+  Expands to the total number of process instances (the value of
+  ``numprocs``).  Available in the ``command`` option of ``[program:x]``
+  sections.
+
+``%(group_name)s``
+  Expands to the name of the process group this program belongs to.
+
+``%(host_node_name)s``
+  Expands to the hostname of the machine running
+  :program:`supervisord` (as returned by ``platform.node()``).
+
+Escaping Percent Characters
+'''''''''''''''''''''''''''
+
+Because ``%`` is the expansion prefix, a literal percent character must be
+doubled:
 
 .. code-block:: ini
 
     [program:example]
-    command=/usr/bin/example --loglevel=%(ENV_LOGLEVEL)s
-
-In the example above, the expression ``%(ENV_LOGLEVEL)s`` would be expanded
-to the value of the environment variable ``LOGLEVEL``.
+    environment=URI="/first%%20name"
+    ; The child process receives URI="/first%20name"
 
 .. note::
 
