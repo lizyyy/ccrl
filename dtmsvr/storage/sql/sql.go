@@ -202,18 +202,36 @@ func (s *Store) LockOneGlobalTrans(expireIn time.Duration) *storage.TransGlobalS
 // unfinished transactions need to be retried as soon as possible after business downtime is recovered
 func (s *Store) ResetCronTime(after time.Duration, limit int64) (succeedCount int64, hasRemaining bool, err error) {
 	nextCronTime := getTimeStr(int64(after / time.Second))
+	condition := fmt.Sprintf(`next_cron_time > '%s' and status in ('prepared', 'aborting', 'submitted')`, nextCronTime)
+
+	// Count matching rows (capped at limit+1 for efficiency) to correctly determine hasRemaining.
+	// Using "affected == limit" is unreliable: when exactly limit rows match, it produces a false positive.
+	var totalCount int64
+	countSQL := map[string]string{
+		dtmimp.DBTypeMysql:     fmt.Sprintf(`SELECT COUNT(*) FROM (SELECT 1 FROM trans_global WHERE %s LIMIT %d) AS t`, condition, limit+1),
+		dtmimp.DBTypePostgres:  fmt.Sprintf(`SELECT COUNT(*) FROM (SELECT 1 FROM trans_global WHERE %s LIMIT %d) AS t`, condition, limit+1),
+		dtmimp.DBTypeSQLServer: fmt.Sprintf(`SELECT COUNT(*) FROM (SELECT TOP %d 1 FROM trans_global WHERE %s) AS t`, limit+1, condition),
+	}[conf.Store.Driver]
+	err = dbGet().ToSQLDB().QueryRow(countSQL).Scan(&totalCount)
+	if err != nil {
+		return 0, false, err
+	}
+	if totalCount == 0 {
+		return 0, false, nil
+	}
+
 	where := map[string]string{
-		dtmimp.DBTypeMysql:     fmt.Sprintf(`next_cron_time > '%s' and status in ('prepared', 'aborting', 'submitted') limit %d`, nextCronTime, limit),
-		dtmimp.DBTypePostgres:  fmt.Sprintf(`id in (select id from trans_global where next_cron_time > '%s' and status in ('prepared', 'aborting', 'submitted') limit %d )`, nextCronTime, limit),
-		dtmimp.DBTypeSQLServer: fmt.Sprintf(`id in (select top %d id from trans_global where next_cron_time > '%s' and status in ('prepared', 'aborting', 'submitted') )`, limit, nextCronTime),
+		dtmimp.DBTypeMysql:     fmt.Sprintf(`%s limit %d`, condition, limit),
+		dtmimp.DBTypePostgres:  fmt.Sprintf(`id in (select id from trans_global where %s limit %d)`, condition, limit),
+		dtmimp.DBTypeSQLServer: fmt.Sprintf(`id in (select top %d id from trans_global where %s)`, limit, condition),
 	}[conf.Store.Driver]
 
-	sql := fmt.Sprintf(`UPDATE trans_global SET update_time='%s',next_cron_time='%s' WHERE %s`,
+	updateSQL := fmt.Sprintf(`UPDATE trans_global SET update_time='%s',next_cron_time='%s' WHERE %s`,
 		getTimeStr(0),
 		getTimeStr(0),
 		where)
-	affected, err := dtmimp.DBExec(conf.Store.Driver, dbGet().ToSQLDB(), sql)
-	return affected, affected == limit, err
+	affected, err := dtmimp.DBExec(conf.Store.Driver, dbGet().ToSQLDB(), updateSQL)
+	return affected, totalCount > limit, err
 }
 
 // ResetTransGlobalCronTime reset nextCronTime of one global trans.

@@ -221,6 +221,26 @@ func TestAPIResetCronTime(t *testing.T) {
 	})
 }
 
+func TestAPIResetCronTimeExactLimit(t *testing.T) {
+	testStoreResetCronTimeExactLimit(t, dtmimp.GetFuncName(), func(timeout int64, limit int64) (int64, bool, error) {
+		sTimeout := strconv.FormatInt(timeout, 10)
+		sLimit := strconv.FormatInt(limit, 10)
+
+		resp, err := dtmcli.GetRestyClient().R().SetQueryParams(map[string]string{
+			"timeout": sTimeout,
+			"limit":   sLimit,
+		}).Get(dtmutil.DefaultHTTPServer + "/resetCronTime")
+
+		m := map[string]interface{}{}
+		dtmimp.MustUnmarshalString(resp.String(), &m)
+		hasRemaining, ok := m["has_remaining"].(bool)
+		assert.Equal(t, ok, true)
+		succeedCount, ok := m["succeed_count"].(float64)
+		assert.Equal(t, ok, true)
+		return int64(succeedCount), hasRemaining, err
+	})
+}
+
 func TestAPIForceStoppedNormal(t *testing.T) {
 	saga := genSaga(dtmimp.GetFuncName(), false, false)
 	busi.MainSwitch.TransOutResult.SetOnce("ONGOING")

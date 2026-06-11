@@ -172,6 +172,53 @@ func testStoreResetCronTime(t *testing.T, funcName string, resetCronHandler func
 	assert.Nil(t, err)
 }
 
+func TestStoreResetCronTimeExactLimit(t *testing.T) {
+	s := registry.GetStore()
+	funcName := dtmimp.GetFuncName()
+	testStoreResetCronTimeExactLimit(t, funcName, func(timeout int64, limit int64) (int64, bool, error) {
+		return s.ResetCronTime(time.Duration(timeout)*time.Second, limit)
+	})
+}
+
+// testStoreResetCronTimeExactLimit verifies that when exactly N rows match and
+// limit == N, hasRemaining is false (no false positive).
+func testStoreResetCronTimeExactLimit(t *testing.T, funcName string, resetCronHandler func(expire int64, limit int64) (int64, bool, error)) {
+	s := registry.GetStore()
+	var afterSeconds, lockExpireIn, limit, i int64
+	afterSeconds = 200
+	lockExpireIn = 2
+	limit = 5
+
+	// Create exactly `limit` rows that will match
+	for i = 0; i < limit; i++ {
+		gid := funcName + fmt.Sprintf("_exact_%d", i)
+		_, _ = initTransGlobalByNextCronTime(gid, time.Now().Add(time.Duration(afterSeconds+10)*time.Second))
+	}
+
+	// Reset with limit == exact count → hasRemaining must be false
+	succeedCount, hasRemaining, err := resetCronHandler(afterSeconds, limit)
+	assert.Nil(t, err)
+	assert.Equal(t, limit, succeedCount)
+	assert.Equal(t, false, hasRemaining, "hasRemaining should be false when exactly limit rows match")
+
+	// Verify all rows were actually reset
+	for i = 0; i < limit; i++ {
+		g := s.LockOneGlobalTrans(time.Duration(lockExpireIn) * time.Second)
+		assert.NotNil(t, g)
+		s.ChangeGlobalStatus(g, "succeed", []string{}, true)
+	}
+
+	// No more rows to find
+	g := s.LockOneGlobalTrans(time.Duration(lockExpireIn) * time.Second)
+	assert.Nil(t, g)
+
+	// Reset again → 0 rows, hasRemaining false
+	succeedCount, hasRemaining, err = resetCronHandler(afterSeconds, limit)
+	assert.Nil(t, err)
+	assert.Equal(t, int64(0), succeedCount)
+	assert.Equal(t, false, hasRemaining)
+}
+
 func TestUpdateBranches(t *testing.T) {
 	if !conf.Store.IsDB() {
 		_, err := registry.GetStore().UpdateBranches(nil, nil)
