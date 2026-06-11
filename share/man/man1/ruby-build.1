@@ -276,7 +276,7 @@ Additional options to pass to curl for downloading
 Additional options to pass to wget for downloading
 .RE
 .sp
-\fBRUBY_BUILD_MIRROR_URL\fP (default: a sponsored Amazon CloudFront mirror)
+\fBRUBY_BUILD_MIRROR_URL\fP
 .RS 4
 Custom mirror URL root to download packages from
 .RE
@@ -303,12 +303,27 @@ Override the URL to fetch the ruby tarball from, optionally followed by "#<check
 .sp
 \fBRUBY_BUILD_DEFINITIONS\fP
 .RS 4
-Paths to search for build definitions in addition to \fIRUBY_BUILD_ROOT\fP
+Colon\-separated list of paths to search for build definition files
+.RE
+.sp
+\fBRUBY_BUILD_VENDOR_OPENSSL\fP
+.RS 4
+Build and vendor OpenSSL even if the system OpenSSL is compatible
+.RE
+.sp
+\fBOPENSSLDIR\fP (default: "<prefix>/openssl/ssl")
+.RS 4
+Override the openssldir for vendored OpenSSL
 .RE
 .sp
 \fBCC\fP
 .RS 4
 Path to the C compiler
+.RE
+.sp
+\fBCFLAGS\fP
+.RS 4
+C compiler flags passed to all compiled packages
 .RE
 .sp
 \fBRUBY_CFLAGS\fP
@@ -359,6 +374,16 @@ Disable ANSI colors in output
 \fBCLICOLOR_FORCE\fP
 .RS 4
 Use ANSI colors in output even when not connected to a terminal
+.RE
+.sp
+\fBRUBY_REPO\fP
+.RS 4
+The URL of the git repository to use when building "ruby\-dev"
+.RE
+.sp
+\fBRUBY_REF\fP
+.RS 4
+The git branch (or revision) to use when building "ruby\-dev", e.g. "some\-branch@af12decf"
 .RE
 .SH "NOTES"
 .sp
