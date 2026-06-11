@@ -198,3 +198,7 @@ type IWebAuthnService interface {
 	DeleteCredential(*models.WebAuthnCredential) error
 	UpdateCredential(*webauthn.Credential) error
 }
+
+type IImportStatusService interface {
+	GetImportStatus(*models.User) (*models.ImportStatus, error)
+}
