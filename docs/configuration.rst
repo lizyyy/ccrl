@@ -10,23 +10,41 @@ will look for a file named :file:`supervisord.conf` within the
 following locations, in the specified order.  It will use the first
 file it finds.
 
-#. :file:`../etc/supervisord.conf` (Relative to the executable)
-
-#. :file:`../supervisord.conf` (Relative to the executable)
-
+#. :file:`<prefix>/etc/supervisord.conf`
+#. :file:`<prefix>/supervisord.conf`
 #. :file:`$CWD/supervisord.conf`
-
 #. :file:`$CWD/etc/supervisord.conf`
-
 #. :file:`/etc/supervisord.conf`
-
 #. :file:`/etc/supervisor/supervisord.conf` (since Supervisor 3.3.0)
+
+In paths 1 and 2, ``<prefix>`` is the *parent directory* of the
+directory that contains the :program:`supervisord` executable (i.e.
+``os.path.dirname(os.path.dirname(sys.argv[0]))``).  For a typical
+virtual-environment installation this resolves to the virtualenv root
+(e.g. :file:`/path/to/venv/etc/supervisord.conf`).  For a system-wide
+``pip install`` it typically resolves to :file:`/usr` or
+:file:`/usr/local`.
+
+.. warning::
+
+   Because paths 3 and 4 are resolved relative to the **current working
+   directory**, starting :program:`supervisord` from an untrusted
+   directory could cause it to load a rogue :file:`supervisord.conf`.
+   In production, always use ``-c`` with an absolute path — for
+   example, ``supervisord -c /etc/supervisord.conf``.  When
+   :program:`supervisord` is started as root without ``-c``, a warning
+   is emitted to remind you of this risk.
 
 .. note::
 
-  Many versions of Supervisor packaged for Debian and Ubuntu included a patch
-  that added ``/etc/supervisor/supervisord.conf`` to the search paths.  The
-  first PyPI package of Supervisor to include it was Supervisor 3.3.0.
+   Many versions of Supervisor packaged for Debian and Ubuntu shipped
+   with a patch that added ``/etc/supervisor/supervisord.conf`` (path 6)
+   to the search list, because the Debian packaging convention places
+   the file there.  Upstream Supervisor did not include this path until
+   version 3.3.0.  If you are using the OS-packaged version of
+   Supervisor on Debian or Ubuntu, the configuration file is typically
+   located at :file:`/etc/supervisor/supervisord.conf` and is found
+   automatically without the ``-c`` flag.
 
 File Format
 -----------
