@@ -1,0 +1,16 @@
+gradlew.bat
+build/
+*classes
+.gradle/
+.idea/
+*.iml
+*.ipr
+*.iws
+datastream.ipr
+datastream.iws
+out/
+logs/
+mainGeneratedRest/
+mainGeneratedDataTemplate/
+.DS_Store
+ligradle/
