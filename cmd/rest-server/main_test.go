@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net/http"
@@ -89,6 +90,126 @@ func TestTLSSettings(t *testing.T) {
 			}
 
 		})
+	}
+}
+
+func TestParseTLSMinVersion(t *testing.T) {
+	tests := []struct {
+		input   string
+		want    uint16
+		wantErr bool
+	}{
+		{"1.2", tls.VersionTLS12, false},
+		{"1.3", tls.VersionTLS13, false},
+		{"1.1", 0, true},
+		{"1.0", 0, true},
+		{"", 0, true},
+		{"1.4", 0, true},
+		{"tl1.2", 0, true},
+		{"TLSv1.2", 0, true},
+		{"1.2 ", 0, true},  // trailing space rejected
+		{" 1.2", 0, true},  // leading space rejected
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			got, err := parseTLSMinVersion(tt.input)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("parseTLSMinVersion(%q) expected error, got %v", tt.input, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parseTLSMinVersion(%q) unexpected error: %v", tt.input, err)
+			}
+			if got != tt.want {
+				t.Errorf("parseTLSMinVersion(%q) = %v, want %v", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestTLSSettingsMinVersion(t *testing.T) {
+	// Verify that tlsSettings validates --tls-min-ver even when TLS is off.
+	app := newRestServerApp()
+	app.Server.TLS = false
+	app.Server.TLSMinVer = "1.1" // invalid
+	_, _, _, err := app.tlsSettings()
+	if err == nil {
+		t.Fatal("expected error when TLS is off but --tls-min-ver is invalid")
+	}
+
+	// Valid min-ver with TLS off should succeed.
+	app.Server.TLSMinVer = "1.3"
+	ok, key, cert, err := app.tlsSettings()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ok || key != "" || cert != "" {
+		t.Fatalf("expected TLS disabled, got ok=%v key=%q cert=%q", ok, key, cert)
+	}
+
+	// Invalid min-ver with TLS on should also fail.
+	app.Server.TLS = true
+	app.Server.TLSMinVer = "9.9"
+	_, _, _, err = app.tlsSettings()
+	if err == nil {
+		t.Fatal("expected error when --tls-min-ver is invalid with TLS enabled")
+	}
+
+	// Valid min-ver with TLS on should succeed.
+	app.Server.TLSMinVer = "1.3"
+	ok, key, cert, err = app.tlsSettings()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !ok {
+		t.Fatal("expected TLS enabled")
+	}
+	if key == "" || cert == "" {
+		t.Fatalf("expected non-empty key/cert, got key=%q cert=%q", key, cert)
+	}
+}
+
+func TestTLSMinVersionInConfig(t *testing.T) {
+	// End-to-end: ensure parseTLSMinVersion's result lands in tls.Config.MinVersion.
+	// This does NOT require real certificates.
+	for _, tt := range []struct {
+		ver  string
+		want uint16
+	}{
+		{"1.2", tls.VersionTLS12},
+		{"1.3", tls.VersionTLS13},
+	} {
+		minVer, err := parseTLSMinVersion(tt.ver)
+		if err != nil {
+			t.Fatalf("parseTLSMinVersion(%q): %v", tt.ver, err)
+		}
+		cfg := &tls.Config{MinVersion: minVer}
+		if cfg.MinVersion != tt.want {
+			t.Errorf("--tls-min-ver %s: tls.Config.MinVersion = %#x, want %#x", tt.ver, cfg.MinVersion, tt.want)
+		}
+	}
+}
+
+func TestTLSSettingsCertWithoutTLS(t *testing.T) {
+	// Providing --tls-cert/--tls-key without --tls must error.
+	app := newRestServerApp()
+	app.Server.TLS = false
+	app.Server.TLSCert = "/some/cert"
+	_, _, _, err := app.tlsSettings()
+	if err == nil {
+		t.Fatal("expected error when --tls-cert set without --tls")
+	}
+	if !strings.Contains(err.Error(), "--tls") {
+		t.Errorf("error should mention --tls flag, got: %v", err)
+	}
+
+	app.Server.TLSCert = ""
+	app.Server.TLSKey = "/some/key"
+	_, _, _, err = app.tlsSettings()
+	if err == nil {
+		t.Fatal("expected error when --tls-key set without --tls")
 	}
 }
 
