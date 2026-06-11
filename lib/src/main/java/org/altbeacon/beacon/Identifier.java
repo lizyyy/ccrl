@@ -18,7 +18,22 @@ import java.util.regex.Pattern;
  * <p>
  * Instances of this class are immutable, so those can be shared without problem between threads.
  * <p>
- * The value is internally this is stored as a byte array.
+ * The value is internally stored as a byte array.
+ *
+ * <h3>Choosing a factory method</h3>
+ * <p>
+ * Use the <em>type-safe</em> factory method that matches the data you already have.
+ * Only fall back to {@link #parse(String)} when the input format is truly unknown
+ * (e.g. user-supplied text).
+ * </p>
+ * <table border="1" cellpadding="4" summary="Factory method selection guide">
+ *   <tr><th>I have a&hellip;</th><th>Use</th></tr>
+ *   <tr><td>{@link java.util.UUID}</td><td>{@link #fromUuid(UUID)}</td></tr>
+ *   <tr><td>integer 0&ndash;65535</td><td>{@link #fromInt(int)}</td></tr>
+ *   <tr><td>raw byte array</td><td>{@link #fromBytes(byte[], int, int, boolean)}</td></tr>
+ *   <tr><td>{@code long} value</td><td>{@link #fromLong(long, int)}</td></tr>
+ *   <tr><td>free-form string (user input, config file)</td><td>{@link #parse(String)}</td></tr>
+ * </table>
  */
 public class Identifier implements Comparable<Identifier>, Serializable {
     private static final Pattern HEX_PATTERN = Pattern.compile("^0x[0-9A-Fa-f]*$");
@@ -31,37 +46,62 @@ public class Identifier implements Comparable<Identifier>, Serializable {
     private final byte[] mValue;
 
     /**
-     * Takes the passed string and tries to figure out what format it is in.
-     * Then turns the string into plain bytes and constructs an Identifier.
+     * Parses a free-form string into an {@code Identifier}.
      *
-     * Known bug: This method happily parses UUIDs without dashes (normally
-     * invalid). Although the bug is left unfixed for backward compatibility,
-     * please check your UUIDs or even better, use
-     * {@link #fromUuid(java.util.UUID)} directly, which is safe.
+     * <p><b>New code should prefer type-safe factories</b> ({@link #fromUuid(UUID)},
+     * {@link #fromInt(int)}, {@link #fromBytes(byte[], int, int, boolean)}) whenever the
+     * input type is already known. Use {@code parse} only when the format is genuinely
+     * unknown at compile time (e.g. user-supplied text, config files).</p>
      *
-     * Allowed formats:
+     * <h4>Accepted formats</h4>
      * <ul>
-     *   <li>UUID: 2F234454-CF6D-4A0F-ADF2-F4911BA9FFA6 (16 bytes)</li>
-     *   <li>Hexadecimal: 0x000000000003 (variable length)</li>
-     *   <li>Decimal: 1337 (2 bytes)</li>
+     *   <li><b>UUID</b> &mdash; {@code "2F234454-CF6D-4A0F-ADF2-F4911BA9FFA6"} (16 bytes)</li>
+     *   <li><b>Hexadecimal</b> &mdash; {@code "0x000000000003"} (variable length)</li>
+     *   <li><b>Decimal</b> &mdash; {@code "1337"} (2 bytes, range 0&ndash;65535)</li>
      * </ul>
      *
+     * <h4>Legacy compatibility &mdash; dash-less UUIDs</h4>
+     * <p>For historical reasons this method also accepts UUID strings <em>without</em>
+     * dashes, e.g. {@code "2f234454cf6d4a0fadf2f4911ba9ffa6"}. This behaviour is kept
+     * for backward compatibility but is <b>not recommended</b>: a 32-character hex string
+     * is ambiguous between a dash-less UUID and a plain hex identifier. If you already
+     * hold a {@link java.util.UUID}, call {@link #fromUuid(UUID)} directly.</p>
+     *
+     * <h4>Examples</h4>
+     * <pre>{@code
+     * // Preferred: type-safe factories
+     * Identifier id1 = Identifier.fromUuid(UUID.fromString("2F234454-CF6D-4A0F-ADF2-F4911BA9FFA6"));
+     * Identifier id2 = Identifier.fromInt(1337);
+     *
+     * // parse: when format is unknown
+     * Identifier id3 = Identifier.parse(userInputFromTextField);
+     * }</pre>
+     *
      * @param  stringValue string to parse
-     * @return             Identifier representing the specified value
-     * @throws             IllegalArgumentException if the passed string cannot be parsed
-     * @throws             NullPointerException if the passed string is <code>null</code>
-     * @see                <a href="https://www.ietf.org/rfc/rfc4122.txt">RFC 4122 on UUIDs</a>
+     * @return             Identifier representing the specified value, or {@code null} if
+     *                     {@code stringValue} is {@code null}
+     * @throws IllegalArgumentException if the passed string cannot be parsed
+     * @see    #fromUuid(UUID)
+     * @see    #fromInt(int)
+     * @see    #fromBytes(byte[], int, int, boolean)
+     * @see    <a href="https://www.ietf.org/rfc/rfc4122.txt">RFC 4122 on UUIDs</a>
      */
     public static Identifier parse(String stringValue) {
        return parse(stringValue, -1);
     }
 
     /**
-     * Variant of the parse method that allows specifying the byte length of the identifier.
+     * Parses a free-form string into an {@code Identifier} with a desired byte length.
+     *
+     * <p>Same behaviour and caveats as {@link #parse(String)}, but allows the caller to
+     * request a specific byte length for the resulting identifier (e.g. zero-padding or
+     * truncating hex values).</p>
+     *
+     * @param stringValue    string to parse
+     * @param desiredByteLength the byte length of the resulting identifier, or {@code -1}
+     *                       to use the natural length
+     * @return Identifier representing the specified value
      * @see #parse(String)
-     * @param stringValue
-     * @param desiredByteLength
-     * @return
      */
     public static Identifier parse(String stringValue, int desiredByteLength) {
         if (stringValue == null) {
@@ -140,9 +180,20 @@ public class Identifier implements Comparable<Identifier>, Serializable {
     }
 
     /**
-     * Creates an Identifier backed by a two byte Array (big endian).
+     * Creates an {@code Identifier} backed by a two-byte array (big-endian).
+     *
+     * <p>Use this when you have an integer in the beacon major/minor range
+     * (0&ndash;65535 inclusive).</p>
+     *
+     * <h4>Examples</h4>
+     * <pre>{@code
+     * Identifier major = Identifier.fromInt(1);        // 2 bytes: [0x00, 0x01]
+     * Identifier minor = Identifier.fromInt(65535);    // 2 bytes: [0xFF, 0xFF]
+     * }</pre>
+     *
      * @param intValue an integer between 0 and 65535 (inclusive)
      * @return an Identifier with the specified value
+     * @throws IllegalArgumentException if {@code intValue} is outside 0&ndash;65535
      */
     public static Identifier fromInt(int intValue) {
         if (intValue < 0 || intValue > MAX_INTEGER) {
@@ -158,15 +209,28 @@ public class Identifier implements Comparable<Identifier>, Serializable {
     }
 
     /**
-     * Creates an Identifier from the specified byte array.
-     * @param bytes array to copy from
-     * @param start the start index, inclusive
-     * @param end the end index, exclusive
-     * @param littleEndian whether the bytes are ordered in little endian
+     * Creates an {@code Identifier} by copying a sub-range of a byte array.
+     *
+     * <p>Use this when you have raw bytes from a BLE advertisement, a protocol buffer,
+     * or any binary source. Set {@code littleEndian} to {@code true} if the source bytes
+     * are in little-endian order; the copy will be reversed so the resulting identifier
+     * is stored in the canonical big-endian layout.</p>
+     *
+     * <h4>Examples</h4>
+     * <pre>{@code
+     * byte[] adv = new byte[] {0x01, 0x02, 0x03, 0x04};
+     * Identifier id = Identifier.fromBytes(adv, 0, adv.length, false); // big-endian, kept as-is
+     * Identifier le = Identifier.fromBytes(adv, 0, adv.length, true);  // little-endian, reversed
+     * }</pre>
+     *
+     * @param bytes        array to copy from
+     * @param start        the start index, inclusive
+     * @param end          the end index, exclusive
+     * @param littleEndian {@code true} if the source bytes are in little-endian order
      * @return a new Identifier
-     * @throws java.lang.NullPointerException <code>bytes</code> must not be <code>null</code>
-     * @throws java.lang.ArrayIndexOutOfBoundsException start or end are outside the bounds of the array
-     * @throws java.lang.IllegalArgumentException start is larger than end
+     * @throws NullPointerException              if {@code bytes} is {@code null}
+     * @throws ArrayIndexOutOfBoundsException    if start or end are outside the array bounds
+     * @throws IllegalArgumentException          if {@code start > end}
      */
     @TargetApi(Build.VERSION_CODES.GINGERBREAD)
     public static Identifier fromBytes(byte[] bytes, int start, int end, boolean littleEndian) {
@@ -191,9 +255,22 @@ public class Identifier implements Comparable<Identifier>, Serializable {
     }
 
     /**
-     * Transforms a {@link java.util.UUID} into an Identifier.
-     * No mangling with strings, only the underlying bytes of the
-     * UUID are used so this is fast and stable.
+     * Creates an {@code Identifier} from a {@link java.util.UUID}.
+     *
+     * <p>This is the <b>preferred way</b> to create a UUID-backed identifier.
+     * No string mangling is involved &mdash; only the underlying 16 raw bytes of the
+     * {@code UUID} are used, making this both fast and unambiguous.</p>
+     *
+     * <h4>Examples</h4>
+     * <pre>{@code
+     * UUID uuid = UUID.fromString("2F234454-CF6D-4A0F-ADF2-F4911BA9FFA6");
+     * Identifier id = Identifier.fromUuid(uuid);  // 16-byte identifier
+     * }</pre>
+     *
+     * @param uuid the UUID to convert; must not be {@code null}
+     * @return a 16-byte Identifier
+     * @throws NullPointerException if {@code uuid} is {@code null}
+     * @see #parse(String)
      */
     public static Identifier fromUuid(UUID uuid) {
         ByteBuffer buf = ByteBuffer.allocate(16);

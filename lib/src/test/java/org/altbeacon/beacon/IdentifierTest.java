@@ -225,4 +225,104 @@ public class IdentifierTest {
         assertEquals("Byte count should be 2 for integers", 2, id.getByteCount());
     }
 
-}
+    // ---- Factory method selection guide tests ----
+
+    @Test
+    public void testFromUuidMatchesParseForValidUuid() {
+        UUID uuid = UUID.fromString("2F234454-CF6D-4A0F-ADF2-F4911BA9FFA6");
+        Identifier fromFactory = Identifier.fromUuid(uuid);
+        Identifier fromParse = Identifier.parse("2F234454-CF6D-4A0F-ADF2-F4911BA9FFA6");
+
+        assertEquals("fromUuid and parse should produce equal identifiers for the same UUID",
+                fromFactory, fromParse);
+        assertEquals("Byte count should be 16", 16, fromFactory.getByteCount());
+    }
+
+    @Test
+    public void testFromUuidIsUnambiguousForDashLessString() {
+        UUID uuid = UUID.fromString("2f234454-cf6d-4a0f-adf2-f4911ba9ffa6");
+        Identifier safe = Identifier.fromUuid(uuid);
+
+        // parse also accepts the dash-less variant (legacy compat), but fromUuid is unambiguous
+        Identifier legacy = Identifier.parse("2f234454cf6d4a0fadf2f4911ba9ffa6");
+
+        assertEquals("fromUuid and parse(dash-less) should yield the same bytes",
+                safe, legacy);
+    }
+
+    @Test
+    public void testFromIntProducesTwoByteIdentifier() {
+        Identifier id = Identifier.fromInt(1337);
+        assertEquals("Byte count should be 2", 2, id.getByteCount());
+        assertEquals("toString should return decimal representation", "1337", id.toString());
+        assertEquals("toInt should round-trip", 1337, id.toInt());
+    }
+
+    @Test
+    public void testFromIntBoundaryValues() {
+        Identifier zero = Identifier.fromInt(0);
+        Identifier max = Identifier.fromInt(65535);
+
+        assertEquals("fromInt(0) round-trips", 0, zero.toInt());
+        assertEquals("fromInt(65535) round-trips", 65535, max.toInt());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testFromIntRejectsNegative() {
+        Identifier.fromInt(-1);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testFromIntRejectsAboveMax() {
+        Identifier.fromInt(65536);
+    }
+
+    @Test
+    public void testFromBytesBigEndianKeepsOrder() {
+        byte[] src = new byte[] {0x01, 0x02, 0x03, 0x04};
+        Identifier id = Identifier.fromBytes(src, 0, src.length, false);
+
+        byte[] result = id.toByteArray();
+        assertEquals("Byte count should match range length", 4, result.length);
+        assertEquals("First byte preserved in big-endian", 0x01, result[0]);
+        assertEquals("Last byte preserved in big-endian", 0x04, result[3]);
+    }
+
+    @Test
+    public void testFromBytesLittleEndianReversesOrder() {
+        byte[] src = new byte[] {0x01, 0x02, 0x03, 0x04};
+        Identifier id = Identifier.fromBytes(src, 0, src.length, true);
+
+        byte[] result = id.toByteArray();
+        assertEquals("Byte count should match range length", 4, result.length);
+        assertEquals("First byte after LE reversal", 0x04, result[0]);
+        assertEquals("Last byte after LE reversal", 0x01, result[3]);
+    }
+
+    @Test
+    public void testFromBytesCopiesSubRange() {
+        byte[] src = new byte[] {(byte) 0xFF, 0x10, 0x20, 0x30, (byte) 0xAA};
+        Identifier id = Identifier.fromBytes(src, 1, 4, false);
+
+        byte[] result = id.toByteArray();
+        assertEquals("Sub-range length should be 3", 3, result.length);
+        assertEquals("First byte of sub-range", 0x10, result[0]);
+        assertEquals("Last byte of sub-range", 0x30, result[2]);
+    }
+
+    @Test
+    public void testParseReturnsNullForNullInput() {
+        assertEquals("parse(null) should return null", null, Identifier.parse(null));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testParseRejectsUnparseableString() {
+        Identifier.parse("not-a-valid-identifier!!!");
+    }
+
+    @Test
+    public void testFromLongProducesVariableLengthIdentifier() {
+        Identifier id = Identifier.fromLong(0x1234L, 4);
+        assertEquals("Byte count should match desiredByteLength", 4, id.getByteCount());
+        assertEquals("toString should return prefixed hex", "0x00001234", id.toString());
+    }
