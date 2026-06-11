@@ -32,7 +32,7 @@ func (t *transXaProcessor) ProcessOnce(ctx context.Context, branches []TransBran
 		if branch.Op == currentType && branch.Status != dtmcli.StatusSucceed {
 			err := t.execBranch(ctx, &branch, i)
 			if err != nil {
-				return err
+				return dtmcli.ErrOngoing
 			}
 		}
 	}
