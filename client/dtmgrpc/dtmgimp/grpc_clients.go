@@ -7,6 +7,7 @@
 package dtmgimp
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"sync"
@@ -65,7 +66,10 @@ func GetGrpcConn(grpcServer string, isRaw bool) (conn *grpc.ClientConn, rerr err
 		interceptors := append(ClientInterceptors, GrpcClientLog)
 		interceptors = append(interceptors, dtmdriver.Middlewares.Grpc...)
 		inOpt := grpc.WithChainUnaryInterceptor(interceptors...)
-		grpcServiceConfig, hasConfig := getGrpcServiceConfig()
+		grpcServiceConfig, hasConfig, err := getGrpcServiceConfig()
+		if err != nil {
+			return nil, fmt.Errorf("invalid GrpcServiceConfig: %w", err)
+		}
 		dialOpts := []grpc.DialOption{inOpt, grpc.WithTransportCredentials(insecure.NewCredentials()), opts}
 		if hasConfig {
 			dialOpts = append(dialOpts, grpc.WithDefaultServiceConfig(grpcServiceConfig))
@@ -87,19 +91,26 @@ func MustGetGrpcConn(grpcServer string, isRaw bool) *grpc.ClientConn {
 	return conn
 }
 
-// getGrpcServiceConfig returns the gRPC service config from config getter or environment variable, and a bool indicating if config is set
-func getGrpcServiceConfig() (string, bool) {
+// getGrpcServiceConfig returns the gRPC service config from config getter or environment variable,
+// a bool indicating if config is set, and an error if the config value is not valid JSON.
+func getGrpcServiceConfig() (string, bool, error) {
 	// First try to get from config getter (set by server)
 	if GrpcServiceConfigGetter != nil {
 		if config := GrpcServiceConfigGetter(); config != "" {
-			return config, true
+			if !json.Valid([]byte(config)) {
+				return "", false, fmt.Errorf("GrpcServiceConfigGetter returned invalid JSON: %q", config)
+			}
+			return config, true, nil
 		}
 	}
 	// Fallback to environment variable
 	config := os.Getenv("GRPC_SERVICE_CONFIG")
 	if config != "" {
-		return config, true
+		if !json.Valid([]byte(config)) {
+			return "", false, fmt.Errorf("GRPC_SERVICE_CONFIG env var contains invalid JSON: %q", config)
+		}
+		return config, true, nil
 	}
 	// No config set
-	return "", false
+	return "", false, nil
 }

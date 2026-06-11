@@ -90,3 +90,32 @@ func testConfigIntField(fd *int64, val int64, t *testing.T) {
 	assert.NotEqual(t, "", str)
 	*fd = old
 }
+
+func TestCheckConfig_GrpcServiceConfig_Valid(t *testing.T) {
+	conf := Type{RetryInterval: 10, TimeoutToFail: 20}
+	conf.GrpcServiceConfig = `{"loadBalancingConfig": [{"round_robin":{}}]}`
+	err := checkConfig(&conf)
+	assert.NoError(t, err)
+}
+
+func TestCheckConfig_GrpcServiceConfig_EmptyIsValid(t *testing.T) {
+	conf := Type{RetryInterval: 10, TimeoutToFail: 20}
+	conf.GrpcServiceConfig = ""
+	err := checkConfig(&conf)
+	assert.NoError(t, err)
+}
+
+func TestCheckConfig_GrpcServiceConfig_InvalidJSON(t *testing.T) {
+	conf := Type{RetryInterval: 10, TimeoutToFail: 20}
+	conf.GrpcServiceConfig = "not-json"
+	err := checkConfig(&conf)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "GrpcServiceConfig is not valid JSON")
+}
+
+func TestCheckConfig_GrpcServiceConfig_CustomValid(t *testing.T) {
+	conf := Type{RetryInterval: 10, TimeoutToFail: 20}
+	conf.GrpcServiceConfig = `{"methodConfig":[{"name":[{"service":"s"}],"waitForReady":true}]}`
+	err := checkConfig(&conf)
+	assert.NoError(t, err)
+}

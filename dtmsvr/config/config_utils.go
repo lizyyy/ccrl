@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -64,6 +65,12 @@ func checkConfig(conf *Type) error {
 	}
 	if conf.TimeoutToFail < conf.RetryInterval {
 		return errors.New("TimeoutToFail should not be less than RetryInterval")
+	}
+	// Validate GrpcServiceConfig JSON when explicitly set
+	if conf.GrpcServiceConfig != "" {
+		if !json.Valid([]byte(conf.GrpcServiceConfig)) {
+			return fmt.Errorf("GrpcServiceConfig is not valid JSON: %q", conf.GrpcServiceConfig)
+		}
 	}
 	switch conf.Store.Driver {
 	case BoltDb:
