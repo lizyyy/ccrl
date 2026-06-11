@@ -45,7 +45,7 @@ func TestEnvWithPrefix(t *testing.T) {
 	prefix1, prefix2 := "KRATOS_", "FOO"
 	envs := map[string]string{
 		prefix1 + "SERVICE_NAME": "kratos_app",
-		prefix2 + "ADDR":         "192.168.0.1",
+		prefix2 + "_ADDR":        "192.168.0.1",
 		prefix1 + "AGE":          "20",
 		// only prefix
 		prefix2:       "foo",
@@ -345,6 +345,22 @@ func Test_env_load(t *testing.T) {
 				{Key: "SERVICE_NAME", Value: []byte("kratos_app"), Format: ""},
 				{Key: "ADDR", Value: []byte("192.168.0.1"), Format: ""},
 				{Key: "AGE", Value: []byte("20"), Format: ""},
+			},
+		},
+
+		{
+			name: "prefix must match on the separator boundary",
+			fields: fields{
+				prefixes: []string{"APP"},
+			},
+			args: args{
+				envStrings: []string{
+					"APP_NAME=kratos_app",
+					"APPLICATION_NAME=should_be_ignored",
+				},
+			},
+			want: []*config.KeyValue{
+				{Key: "NAME", Value: []byte("kratos_app"), Format: ""},
 			},
 		},
 

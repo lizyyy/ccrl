@@ -31,6 +31,11 @@ func (e *env) load(envs []string) []*config.KeyValue {
 			if !ok || k == prefix {
 				continue
 			}
+			// The prefix must be followed by the "_" separator, otherwise it is a
+			// partial match (e.g. prefix "APP" must not match "APPLICATION_NAME").
+			if rest := k[len(prefix):]; !strings.HasSuffix(prefix, "_") && !strings.HasPrefix(rest, "_") {
+				continue
+			}
 			k = strings.TrimPrefix(k, prefix)
 			k = strings.TrimPrefix(k, "_")
 		}
