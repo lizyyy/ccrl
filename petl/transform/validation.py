@@ -87,23 +87,97 @@ class ProblemsView(Table):
 
 def normalize_constraints(constraints, flds):
     """
-    This method renders local constraints such that return value is:
-      * a list, not None
-      * a list of dicts
-      * a list of non-optional constraints or optional with defined field
+    Return a defensively-copied list of constraints suitable for validation:
 
-    .. note:: We use a new variable 'local_constraints' because the constraints
-              parameter may be a mutable collection, and we do not wish to
-              cause side-effects by modifying it locally
+      * ``constraints=None`` becomes ``[]``
+      * each dict is shallow-copied so caller data is never mutated
+      * optional constraints whose ``field`` is absent from *flds* are dropped
+
+    A constraint is kept when **either**:
+
+    * it is *not* marked ``optional`` (must always run, even if its field is
+      missing — the getter will then raise a ``FieldSelectionError``), **or**
+    * its ``field`` is present in *flds*.
+
+    This filter is the single place that decides whether an optional
+    constraint should be silently skipped.  Any future logic that wants to
+    "skip optional" must go through here so the behaviour stays consistent.
     """
     local_constraints = constraints or []
     local_constraints = [dict(**c) for c in local_constraints]
     local_constraints = [
         c for c in local_constraints
-        if c.get('field') in flds or
-        not c.get('optional')
+        if not c.get('optional') or c.get('field') in flds
     ]
     return local_constraints
+
+
+def _check_header(expected_header, actual_header):
+    """Yield a ``__header__`` problem row when the headers do not match.
+
+    Returns the field list that downstream phases should use (always the
+    *expected* fields when an expected header was given, otherwise the
+    stringified actual header).
+    """
+    if expected_header is None:
+        flds = list(map(text_type, actual_header))
+        return flds, ()
+
+    expected_flds = list(map(text_type, expected_header))
+    actual_flds = list(map(text_type, actual_header))
+    problems = ()
+    if expected_flds != actual_flds:
+        problems = (('__header__', 0, None, None, 'AssertionError'),)
+    return expected_flds, problems
+
+
+def _prepare_getters(local_constraints, flds):
+    """Attach a ``getter`` to each constraint that lacks one.
+
+    For field-level constraints the getter is an ``operator.itemgetter``
+    resolved via :func:`asindices`, which raises
+    :class:`~petl.errors.FieldSelectionError` when the field name is absent.
+    """
+    for constraint in local_constraints:
+        if 'getter' in constraint:
+            continue
+        if 'field' in constraint:
+            indices = asindices(flds, constraint['field'])
+            constraint['getter'] = operator.itemgetter(*indices)
+
+
+def _check_row_length(row, expected_len, row_index):
+    """Yield a ``__len__`` problem when *row* length differs from expected."""
+    length = len(row)
+    if length != expected_len:
+        yield ('__len__', row_index, None, length, 'AssertionError')
+
+
+def _check_row_constraints(local_constraints, row, flds, row_index):
+    """Yield a problem tuple for every user-defined constraint that fails."""
+    record = Record(row, flds)
+    for constraint in local_constraints:
+        name = constraint.get('name', None)
+        field = constraint.get('field', None)
+        assertion = constraint.get('assertion', None)
+        test = constraint.get('test', None)
+        getter = constraint.get('getter', lambda x: x)
+        try:
+            target = getter(record)
+        except Exception as e:
+            yield (name, row_index, field, None, type(e).__name__)
+        else:
+            value = target if field else None
+            if test is not None:
+                try:
+                    test(target)
+                except Exception as e:
+                    yield (name, row_index, field, value, type(e).__name__)
+            if assertion is not None:
+                try:
+                    assert assertion(target)
+                except Exception as e:
+                    yield (name, row_index, field, value, type(e).__name__)
 
 
 def iterproblems(table, constraints, expected_header):
@@ -111,71 +185,31 @@ def iterproblems(table, constraints, expected_header):
     outhdr = ('name', 'row', 'field', 'value', 'error')
     yield outhdr
 
+    # -- 1. read actual header ------------------------------------------------
     it = iter(table)
     try:
         actual_header = next(it)
     except StopIteration:
         actual_header = []
 
-    if expected_header is None:
-        flds = list(map(text_type, actual_header))
-    else:
-        expected_flds = list(map(text_type, expected_header))
-        actual_flds = list(map(text_type, actual_header))
-        try:
-            assert expected_flds == actual_flds
-        except Exception as e:
-            yield ('__header__', 0, None, None, type(e).__name__)
-        flds = expected_flds
+    # -- 2. header check ------------------------------------------------------
+    flds, header_problems = _check_header(expected_header, actual_header)
+    for p in header_problems:
+        yield p
 
+    # -- 3. copy / filter constraints -----------------------------------------
     local_constraints = normalize_constraints(constraints, flds)
 
-    # setup getters
-    for constraint in local_constraints:
-        if 'getter' not in constraint:
-            if 'field' in constraint:
-                # should ensure FieldSelectionError if bad field in constraint
-                indices = asindices(flds, constraint['field'])
-                getter = operator.itemgetter(*indices)
-                constraint['getter'] = getter
+    # -- 4. prepare getters ---------------------------------------------------
+    _prepare_getters(local_constraints, flds)
 
-    # generate problems
+    # -- 5. row-level checks (length + user constraints) ----------------------
     expected_len = len(flds)
     for i, row in enumerate(it):
         row = tuple(row)
+        row_index = i + 1
 
-        # row length constraint
-        l = None
-        try:
-            l = len(row)
-            assert l == expected_len
-        except Exception as e:
-            yield ('__len__', i+1, None, l, type(e).__name__)
-
-        # user defined constraints
-        row = Record(row, flds)
-        for constraint in local_constraints:
-            name = constraint.get('name', None)
-            field = constraint.get('field', None)
-            assertion = constraint.get('assertion', None)
-            test = constraint.get('test', None)
-            getter = constraint.get('getter', lambda x: x)
-            try:
-                target = getter(row)
-            except Exception as e:
-                # getting target value failed, report problem
-                yield (name, i+1, field, None, type(e).__name__)
-            else:
-                value = target if field else None
-                if test is not None:
-                    try:
-                        test(target)
-                    except Exception as e:
-                        # test raised exception, report problem
-                        yield (name, i+1, field, value, type(e).__name__)
-                if assertion is not None:
-                    try:
-                        assert assertion(target)
-                    except Exception as e:
-                        # assertion raised exception, report problem
-                        yield (name, i+1, field, value, type(e).__name__)
+        for p in _check_row_length(row, expected_len, row_index):
+            yield p
+        for p in _check_row_constraints(local_constraints, row, flds, row_index):
+            yield p
