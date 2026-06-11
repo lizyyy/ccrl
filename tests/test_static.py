@@ -757,3 +757,225 @@ def test_if_none_match_precedence(client, patch_open):
     )
     assert resp2.status == falcon.HTTP_304
     assert resp2.text == ''
+
+
+class TestRangeWithCacheHeaders:
+    """Test the interaction between Range and cache conditional headers."""
+
+    @pytest.mark.parametrize(
+        'cache_header, cache_value_fn',
+        [
+            ('If-None-Match', lambda resp: resp.headers['ETag']),
+            ('If-None-Match', lambda resp: '*'),
+            (
+                'If-Modified-Since',
+                lambda resp: resp.headers['Last-Modified'],
+            ),
+        ],
+        ids=['If-None-Match-etag', 'If-None-Match-star', 'If-Modified-Since'],
+    )
+    def test_range_with_cache_headers_not_modified(
+        self, client, patch_open, cache_header, cache_value_fn
+    ):
+        """When resource is not modified, 304 must include Accept-Ranges
+        and must NOT include Content-Range or Content-Length body info.
+        """
+        content = b'0123456789abcdef'
+        patch_open(content=content, mtime=1736617934.133701)
+
+        client.app.add_static_route('/downloads', '/opt/somesite/downloads')
+
+        # First, get the current ETag/Last-Modified
+        initial = client.simulate_request(path='/downloads/thing.zip')
+        assert initial.status == falcon.HTTP_200
+
+        cache_value = cache_value_fn(initial)
+
+        # Now request a range with the cache header
+        resp = client.simulate_request(
+            path='/downloads/thing.zip',
+            headers={
+                'Range': 'bytes=1-3',
+                cache_header: cache_value,
+            },
+        )
+        assert resp.status == falcon.HTTP_304
+        assert resp.text == ''
+        assert resp.headers.get('Accept-Ranges') == 'bytes'
+        assert 'Content-Range' not in resp.headers
+        assert resp.headers.get('ETag') == initial.headers['ETag']
+        assert resp.headers.get('Last-Modified') == initial.headers['Last-Modified']
+
+    def test_range_with_cache_headers_modified(
+        self, client, patch_open
+    ):
+        """When resource IS modified, a valid Range request should return 206
+        with Content-Range as usual.
+        """
+        content = b'0123456789abcdef'
+        patch_open(content=content, mtime=1736617934.133701)
+
+        client.app.add_static_route('/downloads', '/opt/somesite/downloads')
+
+        resp = client.simulate_request(
+            path='/downloads/thing.zip',
+            headers={
+                'Range': 'bytes=1-3',
+                'If-None-Match': '"bogus-etag"',
+            },
+        )
+        assert resp.status == falcon.HTTP_206
+        assert resp.text == '123'
+        assert resp.headers.get('Content-Range') == 'bytes 1-3/16'
+        assert int(resp.headers['Content-Length']) == 3
+        assert resp.headers.get('Accept-Ranges') == 'bytes'
+
+    def test_range_with_if_modified_since_older(
+        self, client, patch_open
+    ):
+        """When If-Modified-Since is older than mtime, Range should return 206."""
+        content = b'0123456789abcdef'
+        patch_open(content=content, mtime=1736617934.133701)
+
+        client.app.add_static_route('/downloads', '/opt/somesite/downloads')
+
+        resp = client.simulate_request(
+            path='/downloads/thing.zip',
+            headers={
+                'Range': 'bytes=8-',
+                'If-Modified-Since': 'Sat, 11 Jan 2025 17:52:13 GMT',
+            },
+        )
+        assert resp.status == falcon.HTTP_206
+        assert resp.text == '89abcdef'
+        assert resp.headers.get('Content-Range') == 'bytes 8-15/16'
+        assert resp.headers.get('Accept-Ranges') == 'bytes'
+
+    def test_range_with_cache_headers_zero_length_file(
+        self, client, patch_open
+    ):
+        """Zero-byte files with Range + cache headers should return 304
+        when not modified, with Accept-Ranges.
+        """
+        patch_open(content=b'', mtime=1736617934.133701)
+
+        client.app.add_static_route('/downloads', '/opt/somesite/downloads')
+
+        # Get current ETag
+        initial = client.simulate_request(path='/downloads/empty.zip')
+        assert initial.status == falcon.HTTP_200
+
+        # Range + matching cache header → 304
+        resp = client.simulate_request(
+            path='/downloads/empty.zip',
+            headers={
+                'Range': 'bytes=1-3',
+                'If-None-Match': initial.headers['ETag'],
+            },
+        )
+        assert resp.status == falcon.HTTP_304
+        assert resp.text == ''
+        assert resp.headers.get('Accept-Ranges') == 'bytes'
+        assert 'Content-Range' not in resp.headers
+
+    def test_range_with_cache_headers_zero_length_file_modified(
+        self, client, patch_open
+    ):
+        """Zero-byte files with Range + non-matching cache header should
+        return 200 (Range ignored for zero-byte files).
+        """
+        patch_open(content=b'', mtime=1736617934.133701)
+
+        client.app.add_static_route('/downloads', '/opt/somesite/downloads')
+
+        resp = client.simulate_request(
+            path='/downloads/empty.zip',
+            headers={
+                'Range': 'bytes=1-3',
+                'If-None-Match': '"bogus-etag"',
+            },
+        )
+        assert resp.status == falcon.HTTP_200
+        assert resp.text == ''
+        assert 'Content-Range' not in resp.headers
+        assert resp.headers.get('Accept-Ranges') == 'bytes'
+
+    @pytest.mark.parametrize(
+        'cache_header, cache_value_fn',
+        [
+            ('If-None-Match', lambda resp: resp.headers['ETag']),
+            (
+                'If-Modified-Since',
+                lambda resp: resp.headers['Last-Modified'],
+            ),
+        ],
+        ids=['If-None-Match', 'If-Modified-Since'],
+    )
+    def test_range_with_cache_headers_fallback_not_modified(
+        self, client, patch_open, monkeypatch, cache_header, cache_value_fn
+    ):
+        """Fallback file with Range + matching cache header should return 304
+        with Accept-Ranges.
+        """
+
+        def validate(path):
+            if not path.endswith('index.html'):
+                raise OSError(errno.ENOENT, 'File not found')
+
+        patch_open(content=b'0123456789abcdef', validate=validate, mtime=1736617934.133701)
+        monkeypatch.setattr('os.path.isfile', lambda file: file.endswith('index.html'))
+
+        client.app.add_static_route(
+            '/downloads', '/opt/somesite/downloads', fallback_filename='index.html'
+        )
+
+        # Get current ETag from fallback
+        initial = client.simulate_request(path='/downloads/thing.zip')
+        assert initial.status == falcon.HTTP_200
+
+        cache_value = cache_value_fn(initial)
+
+        # Range + matching cache header → 304
+        resp = client.simulate_request(
+            path='/downloads/thing.zip',
+            headers={
+                'Range': 'bytes=1-3',
+                cache_header: cache_value,
+            },
+        )
+        assert resp.status == falcon.HTTP_304
+        assert resp.text == ''
+        assert resp.headers.get('Accept-Ranges') == 'bytes'
+        assert 'Content-Range' not in resp.headers
+
+    def test_range_with_cache_headers_fallback_modified(
+        self, client, patch_open, monkeypatch
+    ):
+        """Fallback file with Range + non-matching cache header should
+        return 206 with Content-Range.
+        """
+
+        def validate(path):
+            if not path.endswith('index.html'):
+                raise OSError(errno.ENOENT, 'File not found')
+
+        patch_open(content=b'0123456789abcdef', validate=validate, mtime=1736617934.133701)
+        monkeypatch.setattr('os.path.isfile', lambda file: file.endswith('index.html'))
+
+        client.app.add_static_route(
+            '/downloads', '/opt/somesite/downloads', fallback_filename='index.html'
+        )
+
+        resp = client.simulate_request(
+            path='/downloads/thing.zip',
+            headers={
+                'Range': 'bytes=1-3',
+                'If-None-Match': '"bogus-etag"',
+            },
+        )
+        assert resp.status == falcon.HTTP_206
+        assert resp.text == '123'
+        assert resp.headers.get('Content-Range') == 'bytes 1-3/16'
+        assert int(resp.headers['Content-Length']) == 3
+        assert resp.headers.get('Accept-Ranges') == 'bytes'
+        assert resp.headers.get('Content-Type') == 'text/html'

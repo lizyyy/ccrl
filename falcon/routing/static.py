@@ -279,6 +279,8 @@ class StaticRoute:
         last_modified = last_modified.replace(microsecond=0)
         resp.last_modified = last_modified
 
+        resp.accept_ranges = 'bytes'
+
         if _is_not_modified(req, etag, last_modified):
             fh.close()
             resp.status = falcon.HTTP_304
@@ -296,7 +298,6 @@ class StaticRoute:
         resp.content_type = resp.options.static_media_types.get(
             suffix, 'application/octet-stream'
         )
-        resp.accept_ranges = 'bytes'
 
         if self._downloadable:
             resp.downloadable_as = os.path.basename(file_path)
