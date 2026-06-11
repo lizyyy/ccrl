@@ -80,6 +80,17 @@ func newRestServerApp() *restServerApp {
 
 var version = "0.14.0-dev"
 
+func parseTLSMinVersion(ver string) (uint16, error) {
+	switch ver {
+	case "1.2":
+		return tls.VersionTLS12, nil
+	case "1.3":
+		return tls.VersionTLS13, nil
+	default:
+		return 0, fmt.Errorf("unsupported TLS min version: %q, allowed values are 1.2 and 1.3", ver)
+	}
+}
+
 func (app *restServerApp) tlsSettings() (bool, string, string, error) {
 	var key, cert string
 	if !app.Server.TLS && (app.Server.TLSKey != "" || app.Server.TLSCert != "") {
@@ -190,14 +201,11 @@ func (app *restServerApp) runRoot(_ *cobra.Command, _ []string) error {
 			tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
 		},
 	}
-	switch app.Server.TLSMinVer {
-	case "1.2":
-		tlscfg.MinVersion = tls.VersionTLS12
-	case "1.3":
-		tlscfg.MinVersion = tls.VersionTLS13
-	default:
-		return fmt.Errorf("unsupported TLS min version: %s. Allowed versions are 1.2 or 1.3", app.Server.TLSMinVer)
+	minVer, err := parseTLSMinVersion(app.Server.TLSMinVer)
+	if err != nil {
+		return err
 	}
+	tlscfg.MinVersion = minVer
 
 	srv := &http.Server{
 		Handler:   handler,

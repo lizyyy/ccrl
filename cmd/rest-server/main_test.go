@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net/http"
@@ -280,5 +281,76 @@ func TestHttpListen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestParseTLSMinVersion(t *testing.T) {
+	tests := []struct {
+		input   string
+		want    uint16
+		wantErr bool
+	}{
+		{"1.2", tls.VersionTLS12, false},
+		{"1.3", tls.VersionTLS13, false},
+		{"", 0, true},
+		{"1.1", 0, true},
+		{"1.0", 0, true},
+		{"TLS1.2", 0, true},
+		{"1.4", 0, true},
+		{"foo", 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			got, err := parseTLSMinVersion(tt.input)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("parseTLSMinVersion(%q): err = %v, wantErr = %v", tt.input, err, tt.wantErr)
+			}
+			if got != tt.want {
+				t.Errorf("parseTLSMinVersion(%q) = %d, want %d", tt.input, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestInvalidTLSMinVerRejectsStartup(t *testing.T) {
+	td := t.TempDir()
+	for _, ver := range []string{"1.1", "1.0", "foo"} {
+		t.Run(ver, func(t *testing.T) {
+			args := []string{"--no-auth", "--path", td, "--listen", "127.0.0.1:0", "--tls-min-ver", ver}
+			err := testServerWithArgs(args, time.Second*5, func(_ context.Context, _ *restServerApp) error {
+				return nil
+			})
+			if err == nil {
+				t.Fatalf("expected error for --tls-min-ver %q, got nil", ver)
+			}
+			if !strings.Contains(err.Error(), "unsupported TLS min version") {
+				t.Fatalf("expected 'unsupported TLS min version' error, got: %v", err)
+			}
+		})
+	}
+}
+
+func TestTLSCertWithoutTLSEnabled(t *testing.T) {
+	td := t.TempDir()
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{"cert-only", []string{"--no-auth", "--path", td, "--listen", "127.0.0.1:0", "--tls-cert", "/tmp/cert.pem"}},
+		{"key-only", []string{"--no-auth", "--path", td, "--listen", "127.0.0.1:0", "--tls-key", "/tmp/key.pem"}},
+		{"both", []string{"--no-auth", "--path", td, "--listen", "127.0.0.1:0", "--tls-cert", "/tmp/cert.pem", "--tls-key", "/tmp/key.pem"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := testServerWithArgs(tt.args, time.Second*5, func(_ context.Context, _ *restServerApp) error {
+				return nil
+			})
+			if err == nil {
+				t.Fatal("expected error when cert/key provided without --tls")
+			}
+			if !strings.Contains(err.Error(), "requires enabled TLS") {
+				t.Fatalf("expected 'requires enabled TLS' error, got: %v", err)
+			}
+		})
 	}
 }
