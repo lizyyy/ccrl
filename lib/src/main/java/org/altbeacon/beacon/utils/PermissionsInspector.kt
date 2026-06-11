@@ -7,7 +7,36 @@ import android.os.Build
 import org.altbeacon.beacon.logging.LogManager
 
 
+/**
+ * Inspects the app's merged `AndroidManifest.xml` at runtime to verify that all permissions
+ * required for BLE beacon scanning are declared correctly.
+ *
+ * This class performs **manifest-level** checks (i.e., whether a permission is declared in the
+ * manifest), not runtime grant checks. It is called automatically by [BeaconManager] when
+ * scanning starts and will log errors for any missing or misconfigured permissions.
+ *
+ * ### Key checks
+ * - `BLUETOOTH` and `BLUETOOTH_ADMIN` must be declared.
+ * - At least one of `ACCESS_FINE_LOCATION` or `ACCESS_COARSE_LOCATION` must be declared.
+ * - If `BLUETOOTH_SCAN` is declared with the `neverForLocation` flag, an error is logged
+ *   because the OS will suppress BLE scan results that contain location-relevant data,
+ *   effectively blocking beacon detection. This flag is commonly injected into the merged
+ *   manifest by third-party libraries via the Android manifest merger — use Android Studio's
+ *   *Merged Manifest* view to identify the source, then override it with
+ *   `tools:remove="android:usesPermissionFlags"` in your app's manifest.
+ * - `ACCESS_BACKGROUND_LOCATION` is recommended for background scanning on API 29+; a
+ *   warning is logged if it is missing.
+ *
+ * @see BeaconManager
+ */
 class PermissionsInspector(private val context: Context) {
+    /**
+     * Returns `true` if the app's merged manifest contains a valid set of permissions for
+     * BLE beacon scanning. Logs an error for each problem found.
+     *
+     * In debug builds, [BeaconManager] will throw a `RuntimeException` if this method
+     * returns `false`, causing an immediate crash so the issue is caught during development.
+     */
     fun hasDeclaredBluetoothScanPermissions(): Boolean {
         var ok = true
         if (!hasPermission(android.Manifest.permission.BLUETOOTH)) {

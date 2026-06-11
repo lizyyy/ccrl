@@ -1829,8 +1829,31 @@ public class BeaconManager {
         }
     }
 
-    /*
-     * Location permission must be granted in order to run foreground services on Android 14+
+    /**
+     * Verifies that {@link android.Manifest.permission#ACCESS_FINE_LOCATION} has been granted
+     * at runtime before a foreground service of type {@code location} is started.
+     *
+     * <h3>Why this check exists</h3>
+     * Starting with Android 14 (API 34 / {@link android.os.Build.VERSION_CODES#UPSIDE_DOWN_CAKE}),
+     * the OS requires that {@code ACCESS_FINE_LOCATION} is already granted <em>before</em> calling
+     * {@link android.content.Context#startForegroundService}. If the permission has not been
+     * granted, the system throws a {@link SecurityException}. This library's
+     * {@link org.altbeacon.beacon.service.BeaconService} is declared with
+     * {@code android:foregroundServiceType="location"}, so this restriction applies.
+     *
+     * <h3>What app developers should do</h3>
+     * <ol>
+     *   <li>Declare {@code ACCESS_FINE_LOCATION} in your {@code AndroidManifest.xml}.</li>
+     *   <li>Request it at runtime and wait for the grant <strong>before</strong> calling
+     *       {@link #enableForegroundServiceScanning} and {@link #bind}.</li>
+     * </ol>
+     * Note: {@code ACCESS_COARSE_LOCATION} alone is <em>not</em> sufficient for foreground
+     * service scanning when {@code targetSdkVersion >= 34}.
+     *
+     * @throws SecurityException if {@code ACCESS_FINE_LOCATION} is not granted on Android 14+
+     *         with {@code targetSdkVersion >= 34}
+     * @see <a href="https://altbeacon.github.io/android-beacon-library/foreground-service.html">
+     *      Foreground Service Documentation</a>
      */
     private void verifyLocationPermissionGrantedForForegroundService() {
         LogManager.d(TAG, "Running SDK 34? %b.  Targeting SDK 34? %b", Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE, mContext.getApplicationInfo().targetSdkVersion >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE);
