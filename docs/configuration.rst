@@ -1195,16 +1195,38 @@ configuration.
 
 ``files``
 
-  A space-separated sequence of file globs.  Each file glob may be
-  absolute or relative.  If the file glob is relative, it is
-  considered relative to the location of the configuration file which
-  includes it.  A "glob" is a file pattern which matches a specified
-  pattern according to the rules used by the Unix shell. No tilde
-  expansion is done, but ``*``, ``?``, and character ranges expressed
-  with ``[]`` will be correctly matched.  The string expression is
-  evaluated against a dictionary that includes ``host_node_name``
-  and ``here`` (the directory of the supervisord config file).  Recursive
-  includes from included files are not supported.
+  A space-separated sequence of file patterns.  Each pattern may be an
+  absolute path or a relative path.
+
+  **Relative path resolution.**  Relative paths are resolved against
+  the directory of the *main* ``supervisord.conf`` file (i.e., the
+  configuration file that contains the ``[include]`` section), not the
+  current working directory.  For example, if the main config file is
+  ``/etc/supervisord.conf`` and ``files`` contains
+  ``conf.d/*.ini``, supervisord will look for files matching
+  ``/etc/conf.d/*.ini``.
+
+  **Glob and multi-file patterns.**  Each entry in the list is
+  treated as a glob pattern using standard Unix shell glob rules:
+  ``*`` matches any sequence of characters, ``?`` matches a single
+  character, and ``[...]`` matches character ranges.  Tilde
+  expansion (``~``) is *not* performed.  Multiple patterns are
+  separated by whitespace.  Before glob matching, the value is
+  expanded against a dictionary that includes ``%(here)s`` (the
+  directory of the main supervisord config file) and
+  ``%(host_node_name)s`` (the machine's hostname as returned by
+  ``platform.node()``).  Environment variables exposed via
+  ``%(ENV_NAME)s`` are also available.  All matched files are read
+  in sorted (lexicographic) order.
+
+  **No-match behavior.**  If a pattern does not match any existing
+  file, a warning is logged (e.g., ``No file matches via include
+  "/etc/conf.d/*.ini"``) and parsing continues with the remaining
+  patterns.  This is *not* a fatal error.
+
+  **No recursive includes.**  Included files are parsed as plain
+  configuration files.  They *cannot* contain their own ``[include]``
+  sections — recursive includes are not supported.
 
   *Default*: No default (required)
 
@@ -1214,13 +1236,16 @@ configuration.
 
   *Changed*: 3.3.0.  Added support for the ``host_node_name`` expansion.
 
+  *Changed*: 4.0.  ``%(here)s`` inside an included file now expands
+  to the directory of the *included* file, not the main config file.
+
 ``[include]`` Section Example
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: ini
 
    [include]
-   files = /an/absolute/filename.conf /an/absolute/*.conf foo.conf config??.conf
+   files = /etc/supervisor/conf.d/*.conf %(here)s/extra/*.conf
 
 ``[group:x]`` Section Settings
 ------------------------------
