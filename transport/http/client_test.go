@@ -343,6 +343,189 @@ type enhancedRequest struct {
 
 func (e enhancedRequest) Headers() http.Header { return http.Header{"X-Edward": []string{"Snowden"}} }
 
+func TestClientFinalizerEncodeError(t *testing.T) {
+	var (
+		done       = make(chan struct{})
+		encodeErr  = fmt.Errorf("encode failure")
+		encode     = func(context.Context, *http.Request, interface{}) error { return encodeErr }
+		decode     = func(_ context.Context, r *http.Response) (interface{}, error) { return nil, nil }
+		method     = "POST"
+		targetPath = "/api/v1/resource"
+	)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("server should not be reached when encoding fails")
+	}))
+	defer server.Close()
+
+	targetURL := mustParse(server.URL + targetPath)
+
+	client := httptransport.NewClient(
+		method,
+		targetURL,
+		encode,
+		decode,
+		httptransport.ClientFinalizer(func(ctx context.Context, err error) {
+			defer close(done)
+
+			// The error should be the encode error.
+			if want, have := encodeErr, err; want != have {
+				t.Errorf("error: want %v, have %v", want, have)
+			}
+
+			// Even though encoding failed, the finalizer should still have
+			// access to the request method and path from the partially
+			// constructed request.
+			if want, have := method, ctx.Value(httptransport.ContextKeyRequestMethod); want != have {
+				t.Errorf("request method: want %q, have %v", want, have)
+			}
+			if want, have := targetPath, ctx.Value(httptransport.ContextKeyRequestPath); want != have {
+				t.Errorf("request path: want %q, have %v", want, have)
+			}
+
+			// Response-related context values should be absent since no
+			// HTTP exchange happened.
+			if v := ctx.Value(httptransport.ContextKeyResponseHeaders); v != nil {
+				t.Errorf("response headers should be nil on encode error, got %v", v)
+			}
+			if v := ctx.Value(httptransport.ContextKeyResponseSize); v != nil {
+				t.Errorf("response size should be nil on encode error, got %v", v)
+			}
+		}),
+	)
+
+	_, err := client.Endpoint()(context.Background(), struct{}{})
+	if want, have := encodeErr, err; want != have {
+		t.Fatalf("endpoint error: want %v, have %v", want, have)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting for finalizer")
+	}
+}
+
+func TestClientFinalizerHTTPClientError(t *testing.T) {
+	var (
+		done       = make(chan struct{})
+		doErr      = fmt.Errorf("http client transport error")
+		encode     = func(context.Context, *http.Request, interface{}) error { return nil }
+		decode     = func(_ context.Context, r *http.Response) (interface{}, error) { return nil, nil }
+		method     = "GET"
+		targetPath = "/api/v1/health"
+	)
+
+	targetURL := mustParse("http://unreachable.invalid" + targetPath)
+
+	failingHTTPClient := httpClientFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, doErr
+	})
+
+	client := httptransport.NewClient(
+		method,
+		targetURL,
+		encode,
+		decode,
+		httptransport.SetClient(failingHTTPClient),
+		httptransport.ClientFinalizer(func(ctx context.Context, err error) {
+			defer close(done)
+
+			// The error should be the HTTP client error.
+			if want, have := doErr, err; want != have {
+				t.Errorf("error: want %v, have %v", want, have)
+			}
+
+			// The finalizer should have access to the full request context
+			// since the request was successfully created.
+			if want, have := method, ctx.Value(httptransport.ContextKeyRequestMethod); want != have {
+				t.Errorf("request method: want %q, have %v", want, have)
+			}
+			if want, have := targetPath, ctx.Value(httptransport.ContextKeyRequestPath); want != have {
+				t.Errorf("request path: want %q, have %v", want, have)
+			}
+			if want, have := "unreachable.invalid", ctx.Value(httptransport.ContextKeyRequestHost); want != have {
+				t.Errorf("request host: want %q, have %v", want, have)
+			}
+
+			// Response context values should be absent.
+			if v := ctx.Value(httptransport.ContextKeyResponseHeaders); v != nil {
+				t.Errorf("response headers should be nil on HTTP client error, got %v", v)
+			}
+		}),
+	)
+
+	_, err := client.Endpoint()(context.Background(), struct{}{})
+	if want, have := doErr, err; want != have {
+		t.Fatalf("endpoint error: want %v, have %v", want, have)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting for finalizer")
+	}
+}
+
+func TestClientFinalizerSuccessHasRequestContext(t *testing.T) {
+	var (
+		done       = make(chan struct{})
+		headerKey  = "X-Finalizer-Test"
+		headerVal  = "finalizer-value"
+		encode     = func(context.Context, *http.Request, interface{}) error { return nil }
+		decode     = func(_ context.Context, r *http.Response) (interface{}, error) { return nil, nil }
+		method     = "GET"
+		targetPath = "/api/v1/success"
+	)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(headerKey, headerVal)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	targetURL := mustParse(server.URL + targetPath)
+
+	client := httptransport.NewClient(
+		method,
+		targetURL,
+		encode,
+		decode,
+		httptransport.ClientFinalizer(func(ctx context.Context, err error) {
+			defer close(done)
+
+			if err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+
+			// Request context should be populated.
+			if want, have := method, ctx.Value(httptransport.ContextKeyRequestMethod); want != have {
+				t.Errorf("request method: want %q, have %v", want, have)
+			}
+			if want, have := targetPath, ctx.Value(httptransport.ContextKeyRequestPath); want != have {
+				t.Errorf("request path: want %q, have %v", want, have)
+			}
+
+			// Response context should also be populated on success.
+			responseHeader := ctx.Value(httptransport.ContextKeyResponseHeaders).(http.Header)
+			if want, have := headerVal, responseHeader.Get(headerKey); want != have {
+				t.Errorf("response header %s: want %q, have %q", headerKey, want, have)
+			}
+		}),
+	)
+
+	_, err := client.Endpoint()(context.Background(), struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting for finalizer")
+	}
+}
+
 type httpClientFunc func(req *http.Request) (*http.Response, error)
 
 func (f httpClientFunc) Do(req *http.Request) (*http.Response, error) {
