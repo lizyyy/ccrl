@@ -36,10 +36,12 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.stream.Collectors;
 
 /**
  * Reason:
@@ -251,15 +253,29 @@ public class PluginUtil {
         File pluginDir = new File(path);
         if (pluginDir.exists() && pluginDir.isDirectory()){
             File[] jarFiles = pluginDir.listFiles((dir, name) ->
-                    name.toLowerCase().startsWith(prefix) && name.toLowerCase().endsWith(".jar"));
+                    name.toLowerCase().startsWith(prefix.toLowerCase()) && name.toLowerCase().endsWith(".jar"));
 
             if (jarFiles != null && jarFiles.length > 0){
+                Arrays.sort(jarFiles, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
                 coreJarFileName = jarFiles[0].getName();
+
+                if (jarFiles.length > 1) {
+                    String candidates = Arrays.stream(jarFiles)
+                            .map(File::getName)
+                            .collect(Collectors.joining(", "));
+                    LOG.warn("Multiple jars matched prefix '{}' in path '{}': [{}]. Selected '{}'.",
+                            prefix, path, candidates, coreJarFileName);
+                }
             }
         }
 
-        if (StringUtils.isEmpty(coreJarFileName) && !pluginLoadMode.equalsIgnoreCase(EPluginLoadMode.LOCALTEST.name())){
-            throw new Exception("Can not find core jar file in path:" + path);
+        if (StringUtils.isEmpty(coreJarFileName)) {
+            if (pluginLoadMode.equalsIgnoreCase(EPluginLoadMode.LOCALTEST.name())) {
+                LOG.info("No jar matched prefix '{}' in path '{}', skipping in LOCALTEST mode.", prefix, path);
+            } else {
+                throw new Exception("Can not find core jar file in path:" + path
+                        + " with prefix:" + prefix);
+            }
         }
 
         return coreJarFileName;
