@@ -132,6 +132,9 @@ impl StaticFileRequest {
 
         let body = if let Some((start, end)) = self
             .range
+            // A zero-length representation has no satisfiable byte range, so the
+            // `Range` header is ignored and the full (empty) body is returned.
+            .filter(|_| !data.is_empty())
             .and_then(|range| range.satisfiable_ranges(data.len() as u64).next())
         {
             let start = match start {
@@ -244,6 +247,9 @@ impl StaticFileRequest {
 
         let body = if let Some((start, end)) = self
             .range
+            // A zero-length representation has no satisfiable byte range, so the
+            // `Range` header is ignored and the full (empty) body is returned.
+            .filter(|_| metadata.len() != 0)
             .and_then(|range| range.satisfiable_ranges(metadata.len()).next())
         {
             let start = match start {
@@ -571,6 +577,93 @@ mod tests {
         match err {
             StaticFileError::RangeNotSatisfiable { size } => assert_eq!(size, md.len()),
             _ => panic!(),
+        }
+    }
+
+    fn empty_temp_file(tag: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("poem_static_empty_{tag}.txt"));
+        std::fs::write(&path, b"").unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        path
+    }
+
+    #[tokio::test]
+    async fn test_range_empty_file() {
+        // A zero-length file has no satisfiable byte range, so every `Range`
+        // form must be ignored and yield a `200` with an empty body (never a
+        // `416` or a `206`), identically for the on-disk and in-memory paths.
+        let path = empty_temp_file("range");
+
+        for spec in [
+            "bytes=0-",
+            "bytes=0-0",
+            "bytes=0-10",
+            "bytes=1-",
+            "bytes=-5",
+            "bytes=-0",
+        ] {
+            let req = Request::builder().header("range", spec).finish();
+            let disk = StaticFileRequest::from_request_without_body(&req)
+                .await
+                .unwrap()
+                .create_response(&path, false, false)
+                .unwrap();
+            match disk {
+                StaticFileResponse::Ok {
+                    content_length,
+                    content_range,
+                    ..
+                } => {
+                    assert_eq!(content_length, 0, "disk path, spec={spec}");
+                    assert!(content_range.is_none(), "disk path, spec={spec}");
+                }
+                StaticFileResponse::NotModified => panic!("disk path, spec={spec}"),
+            }
+
+            let req = Request::builder().header("range", spec).finish();
+            let data = StaticFileRequest::from_request_without_body(&req)
+                .await
+                .unwrap()
+                .create_response_from_data(b"")
+                .unwrap();
+            match data {
+                StaticFileResponse::Ok {
+                    content_length,
+                    content_range,
+                    ..
+                } => {
+                    assert_eq!(content_length, 0, "data path, spec={spec}");
+                    assert!(content_range.is_none(), "data path, spec={spec}");
+                }
+                StaticFileResponse::NotModified => panic!("data path, spec={spec}"),
+            }
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn test_range_partial_content_from_data() {
+        // The empty-file guard must not affect non-empty in-memory responses: a
+        // partial range still produces a `206` with the correct `Content-Range`.
+        let static_file = StaticFileRequest::from_request_without_body(
+            &Request::builder()
+                .typed_header(Range::bytes(0..3).unwrap())
+                .finish(),
+        )
+        .await
+        .unwrap();
+        let resp = static_file.create_response_from_data(b"0123456789").unwrap();
+        match resp {
+            StaticFileResponse::Ok {
+                content_length,
+                content_range,
+                ..
+            } => {
+                assert_eq!(content_length, 3);
+                assert_eq!(content_range.unwrap().0, 0..3);
+            }
+            StaticFileResponse::NotModified => panic!(),
         }
     }
 
