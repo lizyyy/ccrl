@@ -29,7 +29,7 @@ func (t *transMsgProcessor) GenBranches() []TransBranch {
 	branches := []TransBranch{}
 	for i, step := range t.Steps {
 		mayTopic := strings.TrimPrefix(step[dtmimp.OpAction], dtmimp.MsgTopicPrefix)
-		urls := dtmimp.If(mayTopic == step[dtmimp.OpAction], []string{mayTopic}, topic2urls(mayTopic)).([]string)
+		urls := dtmimp.If(mayTopic == step[dtmimp.OpAction], []string{mayTopic}, TopicURLs(mayTopic)).([]string)
 		if len(urls) == 0 {
 			e2p(errors.New("topic not found"))
 		}

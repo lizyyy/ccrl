@@ -10,6 +10,7 @@ import (
 	"github.com/dtm-labs/dtm/client/dtmcli/dtmimp"
 	"github.com/dtm-labs/dtm/client/dtmgrpc/dtmgimp"
 	"github.com/dtm-labs/dtm/client/dtmgrpc/dtmgpb"
+	"github.com/dtm-labs/dtm/dtmsvr"
 	"github.com/dtm-labs/dtm/dtmutil"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
@@ -148,4 +149,33 @@ func grpcDeleteTopic(topic string) error {
 		&dtmgpb.DtmTopicRequest{
 			Topic: topic})
 	return err
+}
+
+func TestTopicDeleteCacheInvalidation(t *testing.T) {
+	topic := "test_topic_DeleteCacheInvalidation"
+	url1 := "http://dtm/cache_test1"
+	url2 := "http://dtm/cache_test2"
+
+	// Subscribe two URLs to the topic
+	assert.Nil(t, httpSubscribe(topic, url1))
+	assert.Nil(t, httpSubscribe(topic, url2))
+
+	// Refresh the in-memory cache
+	dtmsvr.CronUpdateTopicsMapOnce()
+
+	// Verify cache contains both URLs
+	urls := dtmsvr.TopicURLs(topic)
+	assert.Equal(t, 2, len(urls))
+	assert.Contains(t, urls, url1)
+	assert.Contains(t, urls, url2)
+
+	// Delete the topic via HTTP
+	assert.Nil(t, httpDeleteTopic(topic))
+
+	// Refresh the in-memory cache
+	dtmsvr.CronUpdateTopicsMapOnce()
+
+	// Verify cache no longer contains any URLs for the deleted topic
+	urls = dtmsvr.TopicURLs(topic)
+	assert.Equal(t, 0, len(urls))
 }

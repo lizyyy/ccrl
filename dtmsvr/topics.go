@@ -26,7 +26,8 @@ type Subscriber struct {
 	Remark string `json:"remark"`
 }
 
-func topic2urls(topic string) []string {
+// TopicURLs returns the subscriber URLs for the given topic from the in-memory cache
+func TopicURLs(topic string) []string {
 	urls := make([]string, len(topicsMap[topic].Subscribers))
 	for k, subscriber := range topicsMap[topic].Subscribers {
 		urls[k] = subscriber.URL
@@ -99,7 +100,9 @@ func Unsubscribe(topic, url string) error {
 // updateTopicsMap updates the topicsMap variable, unsafe for concurrent
 func updateTopicsMap() {
 	kvs := GetStore().FindKV(topicsCat, "")
+	storeKeys := map[string]struct{}{}
 	for _, kv := range kvs {
+		storeKeys[kv.K] = struct{}{}
 		topic := topicsMap[kv.K]
 		if topic.Version >= kv.Version {
 			continue
@@ -110,6 +113,12 @@ func updateTopicsMap() {
 		dtmimp.MustUnmarshalString(kv.V, &newTopic.Subscribers)
 		topicsMap[kv.K] = newTopic
 		logger.Infof("topic updated. old topic:%v new topic:%v", topicsMap[kv.K], newTopic)
+	}
+	for k := range topicsMap {
+		if _, ok := storeKeys[k]; !ok {
+			logger.Infof("topic deleted from cache: %v", topicsMap[k])
+			delete(topicsMap, k)
+		}
 	}
 	logger.Debugf("all topic updated. topic:%v", topicsMap)
 }
