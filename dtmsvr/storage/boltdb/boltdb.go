@@ -8,6 +8,7 @@
 package boltdb
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"time"
@@ -128,12 +129,13 @@ func cleanupBranchWithGids(t *bolt.Tx, gids map[string]struct{}) {
 	//    https://github.com/etcd-io/bbolt/issues/146
 	branchKeys := []string{}
 	for gid := range gids {
+		prefix := []byte(gid)
 		cursor := bucket.Cursor()
-		for k, v := cursor.Seek([]byte(gid)); k != nil; k, v = cursor.Next() {
+		for k, v := cursor.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = cursor.Next() {
 			b := storage.TransBranchStore{}
 			dtmimp.MustUnmarshal(v, &b)
 			if b.Gid != gid {
-				break
+				continue
 			}
 
 			branchKeys = append(branchKeys, string(k))
@@ -156,7 +158,7 @@ func cleanupIndexWithGids(t *bolt.Tx, gids map[string]struct{}) {
 	indexKeys := []string{}
 	cursor := bucket.Cursor()
 	for k, _ := cursor.First(); k != nil; k, _ = cursor.Next() {
-		ks := strings.Split(string(k), "-")
+		ks := strings.SplitN(string(k), "-", 2)
 		if len(ks) != 2 {
 			continue
 		}
@@ -196,12 +198,13 @@ func tGetGlobal(t *bolt.Tx, gid string) *storage.TransGlobalStore {
 
 func tGetBranches(t *bolt.Tx, gid string) []storage.TransBranchStore {
 	branches := []storage.TransBranchStore{}
+	prefix := []byte(gid)
 	cursor := t.Bucket(bucketBranches).Cursor()
-	for k, v := cursor.Seek([]byte(gid)); k != nil; k, v = cursor.Next() {
+	for k, v := cursor.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = cursor.Next() {
 		b := storage.TransBranchStore{}
 		dtmimp.MustUnmarshal(v, &b)
 		if b.Gid != gid {
-			break
+			continue
 		}
 		branches = append(branches, b)
 	}

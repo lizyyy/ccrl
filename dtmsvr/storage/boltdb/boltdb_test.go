@@ -336,3 +336,158 @@ func TestCleanupIndexWithGids(t *testing.T) {
 		g.Expect(actualKeys).To(ga.Equal([]string{"3-gid2", "a", "z"}))
 	})
 }
+
+func TestCleanupBranchWithGids_OverlappingGidPrefix(t *testing.T) {
+	g := ga.NewWithT(t)
+	db, err := bolt.Open(path.Join(t.TempDir(), "./test.bolt"), 0666, &bolt.Options{Timeout: 1 * time.Second})
+	g.Expect(err).ToNot(ga.HaveOccurred())
+	defer db.Close()
+
+	// gid "abc" branches: abc000, abc001
+	// gid "abc0" branches: abc0000, abc0001
+	// Byte-sorted order: abc000, abc0000, abc0001, abc001
+	// The old code would break at abc0000 and miss abc001.
+	err = db.Update(func(t *bolt.Tx) error {
+		bucket, err := t.CreateBucketIfNotExists(bucketBranches)
+		if err != nil {
+			return err
+		}
+		entries := []struct {
+			key string
+			gid string
+		}{
+			{"abc000", "abc"},
+			{"abc001", "abc"},
+			{"abc0000", "abc0"},
+			{"abc0001", "abc0"},
+		}
+		for _, e := range entries {
+			err = bucket.Put([]byte(e.key), dtmimp.MustMarshal(storage.TransBranchStore{Gid: e.gid}))
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	g.Expect(err).ToNot(ga.HaveOccurred())
+
+	// Cleanup only gid "abc" — "abc0" branches must survive
+	err = db.Update(func(t *bolt.Tx) error {
+		cleanupBranchWithGids(t, map[string]struct{}{
+			"abc": {},
+		})
+		return nil
+	})
+	g.Expect(err).ToNot(ga.HaveOccurred())
+
+	remaining := []string{}
+	err = db.View(func(t *bolt.Tx) error {
+		c := t.Bucket(bucketBranches).Cursor()
+		for k, _ := c.First(); k != nil; k, _ = c.Next() {
+			remaining = append(remaining, string(k))
+		}
+		return nil
+	})
+	g.Expect(err).ToNot(ga.HaveOccurred())
+	g.Expect(remaining).To(ga.Equal([]string{"abc0000", "abc0001"}))
+}
+
+func TestGetBranches_OverlappingGidPrefix(t *testing.T) {
+	g := ga.NewWithT(t)
+	db, err := bolt.Open(path.Join(t.TempDir(), "./test.bolt"), 0666, &bolt.Options{Timeout: 1 * time.Second})
+	g.Expect(err).ToNot(ga.HaveOccurred())
+	defer db.Close()
+
+	err = db.Update(func(t *bolt.Tx) error {
+		bucket, err := t.CreateBucketIfNotExists(bucketBranches)
+		if err != nil {
+			return err
+		}
+		entries := []struct {
+			key      string
+			gid      string
+			branchID string
+		}{
+			{"abc000", "abc", "01"},
+			{"abc001", "abc", "02"},
+			{"abc0000", "abc0", "01"},
+			{"abc0001", "abc0", "02"},
+		}
+		for _, e := range entries {
+			err = bucket.Put([]byte(e.key), dtmimp.MustMarshal(storage.TransBranchStore{
+				Gid:      e.gid,
+				BranchID: e.branchID,
+			}))
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	g.Expect(err).ToNot(ga.HaveOccurred())
+
+	// tGetBranches("abc") should return exactly 2 branches, not stop early
+	err = db.View(func(t *bolt.Tx) error {
+		branches := tGetBranches(t, "abc")
+		g.Expect(branches).To(ga.HaveLen(2))
+		g.Expect(branches[0].BranchID).To(ga.Equal("01"))
+		g.Expect(branches[1].BranchID).To(ga.Equal("02"))
+
+		// tGetBranches("abc0") should also return exactly 2
+		branches0 := tGetBranches(t, "abc0")
+		g.Expect(branches0).To(ga.HaveLen(2))
+		return nil
+	})
+	g.Expect(err).ToNot(ga.HaveOccurred())
+}
+
+func TestCleanupIndexWithGids_GidContainingDash(t *testing.T) {
+	g := ga.NewWithT(t)
+	db, err := bolt.Open(path.Join(t.TempDir(), "./test.bolt"), 0666, &bolt.Options{Timeout: 1 * time.Second})
+	g.Expect(err).ToNot(ga.HaveOccurred())
+	defer db.Close()
+
+	err = db.Update(func(t *bolt.Tx) error {
+		bucket, err := t.CreateBucketIfNotExists(bucketIndex)
+		if err != nil {
+			return err
+		}
+		// gid with dashes (UUID-like): "a-b-c"
+		// index key = "100-a-b-c"
+		entries := []struct {
+			key string
+			gid string
+		}{
+			{"100-a-b-c", "a-b-c"},
+			{"200-normal", "normal"},
+			{"300-x-y", "x-y"},
+		}
+		for _, e := range entries {
+			err = bucket.Put([]byte(e.key), []byte(e.gid))
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	g.Expect(err).ToNot(ga.HaveOccurred())
+
+	err = db.Update(func(t *bolt.Tx) error {
+		cleanupIndexWithGids(t, map[string]struct{}{
+			"a-b-c": {},
+		})
+		return nil
+	})
+	g.Expect(err).ToNot(ga.HaveOccurred())
+
+	remaining := []string{}
+	err = db.View(func(t *bolt.Tx) error {
+		c := t.Bucket(bucketIndex).Cursor()
+		for k, _ := c.First(); k != nil; k, _ = c.Next() {
+			remaining = append(remaining, string(k))
+		}
+		return nil
+	})
+	g.Expect(err).ToNot(ga.HaveOccurred())
+	g.Expect(remaining).To(ga.Equal([]string{"200-normal", "300-x-y"}))
+}
