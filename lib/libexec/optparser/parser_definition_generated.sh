@@ -22,6 +22,7 @@ export SHELLSPEC_LOGFILE='/dev/tty'
 export SHELLSPEC_TMPDIR="${TMPDIR:-${TMP:-/tmp}}"
 export SHELLSPEC_KEEP_TMPDIR=''
 export SHELLSPEC_QUICK=''
+export SHELLSPEC_LIST_NOT_PASSED=''
 export SHELLSPEC_WORKERS='0'
 OPTARG=''; random SHELLSPEC
 OPTARG='0'; xtrace SHELLSPEC
@@ -201,6 +202,10 @@ optparser_parse() {
       case '--next-failure' in
         "$1") OPTARG=; break ;;
         $1*) OPTARG="$OPTARG --next-failure"
+      esac
+      case '--list-not-passed' in
+        "$1") OPTARG=; break ;;
+        $1*) OPTARG="$OPTARG --list-not-passed"
       esac
       case '--jobs' in
         "$1") OPTARG=; break ;;
@@ -549,6 +554,11 @@ optparser_parse() {
         eval '[ ${OPTARG+x} ] &&:' && OPTARG='1' || OPTARG=''
         next_failure SHELLSPEC
         ;;
+      '--list-not-passed')
+        [ "${OPTARG:-}" ] && OPTARG=${OPTARG#*\=} && set "noarg" "$1" && break
+        eval '[ ${OPTARG+x} ] &&:' && OPTARG='1' || OPTARG=''
+        list_not_passed SHELLSPEC
+        ;;
       '-j'|'--jobs')
         [ $# -le 1 ] && set "required" "$1" && break
         OPTARG=$2
@@ -832,6 +842,9 @@ Usage: shellspec [ -c ] [-C <directory>] [options...] [files or directories...]
     -r, --repair, --only-failures   Run failure examples only (Depends on quick mode)
     -n, --next-failure              Run failure examples and abort on first failure (Depends on quick mode)
                                       Equivalent of --repair --fail-fast --random none
+        --list-not-passed           List not-passed examples from the last run (Depends on quick mode)
+                                      Shows failed and temporary pending examples without running them.
+                                      Entries for specfiles that no longer exist are filtered out.
     -j, --jobs JOBS                 Number of parallel jobs to run [default: 0 (disabled)]
         --random TYPE[:SEED]        Run examples by the specified random type | <[none]> [specfiles] [examples]
                                       [none]          run in the defined order [default]

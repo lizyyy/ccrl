@@ -90,6 +90,10 @@ next_failure() {
   export "$1_QUICK=1" "$1_REPAIR=1" "$1_FAIL_FAST_COUNT=1" "$1_RANDOM="
 }
 
+list_not_passed() {
+  export "$1_QUICK=1" "$1_LIST_NOT_PASSED=1"
+}
+
 check_random() {
   case $OPTARG in
     none | none:*) return 0 ;;

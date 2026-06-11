@@ -188,6 +188,16 @@ Describe "libexec/optparser/optparser.sh"
     End
   End
 
+  Describe "list_not_passed()"
+    It "sets QUICK and LIST_NOT_PASSED variables"
+      When call list_not_passed PREFIX
+      The variable PREFIX_QUICK should eq 1
+      The variable PREFIX_LIST_NOT_PASSED should eq 1
+      The variable PREFIX_QUICK should be exported
+      The variable PREFIX_LIST_NOT_PASSED should be exported
+    End
+  End
+
   Describe "check_random()"
     Parameters
       none            success 'none'

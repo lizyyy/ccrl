@@ -147,6 +147,24 @@ if [ "$SHELLSPEC_QUICK" ]; then
   fi
 fi
 
+if [ "$SHELLSPEC_LIST_NOT_PASSED" ]; then
+  if [ -e "$SHELLSPEC_QUICK_FILE" ]; then
+    found=0 line='' state='' last_line=''
+    while read_quickfile line state; do
+      [ "$last_line" = "$line" ] && continue || last_line=$line
+      [ -e "${line%%:*}" ] || continue
+      putsn "$line:$state"
+      found=$(($found + 1))
+    done < "$SHELLSPEC_QUICK_FILE"
+    if [ "$found" -eq 0 ]; then
+      warn "No not-passed examples were found."
+    fi
+  else
+    warn "Quick Mode is disabled. Run with --quick option first."
+  fi
+  exit
+fi
+
 quick_mode='' info='' info_extra=$SHELLSPEC_INFO
 [ -e "$SHELLSPEC_QUICK_FILE" ] && quick_mode="<quick mode> "
 [ "$SHELLSPEC_QUICK" ] && info="${info}--quick "

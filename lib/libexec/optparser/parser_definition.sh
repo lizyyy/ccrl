@@ -126,6 +126,11 @@ parser_definition() {
     'Run failure examples and abort on first failure (Depends on quick mode)' \
     '  Equivalent of --repair --fail-fast --random none'
 
+  flag :list_not_passed --list-not-passed -- \
+    'List not-passed examples from the last run (Depends on quick mode)' \
+    '  Shows failed and temporary pending examples without running them.' \
+    '  Entries for specfiles that no longer exist are filtered out.'
+
   param WORKERS -j --jobs validate:check_number init:=0 var:JOBS -- \
     'Number of parallel jobs to run [default: 0 (disabled)]'
 
