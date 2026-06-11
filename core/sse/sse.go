@@ -3,8 +3,10 @@ package sse
 import (
 	"bufio"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -30,11 +32,6 @@ type (
 		Register(cl Listener)
 		Unregister(id string)
 		Clients() []string
-	}
-
-	History interface {
-		Add(message Envelope) // Add adds a message to the history.
-		Send(c Listener)      // Send sends the history to a client.
 	}
 )
 
@@ -68,7 +65,7 @@ func NewMessage(data string) *Message {
 	}
 }
 
-// String returns the message as a string.
+// String returns the message as a string (without id: line; the wrapper adds that).
 func (m *Message) String() string {
 	sb := strings.Builder{}
 
@@ -86,12 +83,103 @@ func (m *Message) WithEvent(event string) Envelope {
 	return m
 }
 
+// ---------------------------------------------------------------------------
+// identifiedEnvelope wraps an Envelope and prepends an SSE id: field.
+// ---------------------------------------------------------------------------
+
+type identifiedEnvelope struct {
+	id       uint64
+	inner    Envelope
+}
+
+func (ie *identifiedEnvelope) String() string {
+	return fmt.Sprintf("id: %d\n%s", ie.id, ie.inner.String())
+}
+
+// EventID returns the sequence number assigned to this envelope.
+func (ie *identifiedEnvelope) EventID() uint64 { return ie.id }
+
+// ---------------------------------------------------------------------------
+// eventLog – thread-safe ring buffer that stores identified events.
+// ---------------------------------------------------------------------------
+
+type logEntry struct {
+	id       uint64
+	envelope Envelope
+}
+
+type eventLog struct {
+	mu      sync.RWMutex
+	entries []logEntry
+	head    int // next write position
+	count   int // total entries currently stored (≤ maxSize)
+	maxSize int
+}
+
+func newEventLog(maxSize int) *eventLog {
+	return &eventLog{
+		entries: make([]logEntry, maxSize),
+		maxSize: maxSize,
+	}
+}
+
+// Add stores an identified envelope in the ring buffer.
+func (el *eventLog) Add(env Envelope, id uint64) {
+	el.mu.Lock()
+	defer el.mu.Unlock()
+
+	el.entries[el.head] = logEntry{id: id, envelope: env}
+	el.head = (el.head + 1) % el.maxSize
+	if el.count < el.maxSize {
+		el.count++
+	}
+}
+
+// Since returns all stored events whose ID is strictly greater than sinceID,
+// ordered by ascending ID. This is the core reconnection primitive.
+func (el *eventLog) Since(sinceID uint64) []Envelope {
+	el.mu.RLock()
+	defer el.mu.RUnlock()
+
+	result := make([]Envelope, 0, el.count)
+
+	// Determine the starting index of the oldest entry in the ring.
+	start := 0
+	if el.count == el.maxSize {
+		start = el.head // oldest entry is at head when ring is full
+	}
+
+	for i := 0; i < el.count; i++ {
+		idx := (start + i) % el.maxSize
+		entry := el.entries[idx]
+		if entry.id > sinceID {
+			result = append(result, entry.envelope)
+		}
+	}
+	return result
+}
+
+// All returns every stored event in ascending ID order.
+func (el *eventLog) All() []Envelope {
+	return el.Since(0)
+}
+
+// ---------------------------------------------------------------------------
+// broadcastManager
+// ---------------------------------------------------------------------------
+
+const (
+	defaultEventLogSize = 256
+	heartbeatInterval   = 15 * time.Second
+)
+
 // broadcastManager manages the clients and broadcasts messages to them.
 type broadcastManager struct {
 	clients        sync.Map
 	broadcast      chan Envelope
 	workerPoolSize int
-	messageHistory *history
+	log            *eventLog
+	nextID         atomic.Uint64
 }
 
 // NewManager initializes and returns a new Manager instance.
@@ -99,7 +187,7 @@ func NewManager(workerPoolSize int) Manager {
 	manager := &broadcastManager{
 		broadcast:      make(chan Envelope),
 		workerPoolSize: workerPoolSize,
-		messageHistory: newHistory(10),
+		log:            newEventLog(defaultEventLogSize),
 	}
 
 	manager.startWorkers()
@@ -107,23 +195,38 @@ func NewManager(workerPoolSize int) Manager {
 	return manager
 }
 
-// Send broadcasts a message to all connected clients.
+// Send assigns a stable event ID, stores the event in the log, and
+// broadcasts it to all connected clients.
 func (manager *broadcastManager) Send(message Envelope) {
-	manager.broadcast <- message
+	id := manager.nextID.Add(1)
+	wrapped := &identifiedEnvelope{id: id, inner: message}
+	manager.log.Add(wrapped, id)
+	manager.broadcast <- wrapped
 }
 
-// Register adds a client to the broadcast list and sends message history.
+// Register adds a client to the broadcast list and sends full history.
 func (manager *broadcastManager) Register(cl Listener) {
 	manager.register(cl)
-	manager.messageHistory.Send(cl)
+	for _, env := range manager.log.All() {
+		select {
+		case cl.Chan() <- env:
+		default:
+			// slow client – drop oldest replayed events
+		}
+	}
 }
 
-// Unregister removes a client from the broadcast list and closes its channel.
+// Unregister removes a client from the broadcast list.
 func (manager *broadcastManager) Unregister(id string) {
 	manager.unregister(id)
 }
 
-// Handle sets up a new client and handles the connection.
+// Handle sets up a new client, replays missed events, and streams new ones
+// with periodic heartbeats.
+//
+// Reconnecting clients may supply the last received event ID via the standard
+// Last-Event-ID header or via a ?since= query parameter. Events after that ID
+// are replayed before live streaming begins.
 func (manager *broadcastManager) Handle(c *fiber.Ctx, cl Listener) {
 
 	manager.register(cl)
@@ -136,22 +239,54 @@ func (manager *broadcastManager) Handle(c *fiber.Ctx, cl Listener) {
 	ctx.Response.Header.Set("Access-Control-Allow-Headers", "Cache-Control")
 	ctx.Response.Header.Set("Access-Control-Allow-Credentials", "true")
 
-	// Send history to the newly connected client
-	manager.messageHistory.Send(cl)
+	// Determine the resume point from Last-Event-ID header or ?since= param.
+	sinceStr := c.Get("Last-Event-ID")
+	if sinceStr == "" {
+		sinceStr = c.Query("since")
+	}
+	sinceID, _ := strconv.ParseUint(sinceStr, 10, 64)
+
+	// Replay missed events (or full history for fresh connections).
+	var replay []Envelope
+	if sinceID > 0 {
+		replay = manager.log.Since(sinceID)
+	} else {
+		replay = manager.log.All()
+	}
+	for _, env := range replay {
+		select {
+		case cl.Chan() <- env:
+		default:
+		}
+	}
+
 	ctx.SetBodyStreamWriter(fasthttp.StreamWriter(func(w *bufio.Writer) {
+		// Tell the browser to reconnect after 3 s on disconnect.
+		fmt.Fprint(w, "retry: 3000\n\n")
+		w.Flush()
+
+		ticker := time.NewTicker(heartbeatInterval)
+		defer ticker.Stop()
+
 		for {
 			select {
 			case msg, ok := <-cl.Chan():
 				if !ok {
-					// If the channel is closed, return from the function
 					return
 				}
 				_, err := fmt.Fprint(w, msg.String())
 				if err != nil {
-					// If an error occurs (e.g., client has disconnected), return from the function
 					return
 				}
+				w.Flush()
 
+			case <-ticker.C:
+				// SSE comment line – keeps the connection alive through
+				// proxies but is NOT stored in the event log.
+				_, err := fmt.Fprint(w, ": heartbeat\n\n")
+				if err != nil {
+					return
+				}
 				w.Flush()
 
 			case <-ctx.Done():
@@ -184,15 +319,14 @@ func (manager *broadcastManager) startWorkers() {
 				manager.clients.Range(func(key, value any) bool {
 					client, ok := value.(Listener)
 					if !ok {
-						return true // Continue iteration
+						return true
 					}
 					select {
 					case client.Chan() <- message:
-						manager.messageHistory.Add(message)
 					default:
-						// If the client's channel is full, drop the message
+						// slow client – drop the message
 					}
-					return true // Continue iteration
+					return true
 				})
 			}
 		}()
@@ -207,31 +341,4 @@ func (manager *broadcastManager) register(client Listener) {
 // unregister removes a client from the manager.
 func (manager *broadcastManager) unregister(clientID string) {
 	manager.clients.Delete(clientID)
-}
-
-type history struct {
-	messages []Envelope
-	maxSize  int // Maximum number of messages to retain
-}
-
-func newHistory(maxSize int) *history {
-	return &history{
-		messages: []Envelope{},
-		maxSize:  maxSize,
-	}
-}
-
-func (h *history) Add(message Envelope) {
-	h.messages = append(h.messages, message)
-	// Ensure history does not exceed maxSize
-	if len(h.messages) > h.maxSize {
-		// Remove the oldest messages to fit the maxSize
-		h.messages = h.messages[len(h.messages)-h.maxSize:]
-	}
-}
-
-func (h *history) Send(c Listener) {
-	for _, msg := range h.messages {
-		c.Chan() <- msg
-	}
 }
