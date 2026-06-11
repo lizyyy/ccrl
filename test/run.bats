@@ -203,3 +203,115 @@ suppress_errexit() { # <command with args...>
   [ "${lines[1]}" = after ]
   [ "${#lines[@]}" -eq 2 ]
 }
+
+print-long-stdout-stderr() {
+  printf '%s' OUTOUTOUTOUT     # 12 characters on stdout
+  printf '%s' ERRERRERRERR >&2 # 12 characters on stderr
+}
+
+@test "run --max-output-length leaves output untouched when under the limit" {
+  run --max-output-length 100 -- printf 'short'
+  [ "$status" -eq 0 ]
+  [ "$output" = short ]
+  [ "${#lines[@]}" -eq 1 ]
+}
+
+@test "run --max-output-length leaves output untouched at exactly the limit" {
+  run --max-output-length 5 -- printf '12345'
+  [ "$status" -eq 0 ]
+  [ "$output" = 12345 ]
+  [ "${#lines[@]}" -eq 1 ]
+}
+
+@test "run --max-output-length truncates oversized output and keeps a diagnostic note" {
+  run --max-output-length 10 -- printf '0123456789ABCDEF'
+  printf "'%s'\n" "${lines[@]}"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = 0123456789 ]
+  [ "${lines[1]}" = "[output truncated: kept 10 of 16 characters]" ]
+  [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "run --max-output-length=N form truncates as well" {
+  run --max-output-length=4 -- printf '0123456789'
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = 0123 ]
+  [ "${lines[1]}" = "[output truncated: kept 4 of 10 characters]" ]
+  [ "${#lines[@]}" -eq 2 ]
+}
+
+@test "run --max-output-length does not alter the command exit code" {
+  run --max-output-length 4 -- bash -c 'printf 0123456789; exit 7'
+  [ "$status" -eq 7 ]
+  [ "${lines[0]}" = 0123 ]
+  [ "${lines[1]}" = "[output truncated: kept 4 of 10 characters]" ]
+}
+
+@test "run -N works together with --max-output-length" {
+  run -7 --max-output-length 4 -- bash -c 'printf 0123456789; exit 7'
+  [ "${lines[0]}" = 0123 ]
+  [ "${lines[1]}" = "[output truncated: kept 4 of 10 characters]" ]
+}
+
+@test "run --separate-stderr --max-output-length truncates stdout and stderr independently" {
+  local stderr stderr_lines # silence shellcheck
+  run --separate-stderr --max-output-length 4 -- print-long-stdout-stderr
+  echo "output='$output' stderr='$stderr'"
+  [ "$status" -eq 0 ]
+  # stdout is truncated and contains only stdout content
+  [ "${lines[0]}" = OUTO ]
+  [ "${lines[1]}" = "[output truncated: kept 4 of 12 characters]" ]
+  [ "${#lines[@]}" -eq 2 ]
+  # stderr is truncated independently and contains only stderr content
+  [ "${stderr_lines[0]}" = ERRE ]
+  [ "${stderr_lines[1]}" = "[output truncated: kept 4 of 12 characters]" ]
+  [ "${#stderr_lines[@]}" -eq 2 ]
+}
+
+@test "run --keep-empty-lines --max-output-length keeps empty lines when under the limit" {
+  run --keep-empty-lines --max-output-length 100 -- printf 'a\n\nb'
+  printf "'%s'\n" "${lines[@]}"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = a ]
+  [ "${lines[1]}" = "" ]
+  [ "${lines[2]}" = b ]
+  [ "${#lines[@]}" -eq 3 ]
+}
+
+@test "run --keep-empty-lines --max-output-length truncates yet preserves earlier empty lines" {
+  # the 8-character output 'a\n\nbXXXX' is cut to its first 4 characters 'a\n\nb'
+  run --keep-empty-lines --max-output-length 4 -- printf 'a\n\nbXXXX'
+  printf "'%s'\n" "${lines[@]}"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = a ]
+  [ "${lines[1]}" = "" ]
+  [ "${lines[2]}" = b ]
+  [ "${lines[3]}" = "[output truncated: kept 4 of 8 characters]" ]
+  [ "${#lines[@]}" -eq 4 ]
+}
+
+@test "run --max-output-length 0 truncates everything but keeps the note" {
+  run --max-output-length 0 -- printf 'anything'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[output truncated: kept 0 of 8 characters]"* ]]
+}
+
+@test "run --max-output-length adds no note for empty output" {
+  run --max-output-length 5 -- true
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+}
+
+@test "run --max-output-length invalid value error message" {
+  reentrant_run ! bats --tap "${FIXTURE_ROOT}/invalid_max_output_length.bats"
+  echo "$output"
+  [ "${lines[0]}" == 1..2 ]
+  [ "${lines[1]}" == "not ok 1 run --max-output-length abc echo hi" ]
+  [ "${lines[2]}" == "# (in test file ${RELATIVE_FIXTURE_ROOT}/invalid_max_output_length.bats, line 2)" ]
+  [ "${lines[3]}" == "#   \`run --max-output-length abc echo hi' failed" ]
+  [ "${lines[4]}" == "# Usage error: run: '--max-output-length' requires a non-negative integer (got: abc)" ]
+  [ "${lines[5]}" == "not ok 2 run --max-output-length= echo hi" ]
+  [ "${lines[6]}" == "# (in test file ${RELATIVE_FIXTURE_ROOT}/invalid_max_output_length.bats, line 6)" ]
+  [ "${lines[7]}" == "#   \`run --max-output-length= echo hi' failed" ]
+  [ "${lines[8]}" == "# Usage error: run: '--max-output-length' requires a non-negative integer (got: )" ]
+}

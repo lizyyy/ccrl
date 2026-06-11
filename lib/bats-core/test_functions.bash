@@ -179,6 +179,23 @@ bats_separate_lines() { # <output-array> <input-var>
   fi
 }
 
+# bats_truncate_output limits the captured output stored in <output-var-name>
+# to at most <max-length> characters. An empty <max-length> disables truncation
+# (the default), leaving the output untouched. When the output exceeds the
+# limit it is cut to the first <max-length> characters and a diagnostic note
+# recording how much was kept and the original length is appended, so failure
+# logs stay small while remaining diagnosable.
+bats_truncate_output() { # <output-var-name> <max-length>
+  local output_var_name="${1:?}"
+  local max_length="${2:-}"
+  [[ -n "$max_length" ]] || return 0
+  local current="${!output_var_name}"
+  if (( ${#current} > max_length )); then
+    printf -v "$output_var_name" '%s\n[output truncated: kept %d of %d characters]' \
+      "${current:0:max_length}" "$max_length" "${#current}"
+  fi
+}
+
 bats_errexit_subshell() { # <command with args...>
   (
     set -eET
@@ -312,6 +329,7 @@ run() { # [!|-N] [--keep-empty-lines] [--separate-stderr] [--] <command to run..
   local keep_empty_lines=
   local output_case=merged
   local has_flags=
+  local bats_run_output_limit=
   # parse options starting with -
   while [[ $# -gt 0 ]] && [[ $1 == -* || $1 == '!' ]]; do
     has_flags=1
@@ -334,6 +352,18 @@ run() { # [!|-N] [--keep-empty-lines] [--separate-stderr] [--] <command to run..
       ;;
     --separate-stderr)
       output_case="separate"
+      ;;
+    --max-output-length | --max-output-length=*)
+      if [[ $1 == *=* ]]; then
+        bats_run_output_limit="${1#*=}"
+      else
+        bats_run_output_limit="$2"
+        shift
+      fi
+      if [[ -z $bats_run_output_limit || $bats_run_output_limit =~ [^0-9] ]]; then
+        printf "Usage error: run: '--max-output-length' requires a non-negative integer (got: %s)\n" "$bats_run_output_limit" >&2
+        return 1
+      fi
       ;;
     --)
       shift # eat the -- before breaking away
@@ -400,11 +430,17 @@ run() { # [!|-N] [--keep-empty-lines] [--separate-stderr] [--] <command to run..
     status=$?
   fi
 
+  # apply the optional output size limit before splitting into lines so that
+  # both $output and $lines reflect the (possibly truncated) value. This runs
+  # after $status has been captured above, so the command's exit code is never
+  # affected.
+  bats_truncate_output output "$bats_run_output_limit"
   bats_separate_lines lines output
 
   if [[ "$output_case" == separate ]]; then
     # shellcheck disable=SC2034
     read -d '' -r stderr <"$bats_run_separate_stderr_file" || true
+    bats_truncate_output stderr "$bats_run_output_limit"
     bats_separate_lines stderr_lines stderr
   else
     unset stderr stderr_lines
