@@ -166,6 +166,53 @@ func TestGetBatteryStats_InvalidCapacitySkipped(t *testing.T) {
 	assert.Equal(t, uint8(90), pct)
 }
 
+func TestGetBatteryStats_NegativeCapacitySkipped(t *testing.T) {
+	_, addBattery := setupFakeSysfs(t)
+
+	// Negative value from sysfs must not wrap via uint8
+	addBattery("BAT0", "-1", "Discharging")
+
+	_, _, err := GetBatteryStats()
+	assert.Error(t, err, "negative capacity should be rejected, not wrapped to 255")
+}
+
+func TestGetBatteryStats_Over100CapacitySkipped(t *testing.T) {
+	tmp, addBattery := setupFakeSysfs(t)
+
+	// One valid battery, one reporting >100
+	addBattery("BAT0", "50", "Discharging")
+
+	badDir := filepath.Join(tmp, "BAT1")
+	if err := os.MkdirAll(badDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, "type"), []byte("Battery"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, "capacity"), []byte("999"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(badDir, "status"), []byte("Discharging"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	pct, _, err := GetBatteryStats()
+	assert.NoError(t, err)
+	// Only BAT0 counted; 999 must not pollute the average
+	assert.Equal(t, uint8(50), pct)
+}
+
+func TestGetBatteryStats_AllOutOfRange(t *testing.T) {
+	_, addBattery := setupFakeSysfs(t)
+
+	// All batteries report bogus values → should error out
+	addBattery("BAT0", "256", "Charging")
+	addBattery("BAT1", "-50", "Charging")
+
+	_, _, err := GetBatteryStats()
+	assert.Error(t, err, "all out-of-range capacities should produce an error")
+}
+
 func TestGetBatteryStats_UnknownStatusOnly(t *testing.T) {
 	_, addBattery := setupFakeSysfs(t)
 	addBattery("BAT0", "50", "SomethingWeird")
