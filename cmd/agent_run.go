@@ -120,7 +120,7 @@ func runAgentForeground(agentName string, agentConfig *state.AgentConfig, prompt
 	pool, err := state.NewAgentPool(
 		env.Model, env.MultimodalModel, env.TranscriptionModel, env.TranscriptionLanguage, env.TTSModel,
 		env.LLMAPIURL, env.LLMAPIKey, env.StateDir,
-		actionsFactory, services.Connectors, dynamicPromptsFactory, services.Filters,
+		actionsFactory, services.Connectors(env.StateDir), dynamicPromptsFactory, services.Filters,
 		env.Timeout, false, skillsService,
 	)
 	if err != nil {
@@ -316,7 +316,7 @@ func startStandaloneAgent(name string, config *state.AgentConfig) error {
 	pool, err := state.NewAgentPool(
 		env.Model, env.MultimodalModel, env.TranscriptionModel, env.TranscriptionLanguage, env.TTSModel,
 		env.LLMAPIURL, env.LLMAPIKey, env.StateDir,
-		actionsFactory, services.Connectors, dynamicPromptsFactory, services.Filters,
+		actionsFactory, services.Connectors(env.StateDir), dynamicPromptsFactory, services.Filters,
 		env.Timeout, false, skillsService,
 	)
 	if err != nil {

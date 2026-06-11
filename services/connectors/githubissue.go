@@ -9,6 +9,7 @@ import (
 	"github.com/mudler/LocalAGI/core/agent"
 	"github.com/mudler/LocalAGI/core/types"
 	"github.com/mudler/LocalAGI/pkg/config"
+	"github.com/mudler/LocalAGI/services/connectors/common"
 	"github.com/mudler/xlog"
 
 	"github.com/sashabaranov/go-openai"
@@ -22,6 +23,8 @@ type GithubIssues struct {
 	agent            *agent.Agent
 	pollInterval     time.Duration
 	client           *github.Client
+	stateDir         string
+	dedup            *common.DedupStore
 }
 
 // NewGithubIssueWatcher creates a new GithubIssues connector
@@ -30,7 +33,8 @@ type GithubIssues struct {
 // - repository: Github repository name
 // - owner: Github repository owner
 // - replyIfNoReplies: If true, the bot will reply to issues with no comments
-func NewGithubIssueWatcher(config map[string]string) *GithubIssues {
+// stateDir is used to persist processed-event state for deduplication across restarts.
+func NewGithubIssueWatcher(config map[string]string, stateDir string) *GithubIssues {
 	client := github.NewClient(nil).WithAuthToken(config["token"])
 	replyIfNoReplies := false
 	if config["replyIfNoReplies"] == "true" {
@@ -42,6 +46,12 @@ func NewGithubIssueWatcher(config map[string]string) *GithubIssues {
 		interval = 10 * time.Minute
 	}
 
+	var dedup *common.DedupStore
+	if stateDir != "" {
+		dedupFile := common.DedupFilePath(stateDir, "github-issues", config["owner"], config["repository"])
+		dedup = common.NewDedupStore(dedupFile)
+	}
+
 	return &GithubIssues{
 		client:           client,
 		token:            config["token"],
@@ -49,6 +59,8 @@ func NewGithubIssueWatcher(config map[string]string) *GithubIssues {
 		owner:            config["owner"],
 		replyIfNoReplies: replyIfNoReplies,
 		pollInterval:     interval,
+		stateDir:         stateDir,
+		dedup:            dedup,
 	}
 }
 
@@ -176,6 +188,29 @@ func (g *GithubIssues) issuesService() {
 			continue
 		}
 
+		// --- Dedup: skip if we already processed this exact state ---
+		eventKey := ""
+		fingerprint := ""
+		if g.dedup != nil {
+			var lastCommentTime *time.Time
+			if len(comments) > 0 {
+				last := comments[len(comments)-1]
+				if last.GetUpdatedAt() != (github.Timestamp{}) {
+					t := last.GetUpdatedAt().Time
+					lastCommentTime = &t
+				}
+			}
+			eventKey = common.FormatEventKey("issue", issue.GetNumber())
+			fingerprint = common.FormatFingerprint(len(comments), lastCommentTime)
+			if g.dedup.IsDuplicate(eventKey, fingerprint) {
+				xlog.Info("Skipping already-processed issue",
+					"issue", issue.GetNumber(),
+					"agent", g.agent.Character.Name,
+				)
+				continue
+			}
+		}
+
 		res := g.agent.Ask(
 			types.WithConversationHistory(messages),
 		)
@@ -184,7 +219,7 @@ func (g *GithubIssues) issuesService() {
 			return
 		}
 
-		_, _, err := g.client.Issues.CreateComment(
+		_, _, err = g.client.Issues.CreateComment(
 			g.agent.Context(),
 			g.owner, g.repository,
 			issue.GetNumber(), &github.IssueComment{
@@ -193,6 +228,13 @@ func (g *GithubIssues) issuesService() {
 		)
 		if err != nil {
 			xlog.Error("Error creating comment", "error", err, "agent", g.agent.Character.Name)
+		}
+
+		// Persist dedup state only after successful comment post
+		if g.dedup != nil && err == nil {
+			if markErr := g.dedup.MarkProcessed(eventKey, fingerprint); markErr != nil {
+				xlog.Error("dedup: failed to persist state", "error", markErr)
+			}
 		}
 	}
 }
