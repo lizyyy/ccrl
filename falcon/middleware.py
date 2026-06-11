@@ -157,15 +157,17 @@ class CORSMiddleware(UniversalMiddlewareWithProcessResponse[_AReqT, _ARespT]):
                 resp.delete_header('Access-Control-Max-Age')
                 resp.delete_header('Access-Control-Expose-Headers')
                 resp.delete_header('Access-Control-Allow-Origin')
+                resp.delete_header('Access-Control-Allow-Credentials')
+                resp.delete_header('Access-Control-Allow-Private-Network')
             else:
                 resp.set_header('Access-Control-Allow-Methods', allow)
                 resp.set_header('Access-Control-Allow-Headers', allow_headers)
                 resp.set_header('Access-Control-Max-Age', '86400')  # 24 hours
 
-            if self.allow_private_network and (
-                req.get_header('Access-Control-Request-Private-Network') == 'true'
-            ):
-                resp.set_header('Access-Control-Allow-Private-Network', 'true')
+                if self.allow_private_network and (
+                    req.get_header('Access-Control-Request-Private-Network') == 'true'
+                ):
+                    resp.set_header('Access-Control-Allow-Private-Network', 'true')
 
     async def process_response_async(
         self,

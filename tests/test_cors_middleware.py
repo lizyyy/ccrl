@@ -335,3 +335,70 @@ class TestCustomCorsMiddleware:
         )
 
         assert res.headers['Access-Control-Allow-Private-Network'] == 'true'
+
+    def test_private_network_not_set_when_origin_not_allowed(self, make_cors_client):
+        client = make_cors_client(
+            falcon.CORSMiddleware(
+                allow_origins='allowed.com', allow_private_network=True
+            )
+        )
+        client.app.add_route('/', CORSHeaderResource())
+
+        res = client.simulate_options(
+            '/',
+            headers=(
+                ('Origin', 'not-allowed.com'),
+                ('Access-Control-Request-Method', 'GET'),
+                ('Access-Control-Request-Private-Network', 'true'),
+            ),
+        )
+
+        h = dict(res.headers.lower_items()).keys()
+        assert 'access-control-allow-private-network' not in h
+        assert 'access-control-allow-origin' not in h
+        assert 'access-control-allow-credentials' not in h
+
+    def test_private_network_not_set_when_preflight_denied(self, make_cors_client):
+        # When custom on_options does not set Allow, the preflight is denied
+        # and NO CORS headers should be present, including private network.
+        client = make_cors_client(
+            falcon.CORSMiddleware(
+                allow_private_network=True, allow_credentials='*'
+            )
+        )
+        client.app.add_route('/', CORSOptionsResource())
+
+        res = client.simulate_options(
+            '/',
+            headers=(
+                ('Origin', 'localhost'),
+                ('Access-Control-Request-Method', 'GET'),
+                ('Access-Control-Request-Private-Network', 'true'),
+            ),
+        )
+
+        h = dict(res.headers.lower_items()).keys()
+        assert 'access-control-allow-private-network' not in h
+        assert 'access-control-allow-origin' not in h
+        assert 'access-control-allow-methods' not in h
+        assert 'access-control-allow-headers' not in h
+        assert 'access-control-max-age' not in h
+        assert 'access-control-expose-headers' not in h
+        assert 'access-control-allow-credentials' not in h
+
+    def test_credentials_not_leaked_when_preflight_denied(self, cors_client):
+        # When allow_credentials is set but preflight is denied (no Allow
+        # header), Access-Control-Allow-Credentials must not leak.
+        cors_client.app.add_route('/', CORSOptionsResource())
+
+        res = cors_client.simulate_options(
+            '/',
+            headers=(
+                ('Origin', 'localhost'),
+                ('Access-Control-Request-Method', 'GET'),
+            ),
+        )
+
+        h = dict(res.headers.lower_items()).keys()
+        assert 'access-control-allow-credentials' not in h
+        assert 'access-control-allow-origin' not in h
