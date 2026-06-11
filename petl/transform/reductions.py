@@ -10,7 +10,6 @@ from petl.compat import next, string_types, reduce, text_type
 from petl.errors import ArgumentError
 from petl.util.base import Table, iterpeek, rowgroupby
 from petl.util.base import values
-from petl.util.counting import nrows
 from petl.transform.sorts import sort, mergesort
 from petl.transform.basics import cut
 from petl.transform.dedup import distinct
@@ -207,8 +206,8 @@ def aggregate(table, key, aggregation=None, value=None, presorted=False,
         +-------+--------+--------+--------+--------------------+-----------------------------------------------------------------------+--------------------+
 
     If `presorted` is True, it is assumed that the data are already sorted by
-    the given key, and the `buffersize`, `tempdir` and `cache` arguments are 
-    ignored. Otherwise, the data are sorted, see also the discussion of the 
+    the given key, and the `buffersize`, `tempdir` and `cache` arguments are
+    ignored. Otherwise, the data are sorted, see also the discussion of the
     `buffersize`, `tempdir` and `cache` arguments under the
     :func:`petl.transform.sorts.sort` function.
 
@@ -217,14 +216,13 @@ def aggregate(table, key, aggregation=None, value=None, presorted=False,
     """
 
     if callable(aggregation):
-        return SimpleAggregateView(table, key, aggregation=aggregation, 
-                                   value=value, presorted=presorted, 
-                                   buffersize=buffersize, tempdir=tempdir, 
+        return SimpleAggregateView(table, key, aggregation=aggregation,
+                                   value=value, presorted=presorted,
+                                   buffersize=buffersize, tempdir=tempdir,
                                    cache=cache, field=field)
     elif aggregation is None or isinstance(aggregation, (list, tuple, dict)):
-        # ignore value arg
-        return MultiAggregateView(table, key, aggregation=aggregation,  
-                                  presorted=presorted, buffersize=buffersize, 
+        return MultiAggregateView(table, key, aggregation=aggregation,
+                                  presorted=presorted, buffersize=buffersize,
                                   tempdir=tempdir, cache=cache)
     else:
         raise ArgumentError('expected aggregation is callable, list, tuple, dict '
@@ -234,161 +232,214 @@ def aggregate(table, key, aggregation=None, value=None, presorted=False,
 Table.aggregate = aggregate
 
 
+# ---------------------------------------------------------------------------
+# Shared helpers for aggregation spec normalisation and key handling
+# ---------------------------------------------------------------------------
+
+def _normalize_key(key):
+    """Normalise *key* and decide whether sorting is needed.
+
+    Returns ``(normalised_key, skip_sort)`` where *skip_sort* is True when
+    the data should not be sorted (``key is None`` or a single-element
+    compound key that was unwrapped).
+    """
+    if isinstance(key, (list, tuple)) and len(key) == 1:
+        key = key[0]
+    skip_sort = (key is None)
+    return key, skip_sort
+
+
+def _make_outhdr(key, agg_outflds, value_field='value'):
+    """Build the output header tuple from *key* and aggregation output fields.
+
+    *key* should already be normalised via :func:`_normalize_key`.
+    *agg_outflds* is an iterable of output field names (empty for the simple
+    single-output case, where *value_field* is appended instead).
+    """
+    if isinstance(key, (list, tuple)):
+        prefix = list(key)
+    elif callable(key):
+        prefix = ['key']
+    elif key is None:
+        prefix = []
+    else:
+        prefix = [key]
+    suffix = list(agg_outflds) if agg_outflds else [value_field]
+    return tuple(prefix + suffix)
+
+
+def _normalize_aggregation_spec(spec):
+    """Normalise a single aggregation spec into ``(source_field, func)``.
+
+    *source_field* is ``None`` (aggregate whole rows), a string (single
+    field), or a list/tuple of strings (multiple fields).
+
+    Accepted input forms::
+
+        callable                 -> (None, callable)      # whole rows
+        str                      -> (str, list)           # field, default=list
+        (str,)                   -> (str, list)           # field, default=list
+        (callable,)              -> (None, callable)      # whole rows
+        (field_or_fields, func)  -> passed through
+    """
+    if spec == len:
+        # Optimise counting: avoid materialising values just to measure length.
+        return None, lambda g: sum(1 for _ in g)
+    if callable(spec):
+        return None, spec
+    if isinstance(spec, string_types):
+        return spec, list
+    if isinstance(spec, (list, tuple)):
+        if len(spec) == 1 and isinstance(spec[0], string_types):
+            return spec[0], list
+        if len(spec) == 1 and callable(spec[0]):
+            inner = spec[0]
+            if inner == len:
+                return None, lambda g: sum(1 for _ in g)
+            return None, inner
+        if len(spec) == 2:
+            return spec
+    raise ArgumentError('invalid aggregation spec: %r' % (spec,))
+
+
+def _aggregation_to_ordered_dict(aggregation):
+    """Convert raw aggregation input (None / list / tuple / dict) into an
+    :class:`~collections.OrderedDict` mapping output-field-name -> raw spec.
+    """
+    if aggregation is None:
+        return OrderedDict()
+    if isinstance(aggregation, dict):
+        return OrderedDict(aggregation)
+    # list / tuple of (outfld, *spec) tuples
+    od = OrderedDict()
+    for t in aggregation:
+        od[t[0]] = t[1:]
+    return od
+
+
+# ---------------------------------------------------------------------------
+# Simple (single-output-field) aggregation
+# ---------------------------------------------------------------------------
+
 class SimpleAggregateView(Table):
-    
-    def __init__(self, table, key, aggregation=list, value=None, 
+
+    def __init__(self, table, key, aggregation=list, value=None,
                  presorted=False, buffersize=None, tempdir=None,
                  cache=True, field='value'):
-        if presorted or key is None:
+        key, skip_sort = _normalize_key(key)
+        if presorted or skip_sort:
             self.table = table
         else:
-            self.table = sort(table, key, buffersize=buffersize, 
-                              tempdir=tempdir, cache=cache)    
+            self.table = sort(table, key, buffersize=buffersize,
+                              tempdir=tempdir, cache=cache)
         self.key = key
         self.aggregation = aggregation
         self.value = value
         self.field = field
-        
+
     def __iter__(self):
-        return itersimpleaggregate(self.table, self.key, self.aggregation, 
-                                   self.value, self.field)
+        return _iter_simple_aggregate(self.table, self.key, self.aggregation,
+                                      self.value, self.field)
 
 
-def itersimpleaggregate(table, key, aggregation, value, field):
-
-    # special case counting
-    if aggregation == len and key is not None:
-        aggregation = lambda g: sum(1 for _ in g)  # count length of iterable
-
-    # special case where length of key is 1
-    if isinstance(key, (list, tuple)) and len(key) == 1:
-        key = key[0]
-
-    # determine output header
-    if isinstance(key, (list, tuple)):
-        outhdr = tuple(key) + (field,)
-    elif callable(key):
-        outhdr = ('key', field)
-    elif key is None:
-        outhdr = field,
-    else:
-        outhdr = (key, field)
+def _iter_simple_aggregate(table, key, aggregation, value, field):
+    srcfld, aggfun = _normalize_aggregation_spec(aggregation)
+    outhdr = _make_outhdr(key, [], value)
     yield outhdr
 
-    # generate data
-    if isinstance(key, (list, tuple)):
-        for k, grp in rowgroupby(table, key, value):
-            yield tuple(k) + (aggregation(grp),)
-    elif key is None:
-        # special case counting
-        if aggregation == len:
-            yield nrows(table),
+    if key is None:
+        # No grouping — aggregate the entire table.
+        if srcfld is None:
+            yield aggfun(table),
         else:
-            yield aggregation(values(table, value)),
+            yield aggfun(values(table, value)),
     else:
         for k, grp in rowgroupby(table, key, value):
-            yield k, aggregation(grp)
+            yield tuple(_key_to_list(k) + [aggfun(grp)])
 
+
+def _key_to_list(key):
+    """Return *key* as a plain list suitable for extending output rows."""
+    if isinstance(key, (list, tuple)):
+        return list(key)
+    return [key]
+
+
+# ---------------------------------------------------------------------------
+# Multi-output-field aggregation
+# ---------------------------------------------------------------------------
 
 class MultiAggregateView(Table):
-    
-    def __init__(self, source, key, aggregation=None, presorted=False, 
+
+    def __init__(self, source, key, aggregation=None, presorted=False,
                  buffersize=None, tempdir=None, cache=True):
-        if presorted or key is None:
+        key, skip_sort = _normalize_key(key)
+        if presorted or skip_sort:
             self.source = source
         else:
-            self.source = sort(source, key, buffersize=buffersize, 
+            self.source = sort(source, key, buffersize=buffersize,
                                tempdir=tempdir, cache=cache)
         self.key = key
-        if aggregation is None:
-            self.aggregation = OrderedDict()
-        elif isinstance(aggregation, (list, tuple)):
-            self.aggregation = OrderedDict()
-            for t in aggregation:
-                self.aggregation[t[0]] = t[1:]
-        elif isinstance(aggregation, dict):
-            self.aggregation = aggregation
-        else:
-            raise ArgumentError(
-                'expected aggregation is None, list, tuple or dict, found %r'
-                % aggregation
-            )
+        raw = _aggregation_to_ordered_dict(aggregation)
+        self.aggregation = OrderedDict(
+            (fld, _normalize_aggregation_spec(spec))
+            for fld, spec in raw.items()
+        )
 
     def __iter__(self):
-        return itermultiaggregate(self.source, self.key, self.aggregation)
-    
-    def __setitem__(self, key, value):
-        self.aggregation[key] = value
+        return _iter_multi_aggregate(self.source, self.key, self.aggregation)
 
-    
-def itermultiaggregate(source, key, aggregation):
+    def __setitem__(self, key, value):
+        self.aggregation[key] = _normalize_aggregation_spec(value)
+
+
+def _iter_multi_aggregate(source, key, aggregation):
     aggregation = OrderedDict(aggregation.items())  # take a copy
     it = iter(source)
     hdr = next(it)
-    # push back header to ensure we iterate only once
-    it = itertools.chain([hdr], it)
+    it = itertools.chain([hdr], it)  # push back header
 
-    # normalise aggregators
-    for outfld in aggregation:
-        agg = aggregation[outfld]
-        if callable(agg):
-            aggregation[outfld] = None, agg
-        elif isinstance(agg, string_types):
-            aggregation[outfld] = agg, list  # list is default
-        elif len(agg) == 1 and isinstance(agg[0], string_types):
-            aggregation[outfld] = agg[0], list  # list is default
-        elif len(agg) == 1 and callable(agg[0]):
-            aggregation[outfld] = None, agg[0]  # aggregate whole rows
-        elif len(agg) == 2:
-            pass  # no need to normalise
-        else:
-            raise ArgumentError('invalid aggregation: %r, %r' % (outfld, agg))
-
-    # determine output header
-    if isinstance(key, (list, tuple)):
-        outhdr = list(key)
-    elif callable(key):
-        outhdr = ['key']
-    elif key is None:
-        outhdr = []
-    else:
-        outhdr = [key]
-    for outfld in aggregation:
-        outhdr.append(outfld)
-    yield tuple(outhdr)
+    outhdr = _make_outhdr(key, aggregation.keys())
+    yield outhdr
 
     if key is None:
         grouped = rowgroupby(it, lambda x: None)
     else:
         grouped = rowgroupby(it, key)
 
-    # generate data
+    yielded = False
     for k, rows in grouped:
-        rows = list(rows)  # may need to iterate over these more than once
-        # handle compound key
-        if isinstance(key, (list, tuple)):
-            outrow = list(k)
-        elif key is None:
-            outrow = []
-        else:
-            outrow = [k]
+        yielded = True
+        rows = list(rows)  # may need to iterate more than once
+        outrow = [] if key is None else _key_to_list(k)
         for outfld in aggregation:
             srcfld, aggfun = aggregation[outfld]
             if srcfld is None:
                 aggval = aggfun(rows)
-                outrow.append(aggval)
             elif isinstance(srcfld, (list, tuple)):
                 idxs = [hdr.index(f) for f in srcfld]
                 valgetter = operator.itemgetter(*idxs)
                 vals = (valgetter(row) for row in rows)
                 aggval = aggfun(vals)
-                outrow.append(aggval)
             else:
                 idx = hdr.index(srcfld)
-                # try using generator comprehension
                 vals = (row[idx] for row in rows)
                 aggval = aggfun(vals)
-                outrow.append(aggval)
+            outrow.append(aggval)
+        yield tuple(outrow)
+
+    # key is None on an empty table: still emit one row of aggregated defaults
+    if key is None and not yielded:
+        outrow = []
+        for outfld in aggregation:
+            srcfld, aggfun = aggregation[outfld]
+            if srcfld is None:
+                aggval = aggfun([])
+            elif isinstance(srcfld, (list, tuple)):
+                aggval = aggfun(iter([]))
+            else:
+                aggval = aggfun(iter([]))
+            outrow.append(aggval)
         yield tuple(outrow)
 
 
