@@ -19,7 +19,6 @@
 package com.dtstack.flink.sql.parser;
 
 import com.dtstack.flink.sql.util.DtStringUtil;
-import com.google.common.base.Preconditions;
 import com.google.common.collect.Maps;
 
 import java.util.List;
@@ -36,7 +35,7 @@ import java.util.regex.Pattern;
 
 public class CreateTableParser implements IParser {
 
-    private static final String PATTERN_STR = "(?i)create\\s+table\\s+(\\S+)\\s*\\((.+)\\)\\s*with\\s*\\((.+)\\)";
+    private static final String PATTERN_STR = "(?is)create\\s+table\\s+(\\S+)\\s*\\((.+)\\)\\s*with\\s*\\((.+)\\)";
 
     private static final Pattern PATTERN = Pattern.compile(PATTERN_STR);
 
@@ -56,7 +55,7 @@ public class CreateTableParser implements IParser {
             String tableName = matcher.group(1);
             String fieldsInfoStr = matcher.group(2);
             String propsStr = matcher.group(3);
-            Map<String, Object> props = parseProp(propsStr);
+            Map<String, Object> props = parseProp(tableName, propsStr);
 
             SqlParserResult result = new SqlParserResult();
             result.setTableName(tableName);
@@ -67,12 +66,28 @@ public class CreateTableParser implements IParser {
         }
     }
 
-    private Map<String, Object> parseProp(String propsStr){
+    private Map<String, Object> parseProp(String tableName, String propsStr){
         List<String> strings = DtStringUtil.splitIgnoreQuota(propsStr.trim(), ',');
         Map<String, Object> propMap = Maps.newHashMap();
         for (String str : strings) {
-            List<String> ss = DtStringUtil.splitIgnoreQuota(str, '=');
-            Preconditions.checkState(ss.size() == 2, str + " Format error");
+            String trimmed = str.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            List<String> ss = DtStringUtil.splitIgnoreQuota(trimmed, '=');
+            if (ss.size() != 2) {
+                String hint;
+                if (ss.size() == 1) {
+                    hint = "expected key='value' pair but no '=' found. "
+                            + "Example: type='kafka10'";
+                } else {
+                    hint = "expected key='value' pair but found multiple '='. "
+                            + "If the value contains '=', wrap it in single quotes, e.g. key='a=b'";
+                }
+                throw new IllegalStateException(
+                        String.format("Invalid WITH parameter in table [%s]: [%s]. %s",
+                                tableName, trimmed, hint));
+            }
             String key = ss.get(0).trim();
             String value = DtStringUtil.removeStartAndEndQuota(ss.get(1).trim());
             propMap.put(key, value);
