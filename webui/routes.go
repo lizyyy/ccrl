@@ -81,6 +81,8 @@ func (app *App) registerRoutes(pool *state.AgentPool, webapp *fiber.App) {
 	conversationTracker := conversations.NewConversationTracker[string](app.config.ConversationStoreDuration)
 
 	webapp.Post("/v1/responses", app.Responses(pool, conversationTracker))
+	webapp.Get("/v1/responses/contexts", app.ListResponseContexts(conversationTracker))
+	webapp.Delete("/v1/responses/contexts/:id", app.DeleteResponseContext(conversationTracker))
 
 	// New API endpoints for getting and updating agent configuration
 	webapp.Get("/api/agent/:name/config", app.GetAgentConfig(pool))

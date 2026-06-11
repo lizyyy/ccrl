@@ -691,6 +691,27 @@ func (a *App) Responses(pool *state.AgentPool, tracker *conversations.Conversati
 	}
 }
 
+// ListResponseContexts returns low-sensitivity metadata for all retained
+// response contexts. Message contents are never included.
+func (a *App) ListResponseContexts(tracker *conversations.ConversationTracker[string]) func(c *fiber.Ctx) error {
+	return func(c *fiber.Ctx) error {
+		return c.JSON(tracker.ListConversations())
+	}
+}
+
+// DeleteResponseContext removes a single response context by its ID.
+func (a *App) DeleteResponseContext(tracker *conversations.ConversationTracker[string]) func(c *fiber.Ctx) error {
+	return func(c *fiber.Ctx) error {
+		id := c.Params("id")
+		if found := tracker.DeleteConversation(id); !found {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{
+				"error": "context not found",
+			})
+		}
+		return c.SendStatus(fiber.StatusNoContent)
+	}
+}
+
 type AgentRole struct {
 	Name         string `json:"name"`
 	Description  string `json:"description"`
