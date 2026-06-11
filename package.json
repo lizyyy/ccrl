@@ -33,7 +33,7 @@
     "completions",
     "libexec",
     "nodenv.d",
-    "share"
+    "share/man/man1/nodenv.1"
   ],
   "scripts": {
     "prepare": "npm run man && npm run version:sync",
