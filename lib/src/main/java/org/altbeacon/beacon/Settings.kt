@@ -9,6 +9,13 @@ import org.altbeacon.beacon.service.RssiFilter
 import org.altbeacon.beacon.service.RunningAverageRssiFilter
 import org.altbeacon.beacon.simulator.BeaconSimulator
 
+/**
+ * Immutable snapshot of all library settings with every field resolved to a concrete value.
+ *
+ * Obtain the current snapshot via [BeaconManager.getActiveSettings]. The returned object is a
+ * copy; mutating it has no effect on the running library. To change settings, build a [Settings]
+ * delta and pass it to [BeaconManager.adjustSettings] or [BeaconManager.replaceSettings].
+ */
 data class AppliedSettings (
     val debug: Boolean = Settings.Defaults.debug,
     val regionStatePersistenceEnabled: Boolean = Settings.Defaults.regionStatePeristenceEnabled,
@@ -50,54 +57,131 @@ data class AppliedSettings (
     }
 }
 
+/**
+ * A delta object describing which library settings to change. Fields left `null` represent
+ * "no change" — only non-null values are applied.
+ *
+ * **Java usage** — build with [Settings.Builder]:
+ * ```java
+ * Settings delta = new Settings.Builder()
+ *     .setDebug(true)
+ *     .setScanPeriods(new Settings.ScanPeriods(1100, 0, 10000, 300000))
+ *     .build();
+ * beaconManager.adjustSettings(delta);
+ * ```
+ *
+ * **Kotlin usage** — use named constructor parameters:
+ * ```kotlin
+ * val delta = Settings(debug = true, scanPeriods = Settings.ScanPeriods(
+ *     backgroundScanPeriodMillis = 10000))
+ * beaconManager.adjustSettings(delta)
+ * ```
+ *
+ * Pass the resulting object to one of the [BeaconManager] methods to apply it:
+ *
+ * | Method | Unspecified fields | Restarts scan? |
+ * |---|---|---|
+ * | [BeaconManager.adjustSettings] | left unchanged | yes, if scan-affecting settings changed |
+ * | [BeaconManager.replaceSettings] | revert to [Defaults] | yes, if scan-affecting settings changed |
+ * | [BeaconManager.revertSettings] | all revert to [Defaults] | yes, if scan-affecting settings changed |
+ *
+ * All three methods apply changes as a single transaction. If the [ScanStrategy] changes, active
+ * consumers are unbound and rebound automatically. Non-strategy changes (scan periods, debug,
+ * etc.) are pushed to the running scan service via [BeaconManager.applySettings], which is called
+ * internally — you do not need to call it yourself after using one of the methods above.
+ *
+ * @see AppliedSettings
+ * @see BeaconManager.getActiveSettings
+ */
 data class Settings(
-    // TODO: where should javadoc comments be?  on class or builder methods or both?
-    // I guess both, because the builder is used by Java and the class methods are used by kotlin
-
-    // not part of this api
-    // ---------
-    // BeaconParsers
-    // rangingRegions
-    // monitoringRegions
-    // rangingNotifiers
-    // monitoringNotifiers
-    // nonBeaconScanCallback
-
-    // not carried forward
-    // -------------------
-    // isAndroidLScanningDisabled()
-
     /**
-     * Sets the log level on the library to debug (true) or info (false)
-     * Default is false
+     * Sets the log level on the library to debug (`true`) or info (`false`).
+     * Default is `false`.
      */
     val debug: Boolean? = null,
 
     /**
-     * Determines if monitored regions are persisted to app shared preferences so if the app restarts,
-     * the same regions are monitored.
-     * Default is true
+     * Determines if monitored regions are persisted to app shared preferences so if the app
+     * restarts, the same regions are monitored.
+     * Default is `true`.
      */
     val regionStatePersistenceEnabled: Boolean? = null,
     /**
-     * Determines if two beacons with the same identifiers but with different hardware MAC addresses
-     * are treated as different beacons.
-     * Default is false
+     * Determines if two beacons with the same identifiers but with different hardware MAC
+     * addresses are treated as different beacons.
+     * Default is `false`.
      */
     val hardwareEqualityEnforced: Boolean? = null,
+    /**
+     * Foreground and background scan-cycle durations and the pauses between them.
+     * Default periods are defined in [ScanPeriods] (foreground: 1 100 ms on / 0 ms off;
+     * background: 30 000 ms on / 300 000 ms off).
+     *
+     * **Note:** on Android 8+ with [JobServiceScanStrategy], a background between-scan period
+     * shorter than 15 minutes has no practical effect because the OS limits scan scheduling.
+     *
+     * @see ScanPeriods
+     */
     val scanPeriods: ScanPeriods? = null,
     /**
-     * How many milliseconds to wait after seeing the last beacon in a region before marking it as exited.
+     * How many milliseconds to wait after seeing the last beacon in a region before marking it
+     * as exited. Default is 30 000 ms.
      */
     val regionExitPeriodMillis: Int? = null,
+    /**
+     * Whether a tracking cache is used to avoid delivering duplicate beacon sightings within a
+     * single scan cycle. Default is `true`.
+     */
     val useTrackingCache: Boolean? = null,
+    /**
+     * Maximum age in milliseconds that a cached beacon tracking entry is considered valid.
+     * Entries older than this are evicted regardless of scan cycle boundaries.
+     * Default is 10 000 ms.
+     */
     val maxTrackingAgeMillis: Int? = null,
+    /**
+     * When `true`, the library skips verifying that required permissions and services are
+     * declared in the application manifest. Default is `false`.
+     */
     val manifestCheckingDisabled: Boolean? = null,
+    /**
+     * Replaces the live Bluetooth scan source with a simulated one, useful for testing.
+     * Set to an instance of [BeaconSimulator] to enable, or leave `null` / set to
+     * [DisabledBeaconSimulator] to use real hardware.
+     */
     val beaconSimulator: BeaconSimulator? = null,
+    /**
+     * The [RssiFilter] implementation class used to smooth received signal strength values
+     * before distance estimation. Default is [RunningAverageRssiFilter].
+     */
     val rssiFilterClass: Class<*>? = null,
+    /**
+     * URL from which the library downloads device-specific distance-calculation model
+     * parameters. An empty string (the default) disables remote model updates.
+     */
     val distanceModelUpdateUrl: String? = null,
+    /**
+     * Factory used to create the [DistanceCalculator][org.altbeacon.beacon.distance.DistanceCalculator]
+     * instance. Default is [ModelSpecificDistanceCalculatorFactory][org.altbeacon.beacon.distance.ModelSpecificDistanceCalculatorFactory].
+     */
     val distanceCalculatorFactory: DistanceCalculatorFactory? = null,
+    /**
+     * The strategy the library uses to schedule Bluetooth LE scans in the background.
+     * Changing the strategy while consumers are bound causes an automatic unbind/rebind cycle.
+     *
+     * Available strategies:
+     * - [JobServiceScanStrategy] — uses the Android [JobScheduler][android.app.job.JobScheduler] (default on Android 8+).
+     * - [BackgroundServiceScanStrategy] — runs scans in a background service (default on Android 7 and below).
+     * - [ForegroundServiceScanStrategy] — keeps a foreground service with a user-visible notification.
+     * - [IntentScanStrategy] — receives scan results via [PendingIntent][android.app.PendingIntent].
+     *
+     * @see ScanStrategy
+     */
     val scanStrategy: ScanStrategy? = null,
+    /**
+     * When `true`, forces the library to use longer scan windows even when the OS would
+     * normally throttle them. Default is `false`.
+     */
     val longScanForcingEnabled: Boolean? = null
     ) {
     companion object {
@@ -124,6 +208,10 @@ data class Settings(
                 distanceCalculatorFactory = builder._distanceCalculatorFactory)
         }
     }
+    /**
+     * Default values for every setting. These are used when a field is not specified in a
+     * [Settings] delta, or when [BeaconManager.revertSettings] is called.
+     */
     object Defaults {
         const val debug = false
         val scanStrategy: ScanStrategy
@@ -150,6 +238,22 @@ data class Settings(
         }
     }
 
+    /**
+     * Java-friendly builder for constructing a [Settings] delta.
+     *
+     * Only call the setters for fields you want to change — unset fields remain `null` and will
+     * be interpreted as "no change" by [BeaconManager.adjustSettings], or "revert to default" by
+     * [BeaconManager.replaceSettings].
+     *
+     * Example:
+     * ```java
+     * Settings delta = new Settings.Builder()
+     *     .setDebug(true)
+     *     .setScanStrategy(new Settings.ForegroundServiceScanStrategy(notification, 1))
+     *     .build();
+     * beaconManager.adjustSettings(delta);
+     * ```
+     */
     class Builder {
         internal var _scanPeriods: ScanPeriods? = null
         internal var _debug: Boolean? = null
@@ -165,34 +269,42 @@ data class Settings(
         internal var _distanceCalculatorFactory: DistanceCalculatorFactory? = null
         internal var _scanStrategy: ScanStrategy? = null
         internal var _longScanForcingEnabled: Boolean? = null
+        /** @see Settings.debug */
         fun setDebug(debug: Boolean): Builder {
             this._debug = debug
             return this
         }
+        /** @see Settings.scanPeriods */
         fun setScanPeriods(scanPeriods: ScanPeriods): Builder {
             this._scanPeriods = scanPeriods
             return this
         }
+        /** @see Settings.distanceModelUpdateUrl */
         fun setDistanceModelUpdateUrl(url: String): Builder {
             this._distanceModelUpdateUrl = url
             return this
         }
+        /** @see Settings.distanceCalculatorFactory */
         fun setDistanceCalculatorFactory(factory: DistanceCalculatorFactory): Builder {
             this._distanceCalculatorFactory = factory
             return this
         }
+        /** @see Settings.beaconSimulator */
         fun setBeaconSimulator(beaconSimulator: BeaconSimulator): Builder {
             this._beaconSimulator = beaconSimulator
             return this
         }
+        /** @see Settings.scanStrategy */
         fun setScanStrategy(scanStrategy: ScanStrategy): Builder {
             this._scanStrategy = scanStrategy
             return this
         }
+        /** @see Settings.longScanForcingEnabled */
         fun setLongScanForcingEnabled(longScanForcingEnabled: Boolean): Builder {
             this._longScanForcingEnabled = longScanForcingEnabled
             return this
         }
+        /** @see Settings.rssiFilterClass */
         fun setRssiFilterClass(rssiFilterClass: Class<*>): Builder {
             this._rssiFilterClass = rssiFilterClass
             return this
@@ -203,12 +315,30 @@ data class Settings(
         // TODO: add all other setters
     }
 
+    /**
+     * Holds the four timing parameters that control Bluetooth LE scan duty-cycling.
+     *
+     * @property foregroundScanPeriodMillis duration of each scan cycle while the app is in the foreground (default 1 100 ms).
+     * @property foregroundBetweenScanPeriodMillis pause between foreground scan cycles (default 0 ms — continuous).
+     * @property backgroundScanPeriodMillis duration of each scan cycle while the app is in the background (default 30 000 ms).
+     * @property backgroundBetweenScanPeriodMillis pause between background scan cycles (default 300 000 ms).
+     */
     data class ScanPeriods (
         val foregroundScanPeriodMillis: Long = 1100,
         val foregroundBetweenScanPeriodMillis: Long  = 0,
         val backgroundScanPeriodMillis: Long  = 30000,
         val backgroundBetweenScanPeriodMillis: Long  = 300000
     )
+    /**
+     * Determines how the library schedules Bluetooth LE scans when the app moves to the
+     * background. Changing the strategy on a running [BeaconManager] triggers an automatic
+     * unbind/rebind cycle so the new strategy takes effect immediately.
+     *
+     * @see JobServiceScanStrategy
+     * @see BackgroundServiceScanStrategy
+     * @see ForegroundServiceScanStrategy
+     * @see IntentScanStrategy
+     */
     interface ScanStrategy: Comparable<ScanStrategy> {
         fun clone(): ScanStrategy
 
@@ -217,6 +347,15 @@ data class Settings(
          */
         fun configure(beaconManager: BeaconManager)
     }
+    /**
+     * Schedules scans through the Android [JobScheduler][android.app.job.JobScheduler].
+     * This is the default strategy on Android 8+ (API 26+) and is the most battery-friendly
+     * option, though the OS may delay background scans to ~15-minute intervals.
+     *
+     * @property immediateJobId job ID used for the immediate (foreground-triggered) scan job.
+     * @property periodicJobId job ID used for the periodic background scan job.
+     * @property jobPersistenceEnabled whether scheduled jobs survive a device reboot.
+     */
     class JobServiceScanStrategy(val immediateJobId: Long = 208352939, val periodicJobId: Long = 208352940, val jobPersistenceEnabled: Boolean = true): ScanStrategy
         {
         override fun clone(): JobServiceScanStrategy {
@@ -255,6 +394,12 @@ data class Settings(
                 }
             }
         }
+    /**
+     * Runs scans in a plain background [Service][android.app.Service].
+     * This is the default strategy on Android 7 and below. On Android 8+ the OS may kill
+     * background services, so [JobServiceScanStrategy] or [ForegroundServiceScanStrategy] is
+     * recommended instead.
+     */
     class BackgroundServiceScanStrategy(): ScanStrategy
     {
         override fun clone(): BackgroundServiceScanStrategy {
@@ -286,6 +431,14 @@ data class Settings(
             }
         }
     }
+    /**
+     * Keeps a foreground [Service][android.app.Service] with a persistent notification so scans
+     * are not throttled by the OS. Use this when continuous beacon detection is required
+     * regardless of whether the app is in the foreground.
+     *
+     * @property notification the [Notification][android.app.Notification] displayed while the service is running.
+     * @property notificationId the ID passed to [Service.startForeground][android.app.Service.startForeground].
+     */
     class ForegroundServiceScanStrategy(val notification: Notification, val notificationId: Int): ScanStrategy {
         var androidLScanningDisabled = true
         override fun clone(): ForegroundServiceScanStrategy {
@@ -322,6 +475,10 @@ data class Settings(
             }
         }
     }
+    /**
+     * Receives scan results via a [PendingIntent][android.app.PendingIntent] rather than keeping
+     * a service alive. This can be more battery-efficient but delivers results less frequently.
+     */
     class IntentScanStrategy: ScanStrategy {
         override fun clone(): IntentScanStrategy {
             return IntentScanStrategy()
@@ -349,6 +506,10 @@ data class Settings(
 
     }
 
+    /**
+     * A no-op [BeaconSimulator] that returns an empty list. Used as the default value for
+     * [Settings.beaconSimulator] to indicate that real Bluetooth hardware should be used.
+     */
     class DisabledBeaconSimulator: BeaconSimulator {
         override fun getBeacons(): MutableList<Beacon> {
             return mutableListOf()

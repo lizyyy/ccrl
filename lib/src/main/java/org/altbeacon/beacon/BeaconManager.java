@@ -228,23 +228,44 @@ public class BeaconManager {
     private AppliedSettings settings = AppliedSettings.Companion.withDefaultValues();
 
     /**
-     * Applies new library  settings as a single transaction and restart scanning if needed.
-     * Any settings field snot specified in the passed settings object will revert to defaults.
+     * Applies new library settings as a single transaction and restarts scanning if needed.
+     * Any settings fields not specified (left {@code null}) in the passed {@link Settings} object
+     * will revert to {@link Settings.Defaults}.
+     *
+     * <p>If the {@link Settings.ScanStrategy} changes, active consumers are unbound and rebound
+     * automatically. Other setting changes (scan periods, debug level, etc.) are pushed to the
+     * running scan service immediately — there is no need to call {@link #applySettings()}
+     * separately.</p>
+     *
      * @param settingsDelta the settings to be applied
+     * @see #adjustSettings(Settings)
+     * @see #revertSettings()
      */
     public void replaceSettings(Settings settingsDelta) {
         applySettingsChange(AppliedSettings.Companion.fromDeltaSettings(this.settings, settingsDelta));
     }
     /**
-     * Applies a delta of library  settings as a single transaction and restart scanning if needed.
-     * Any settings field snot specified in the passed settings object are unchanged.
+     * Applies a delta of library settings as a single transaction and restarts scanning if needed.
+     * Any settings fields not specified (left {@code null}) in the passed {@link Settings} object
+     * are left unchanged from their current values.
+     *
+     * <p>If the {@link Settings.ScanStrategy} changes, active consumers are unbound and rebound
+     * automatically. Other setting changes are pushed to the running scan service immediately —
+     * there is no need to call {@link #applySettings()} separately.</p>
+     *
      * @param settingsDelta the settings to be applied
+     * @see #replaceSettings(Settings)
+     * @see #revertSettings()
      */
     public void adjustSettings(Settings settingsDelta) {
         applySettingsChange(AppliedSettings.Companion.fromDeltaSettings(this.settings, settingsDelta));
     }
     /**
-     * Resets library settings to defaults as a single transaction and restarts scanning if needed.
+     * Resets all library settings to {@link Settings.Defaults} as a single transaction and
+     * restarts scanning if the active settings differed from the defaults.
+     *
+     * @see #adjustSettings(Settings)
+     * @see #replaceSettings(Settings)
      */
     public void revertSettings() {
         applySettingsChange(AppliedSettings.Companion.withDefaultValues());
@@ -1276,7 +1297,14 @@ public class BeaconManager {
     }
 
     /**
-     * Call this method in order to apply your settings changes to the already running scanning process
+     * Synchronizes the current in-memory settings to the running scan service so they take
+     * effect on the next scan cycle. This is called automatically by {@link #adjustSettings},
+     * {@link #replaceSettings}, and {@link #revertSettings} — you only need to call it directly
+     * if you modify scan periods through the legacy individual setters (e.g.
+     * {@link #setForegroundScanPeriod}).
+     *
+     * <p>If no consumer is bound yet (i.e. scanning has not started), this method is a no-op;
+     * the settings will be picked up when a consumer binds.</p>
      */
     public void applySettings() {
         LogManager.d(TAG, "API applySettings");
