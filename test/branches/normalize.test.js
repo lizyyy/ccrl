@@ -22,6 +22,14 @@ test("Maintenance branches - initial state", (t) => {
     [
       {
         type: "maintenance",
+        name: "1.x",
+        range: ">=1.0.0 <1.0.0",
+        accept: [],
+        channel: "1.x",
+        mergeRange: ">=1.0.0 <2.0.0",
+      },
+      {
+        type: "maintenance",
         name: "1.1.x",
         range: ">=1.1.0 <1.0.0",
         accept: [],
@@ -35,14 +43,6 @@ test("Maintenance branches - initial state", (t) => {
         accept: [],
         channel: "1.2.x",
         mergeRange: ">=1.2.0 <1.3.0",
-      },
-      {
-        type: "maintenance",
-        name: "1.x",
-        range: ">=1.3.0 <1.0.0",
-        accept: [],
-        channel: "1.x",
-        mergeRange: ">=1.3.0 <2.0.0",
       },
     ]
   );
@@ -76,6 +76,14 @@ test("Maintenance branches - cap range to first release present on default branc
     [
       {
         type: "maintenance",
+        name: "1.x",
+        range: ">=1.5.0 <1.6.0",
+        accept: ["patch"],
+        channel: "1.x",
+        mergeRange: ">=1.0.0 <2.0.0",
+      },
+      {
+        type: "maintenance",
         name: "name",
         range: ">=1.1.1 <1.2.0",
         accept: ["patch"],
@@ -92,19 +100,11 @@ test("Maintenance branches - cap range to first release present on default branc
       },
       {
         type: "maintenance",
-        name: "1.x",
+        name: "2.x.x",
         range: ">=1.5.0 <1.6.0",
         accept: ["patch"],
-        channel: "1.x",
-        mergeRange: ">=1.3.0 <2.0.0",
-      },
-      {
-        type: "maintenance",
-        name: "2.x.x",
-        range: ">=2.0.0 <1.6.0",
-        accept: [],
         channel: "2.x.x",
-        mergeRange: ">=2.0.0 <3.0.0",
+        mergeRange: ">=1.3.0 <3.0.0",
       },
     ]
   );
@@ -372,6 +372,63 @@ test("Prerelease branches", (t) => {
       { type: "prerelease", name: "alpha", channel: "alpha" },
     ]
   );
+});
+
+test("Maintenance branches - double-digit versions sorted by semver, not lexicographic", (t) => {
+  const maintenance = [
+    { name: "10.x", tags: toTags(["10.0.0", "10.1.0", "10.2.0"]) },
+    { name: "2.x", tags: toTags(["2.0.0", "2.1.0"]) },
+    { name: "10.1.x", tags: toTags(["10.0.0", "10.1.0", "10.1.1"]) },
+  ];
+  const release = [
+    {
+      name: "master",
+      tags: toTags(["2.0.0", "2.1.0", "10.0.0", "10.1.0", "10.1.1", "10.2.0", "11.0.0"]),
+    },
+  ];
+
+  const result = normalize
+    .maintenance({ maintenance, release })
+    .map(({ type, name, range, accept, channel, mergeRange }) => ({
+      type,
+      name,
+      range,
+      accept,
+      channel,
+      mergeRange,
+    }));
+
+  // 2.x must come before 10.x (lexicographic sort would put 10.x first)
+  t.is(result[0].name, "2.x");
+  t.is(result[1].name, "10.x");
+  t.is(result[2].name, "10.1.x");
+
+  t.deepEqual(result, [
+    {
+      type: "maintenance",
+      name: "2.x",
+      range: ">=2.1.0 <3.0.0",
+      accept: ["patch", "minor"],
+      channel: "2.x",
+      mergeRange: ">=2.0.0 <3.0.0",
+    },
+    {
+      type: "maintenance",
+      name: "10.x",
+      range: ">=10.2.0 <11.0.0",
+      accept: ["patch", "minor"],
+      channel: "10.x",
+      mergeRange: ">=10.0.0 <11.0.0",
+    },
+    {
+      type: "maintenance",
+      name: "10.1.x",
+      range: ">=10.1.1 <10.2.0",
+      accept: ["patch"],
+      channel: "10.1.x",
+      mergeRange: ">=10.1.0 <10.2.0",
+    },
+  ]);
 });
 
 test('Allow to set channel to "false" to prevent default', (t) => {
