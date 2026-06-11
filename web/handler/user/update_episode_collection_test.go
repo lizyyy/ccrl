@@ -81,6 +81,140 @@ func TestUser_PatchEpisodeCollectionBatch(t *testing.T) {
 	require.Equal(t, collection.EpisodeCollectionDone, eType)
 }
 
+func TestUser_PatchEpisodeCollectionBatch_Range(t *testing.T) {
+	t.Parallel()
+	const sid model.SubjectID = 8
+	const uid model.UserID = 1
+	subject := model.Subject{ID: sid, TypeID: model.SubjectTypeAll}
+
+	var eIDs []model.EpisodeID
+	var eType collection.EpisodeCollection
+
+	a := mocks.NewAuthService(t)
+	a.EXPECT().GetByToken(mock.Anything, mock.Anything).Return(auth.Auth{ID: uid}, nil)
+
+	e := mocks.NewEpisodeRepo(t)
+	e.EXPECT().List(mock.Anything, sid, mock.Anything, mock.Anything, mock.Anything).Return([]episode.Episode{
+		{ID: 101, Sort: 1, Type: episode.TypeNormal},
+		{ID: 102, Sort: 2, Type: episode.TypeNormal},
+		{ID: 103, Sort: 3, Type: episode.TypeNormal},
+		{ID: 104, Sort: 4, Type: episode.TypeNormal},
+		{ID: 105, Sort: 5, Type: episode.TypeNormal},
+	}, nil)
+
+	c := mocks.NewCollectionsRepo(t)
+	c.EXPECT().WithQuery(mock.Anything).Return(c)
+	c.EXPECT().UpdateEpisodeCollection(mock.Anything, uid, sid, mock.Anything, mock.Anything, mock.Anything).
+		Run(func(_ context.Context, _ model.UserID, _ model.SubjectID,
+			episodeIDs []model.EpisodeID, col collection.EpisodeCollection, _ time.Time) {
+			eIDs = episodeIDs
+			eType = col
+		}).Return(collection.UserSubjectEpisodesCollection{}, nil)
+	c.EXPECT().UpdateSubjectCollection(mock.Anything, uid, subject, mock.Anything, mock.Anything, mock.Anything).
+		Return(nil)
+	c.EXPECT().GetSubjectCollection(mock.Anything, uid, sid).Return(collection.UserSubjectCollection{SubjectID: sid}, nil)
+
+	app := test.GetWebApp(t, test.Mock{EpisodeRepo: e, CollectionRepo: c, AuthService: a})
+
+	htest.New(t, app).
+		Header(echo.HeaderAuthorization, "Bearer t").
+		BodyJSON(map[string]any{
+			"episode_range": []float32{2, 4},
+			"type":          collection.EpisodeCollectionDone,
+		}).
+		Patch(fmt.Sprintf("/v0/users/-/collections/%d/episodes", sid)).
+		ExpectCode(http.StatusNoContent)
+
+	require.Equal(t, []model.EpisodeID{102, 103, 104}, eIDs)
+	require.Equal(t, collection.EpisodeCollectionDone, eType)
+}
+
+func TestUser_PatchEpisodeCollectionBatch_RangeMutualExclusion(t *testing.T) {
+	t.Parallel()
+	const sid model.SubjectID = 8
+	const uid model.UserID = 1
+
+	a := mocks.NewAuthService(t)
+	a.EXPECT().GetByToken(mock.Anything, mock.Anything).Return(auth.Auth{ID: uid}, nil)
+
+	app := test.GetWebApp(t, test.Mock{AuthService: a})
+
+	htest.New(t, app).
+		Header(echo.HeaderAuthorization, "Bearer t").
+		BodyJSON(map[string]any{
+			"episode_id":    []int{1, 2},
+			"episode_range": []float32{1, 3},
+			"type":          collection.EpisodeCollectionDone,
+		}).
+		Patch(fmt.Sprintf("/v0/users/-/collections/%d/episodes", sid)).
+		ExpectCode(http.StatusBadRequest)
+}
+
+func TestUser_PatchEpisodeCollectionBatch_NeitherProvided(t *testing.T) {
+	t.Parallel()
+	const sid model.SubjectID = 8
+	const uid model.UserID = 1
+
+	a := mocks.NewAuthService(t)
+	a.EXPECT().GetByToken(mock.Anything, mock.Anything).Return(auth.Auth{ID: uid}, nil)
+
+	app := test.GetWebApp(t, test.Mock{AuthService: a})
+
+	htest.New(t, app).
+		Header(echo.HeaderAuthorization, "Bearer t").
+		BodyJSON(map[string]any{
+			"type": collection.EpisodeCollectionDone,
+		}).
+		Patch(fmt.Sprintf("/v0/users/-/collections/%d/episodes", sid)).
+		ExpectCode(http.StatusBadRequest)
+}
+
+func TestUser_PatchEpisodeCollectionBatch_RangeNoEpisodes(t *testing.T) {
+	t.Parallel()
+	const sid model.SubjectID = 8
+	const uid model.UserID = 1
+
+	a := mocks.NewAuthService(t)
+	a.EXPECT().GetByToken(mock.Anything, mock.Anything).Return(auth.Auth{ID: uid}, nil)
+
+	e := mocks.NewEpisodeRepo(t)
+	e.EXPECT().List(mock.Anything, sid, mock.Anything, mock.Anything, mock.Anything).Return([]episode.Episode{
+		{ID: 101, Sort: 1, Type: episode.TypeNormal},
+		{ID: 102, Sort: 2, Type: episode.TypeNormal},
+	}, nil)
+
+	app := test.GetWebApp(t, test.Mock{EpisodeRepo: e, AuthService: a})
+
+	htest.New(t, app).
+		Header(echo.HeaderAuthorization, "Bearer t").
+		BodyJSON(map[string]any{
+			"episode_range": []float32{10, 20},
+			"type":          collection.EpisodeCollectionDone,
+		}).
+		Patch(fmt.Sprintf("/v0/users/-/collections/%d/episodes", sid)).
+		ExpectCode(http.StatusBadRequest)
+}
+
+func TestUser_PatchEpisodeCollectionBatch_InvalidRange(t *testing.T) {
+	t.Parallel()
+	const sid model.SubjectID = 8
+	const uid model.UserID = 1
+
+	a := mocks.NewAuthService(t)
+	a.EXPECT().GetByToken(mock.Anything, mock.Anything).Return(auth.Auth{ID: uid}, nil)
+
+	app := test.GetWebApp(t, test.Mock{AuthService: a})
+
+	htest.New(t, app).
+		Header(echo.HeaderAuthorization, "Bearer t").
+		BodyJSON(map[string]any{
+			"episode_range": []float32{12, 1},
+			"type":          collection.EpisodeCollectionDone,
+		}).
+		Patch(fmt.Sprintf("/v0/users/-/collections/%d/episodes", sid)).
+		ExpectCode(http.StatusBadRequest)
+}
+
 func TestUser_PutEpisodeCollection(t *testing.T) {
 	t.Parallel()
 	const sid model.SubjectID = 8
