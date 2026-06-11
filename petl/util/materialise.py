@@ -1,13 +1,21 @@
 from __future__ import absolute_import, print_function, division
 
-
 import operator
 from collections import OrderedDict
 from itertools import islice
+
 from petl.compat import izip_longest, text_type, next
-
-
 from petl.util.base import asindices, Table
+
+
+def _iter_header(table):
+    """Extract header and return (iterator, field_names)."""
+    it = iter(table)
+    try:
+        hdr = next(it)
+    except StopIteration:
+        hdr = []
+    return it, list(map(text_type, hdr))
 
 
 def listoflists(tbl):
@@ -57,16 +65,8 @@ def columns(table, missing=None):
     See also :func:`petl.util.materialise.facetcolumns`.
 
     """
-
-    cols = OrderedDict()
-    it = iter(table)
-    try:
-        hdr = next(it)
-    except StopIteration:
-        hdr = []
-    flds = list(map(text_type, hdr))
-    for f in flds:
-        cols[f] = list()
+    it, flds = _iter_header(table)
+    cols = OrderedDict((f, list()) for f in flds)
     for row in it:
         for f, v in izip_longest(flds, row, fillvalue=missing):
             if f in cols:
@@ -94,31 +94,20 @@ def facetcolumns(table, key, missing=None):
         {'foo': ['b', 'b'], 'bar': [2, 3], 'baz': [True, None]}
 
     """
-
-    fct = dict()
-    it = iter(table)
-    try:
-        hdr = next(it)
-    except StopIteration:
-        hdr = []
-    flds = list(map(text_type, hdr))
-    indices = asindices(hdr, key)
+    it, flds = _iter_header(table)
+    indices = asindices(flds, key)
     assert len(indices) > 0, 'no key field selected'
     getkey = operator.itemgetter(*indices)
 
+    fct = dict()
     for row in it:
         kv = getkey(row)
         if kv not in fct:
-            cols = dict()
-            for f in flds:
-                cols[f] = list()
-            fct[kv] = cols
-        else:
-            cols = fct[kv]
+            fct[kv] = OrderedDict((f, list()) for f in flds)
+        cols = fct[kv]
         for f, v in izip_longest(flds, row, fillvalue=missing):
             if f in cols:
                 cols[f].append(v)
-
     return fct
 
 
@@ -131,7 +120,6 @@ def cache(table, n=None):
     requested via iteration (cache all rows be default).
 
     """
-
     return CacheView(table, n=n)
 
 
@@ -150,22 +138,19 @@ class CacheView(Table):
         self.cache = list()
         self.cachecomplete = False
 
-    def __iter__(self):
+    def _cache_has_room(self):
+        return not self.n or len(self.cache) < self.n
 
-        # serve whatever is in the cache first
+    def __iter__(self):
         for row in self.cache:
             yield row
 
         if not self.cachecomplete:
-
-            # serve the remainder from the inner iterator
             it = iter(self.inner)
             for row in islice(it, len(self.cache), None):
-                # maybe there's more room in the cache?
-                if not self.n or len(self.cache) < self.n:
+                if self._cache_has_room():
                     self.cache.append(row)
                 yield row
 
-            # does the cache contain a complete copy of the inner table?
-            if not self.n or len(self.cache) < self.n:
+            if self._cache_has_room():
                 self.cachecomplete = True
