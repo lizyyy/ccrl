@@ -143,7 +143,7 @@ func createRelationsPredicate(
 			s2.Where(p(s2))
 		}
 	} else {
-		predFn, err := createEntPredicates(entAdapter, model, []*db.Predicate{lastFieldPredicate})
+		predFn, err := createEntPredicates(entAdapter, entTargetModel, []*db.Predicate{lastFieldPredicate})
 		if err != nil {
 			return nil, err
 		}

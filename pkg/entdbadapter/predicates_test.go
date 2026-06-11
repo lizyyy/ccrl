@@ -322,3 +322,180 @@ func TestCreateEntPredicates(t *testing.T) {
 		})
 	}
 }
+
+// TestCreateEntPredicates_NestedRelationInOrLeaf is a regression test for the bug
+// where createRelationsPredicate passed the intermediate model (instead of the
+// resolved target model) to createEntPredicates in its base case. This caused
+// nested relation predicates inside And/Or at the leaf level to be resolved
+// against the wrong schema, producing "field not found" errors.
+//
+// We use three distinct schemas (author → book → category) so that the
+// intermediate model (book) and the target model (category) have different
+// fields. Category has a self-referential "parent" relation that book lacks;
+// without the fix, resolving "parent" against the book schema fails.
+func TestCreateEntPredicates_NestedRelationInOrLeaf(t *testing.T) {
+	sb := &schema.Builder{}
+
+	categorySchemaJSON := `{
+		"name": "category",
+		"namespace": "categories",
+		"label_field": "name",
+		"fields": [
+			{"name": "name", "label": "Name", "type": "string", "unique": true},
+			{
+				"name": "books",
+				"label": "Books",
+				"type": "relation",
+				"relation": {"type": "o2m", "schema": "book", "field": "category", "owner": true}
+			},
+			{
+				"name": "parent",
+				"label": "Parent",
+				"type": "relation",
+				"relation": {"type": "o2m", "schema": "category", "field": "children"}
+			},
+			{
+				"name": "children",
+				"label": "Children",
+				"type": "relation",
+				"relation": {"type": "o2m", "schema": "category", "field": "parent", "owner": true}
+			}
+		]
+	}`
+
+	bookSchemaJSON := `{
+		"name": "book",
+		"namespace": "books",
+		"label_field": "title",
+		"fields": [
+			{"name": "title", "label": "Title", "type": "string", "unique": true},
+			{
+				"name": "author",
+				"label": "Author",
+				"type": "relation",
+				"relation": {"type": "o2m", "schema": "author", "field": "books"}
+			},
+			{
+				"name": "category",
+				"label": "Category",
+				"type": "relation",
+				"relation": {"type": "o2m", "schema": "category", "field": "books"}
+			}
+		]
+	}`
+
+	authorSchemaJSON := `{
+		"name": "author",
+		"namespace": "authors",
+		"label_field": "name",
+		"fields": [
+			{"name": "name", "label": "Name", "type": "string", "unique": true},
+			{
+				"name": "books",
+				"label": "Books",
+				"type": "relation",
+				"relation": {"type": "o2m", "schema": "book", "field": "author", "owner": true}
+			}
+		]
+	}`
+
+	categorySchema := &schema.Schema{}
+	assert.Nil(t, json.Unmarshal([]byte(categorySchemaJSON), categorySchema))
+	assert.NoError(t, categorySchema.Init(false))
+
+	bookSchema := &schema.Schema{}
+	assert.Nil(t, json.Unmarshal([]byte(bookSchemaJSON), bookSchema))
+	assert.NoError(t, bookSchema.Init(false))
+
+	authorSchema := &schema.Schema{}
+	assert.Nil(t, json.Unmarshal([]byte(authorSchemaJSON), authorSchema))
+	assert.NoError(t, authorSchema.Init(false))
+
+	sb.AddSchema(categorySchema)
+	sb.AddSchema(bookSchema)
+	sb.AddSchema(authorSchema)
+	assert.NoError(t, sb.Init())
+
+	client, err := NewMockExpectClient(func(d *sql.DB) db.Client {
+		driver := utils.Must(NewEntClient(&db.Config{
+			Driver: "sqlmock",
+		}, sb, dialectSql.OpenDB(dialect.MySQL, d)))
+		return driver
+	}, sb, func(m sqlmock.Sqlmock) {
+		m.ExpectBegin()
+		m.ExpectExec("SELECT 1").WillReturnResult(sqlmock.NewResult(1, 1))
+	}, false)
+	require.NoError(t, err)
+
+	entAdapter, ok := client.(EntAdapter)
+	require.True(t, ok)
+
+	authorModel := &Model{
+		client:  entAdapter,
+		columns: []*Column{},
+		schema:  authorSchema,
+		entIDColumn: &entSchema.Column{
+			Name:      "id",
+			Type:      field.TypeUint64,
+			Increment: true,
+			Unique:    true,
+		},
+		entTable: &entSchema.Table{
+			Name:        "authors",
+			Columns:     []*entSchema.Column{},
+			PrimaryKey:  []*entSchema.Column{},
+			ForeignKeys: []*entSchema.ForeignKey{},
+			Annotation: &entsql.Annotation{
+				Charset:   "utf8mb4",
+				Collation: "utf8mb4_unicode_ci",
+			},
+		},
+	}
+
+	// Predicate: author → books → category, where at the category level
+	// the leaf predicate is an $or combining:
+	//   branch 1: category.name = "fiction"       (simple field on category)
+	//   branch 2: category → parent → name = "root" (nested relation from category)
+	//
+	// The second branch's "parent" relation exists on the category schema
+	// but NOT on the book schema (the intermediate model).
+	//
+	// Without the fix, createRelationsPredicate's base case passes the
+	// intermediate model (book) to createEntPredicates. When the Or's
+	// second child tries to resolve RelationFieldNames=["parent"],
+	// book.schema.Field("parent") returns nil → ErrFieldNotFound.
+	predicates := []*db.Predicate{
+		{
+			RelationFieldNames: []string{"books", "category"},
+			Or: []*db.Predicate{
+				{
+					Field:    "name",
+					Operator: db.OpEQ,
+					Value:    "fiction",
+				},
+				{
+					Field:              "name",
+					Operator:           db.OpEQ,
+					Value:              "root",
+					RelationFieldNames: []string{"parent"},
+				},
+			},
+		},
+	}
+
+	selector := dialectSql.Select("*").From(dialectSql.Table("authors"))
+	gotFn, err := createEntPredicates(entAdapter, authorModel, predicates)
+	require.NoError(t, err, "nested relation predicates inside Or must resolve against the correct target model (category), not the intermediate model (book)")
+
+	got := gotFn(selector)
+	gotQuery, gotArgs := dialectSql.And(got...).Query()
+
+	// Verify the SQL traverses author→books→category and the second branch
+	// further traverses category→parent.
+	assert.Contains(t, gotQuery, "`authors`.`id`")
+	assert.Contains(t, gotQuery, "`books`")
+	assert.Contains(t, gotQuery, "`categories`")
+	assert.Equal(t, []any{"fiction", "root"}, gotArgs)
+
+	t.Logf("Generated SQL: %s", gotQuery)
+}
