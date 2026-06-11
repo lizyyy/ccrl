@@ -13,6 +13,7 @@ from typing import Any, ClassVar, IO, TYPE_CHECKING
 
 import falcon
 from falcon.typing import ReadableIO
+from falcon.util import http_date_to_dt
 
 if TYPE_CHECKING:
     from falcon import asgi
@@ -111,6 +112,44 @@ def _is_not_modified(
         return last_modified <= req.if_modified_since
 
     return False
+
+
+def _should_honor_range(
+    req: falcon.Request, current_etag: str, last_modified: datetime
+) -> bool:
+    """Whether a ranged request should be honored given an If-Range header.
+
+    RFC 9110, Section 13.1.5: when a ``Range`` request also carries an
+    ``If-Range`` header, the ``Range`` is honored only if the ``If-Range``
+    validator still matches the current representation. Otherwise the server
+    MUST ignore the ``Range`` and return the full representation (200 OK), so
+    that the client never stitches together bytes from two different versions
+    of the resource. See also:
+    https://www.rfc-editor.org/rfc/rfc9110#section-13.1.5
+
+    Returns ``True`` when the ``Range`` should be honored (there is no
+    ``If-Range`` header, or its validator matches), and ``False`` when the
+    ``Range`` must be ignored.
+    """
+    if_range = req.if_range
+    if if_range is None:
+        return True
+
+    if if_range.startswith('"') or if_range.startswith('W/'):
+        # NOTE(Cycloctane): A ranged request requires a strong validator, so a
+        #   weak entity-tag never matches for the purposes of If-Range.
+        if if_range.startswith('W/'):
+            return False
+        return if_range.strip('"') == current_etag
+
+    # NOTE(Cycloctane): Otherwise the value is an HTTP-date; honor the Range
+    #   only if the resource has not been modified after that date. A value we
+    #   cannot parse is treated as a non-match, falling back to the full body.
+    try:
+        if_range_date = http_date_to_dt(if_range, obs_date=True)
+    except ValueError:
+        return False
+    return last_modified <= if_range_date
 
 
 class _BoundedFile:
@@ -285,6 +324,11 @@ class StaticRoute:
             return
 
         req_range = req.range if req.range_unit == 'bytes' else None
+        if req_range is not None and not _should_honor_range(req, etag, last_modified):
+            # NOTE(Cycloctane): The If-Range validator no longer matches the
+            #   current representation, so ignore the Range and serve the full
+            #   body with 200 OK (RFC 9110, Section 13.1.5).
+            req_range = None
         try:
             stream, length, content_range = _set_range(fh, st, req_range)
         except OSError:

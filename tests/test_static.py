@@ -757,3 +757,149 @@ def test_if_none_match_precedence(client, patch_open):
     )
     assert resp2.status == falcon.HTTP_304
     assert resp2.text == ''
+
+
+def test_if_range_normal_file(client, patch_open):
+    """If-Range honors the Range only when its validator matches.
+
+    See RFC 9110, Section 13.1.5: when the validator does not match, the
+    server must ignore the Range and serve the full representation (200 OK).
+    """
+    patch_open(b'0123456789abcdef', mtime=1736617934)
+    client.app.add_static_route('/downloads', '/opt/somesite/downloads')
+
+    # Baseline request to discover the current validators of the file.
+    base = client.simulate_request(path='/downloads/thing.zip')
+    etag = base.headers['ETag']
+    last_modified = base.headers['Last-Modified']
+
+    def get(if_range):
+        return client.simulate_request(
+            path='/downloads/thing.zip',
+            headers={'Range': 'bytes=1-3', 'If-Range': if_range},
+        )
+
+    def assert_partial(resp):
+        assert resp.status == falcon.HTTP_206
+        assert resp.headers['Content-Range'] == 'bytes 1-3/16'
+        assert int(resp.headers['Content-Length']) == 3
+        assert resp.text == '123'
+
+    def assert_full(resp):
+        assert resp.status == falcon.HTTP_200
+        assert 'Content-Range' not in resp.headers
+        assert int(resp.headers['Content-Length']) == 16
+        assert resp.text == '0123456789abcdef'
+
+    # Matching strong entity-tag -> Range honored.
+    assert_partial(get(etag))
+    # Date equal to Last-Modified -> not modified since -> Range honored.
+    assert_partial(get(last_modified))
+    # Date in the future -> resource unchanged after it -> Range honored.
+    assert_partial(get('Sat, 11 Jan 2025 17:52:15 GMT'))
+
+    # Non-matching entity-tag -> Range ignored, full body.
+    assert_full(get('"nomatch"'))
+    # Weak entity-tag never matches for Range -> full body.
+    assert_full(get('W/' + etag))
+    # Older date -> resource modified after it -> Range ignored, full body.
+    assert_full(get('Sat, 11 Jan 2025 17:52:13 GMT'))
+    # Unparseable value -> treated as a non-match -> full body.
+    assert_full(get('not-a-valid-http-date'))
+
+
+def test_if_range_does_not_override_304(client, patch_open):
+    """A matching cache validator still yields 304 even with Range + If-Range.
+
+    The 304 preconditions take precedence over If-Range
+    (RFC 9110, Section 13.2.2).
+    """
+    patch_open(b'0123456789abcdef', mtime=1736617934)
+    client.app.add_static_route('/downloads', '/opt/somesite/downloads')
+
+    base = client.simulate_request(path='/downloads/thing.zip')
+    etag = base.headers['ETag']
+    last_modified = base.headers['Last-Modified']
+
+    # If-None-Match matches (not modified) -> 304 regardless of Range/If-Range.
+    resp = client.simulate_request(
+        path='/downloads/thing.zip',
+        headers={
+            'Range': 'bytes=1-3',
+            'If-None-Match': etag,
+            'If-Range': '"stale-nomatch"',
+        },
+    )
+    assert resp.status == falcon.HTTP_304
+    assert resp.text == ''
+    assert 'Content-Range' not in resp.headers
+
+    # If-Modified-Since says not modified -> 304 even with a matching If-Range.
+    resp = client.simulate_request(
+        path='/downloads/thing.zip',
+        headers={
+            'Range': 'bytes=1-3',
+            'If-Modified-Since': last_modified,
+            'If-Range': etag,
+        },
+    )
+    assert resp.status == falcon.HTTP_304
+    assert resp.text == ''
+    assert 'Content-Range' not in resp.headers
+
+
+@pytest.mark.parametrize('matches', [True, False])
+def test_if_range_zero_length(client, patch_open, matches):
+    """Zero-byte files always ignore Range, so If-Range never yields 206."""
+    patch_open(b'', mtime=1736617934)
+    client.app.add_static_route('/downloads', '/opt/somesite/downloads')
+
+    base = client.simulate_request(path='/downloads/thing.zip')
+    if_range = base.headers['ETag'] if matches else '"nomatch"'
+
+    resp = client.simulate_request(
+        path='/downloads/thing.zip',
+        headers={'Range': 'bytes=0-3', 'If-Range': if_range},
+    )
+    assert resp.status == falcon.HTTP_200
+    assert resp.text == ''
+    assert 'Content-Range' not in resp.headers
+    assert int(resp.headers.get('Content-Length') or 0) == 0
+    assert resp.headers.get('Accept-Ranges') == 'bytes'
+
+
+@pytest.mark.parametrize('matches', [True, False])
+def test_if_range_fallback(client, patch_open, monkeypatch, matches):
+    """If-Range is evaluated against the fallback file's validator."""
+
+    def validate(path):
+        if not path.endswith('index.html'):
+            raise OSError(errno.ENOENT, 'File not found')
+
+    patch_open(b'0123456789abcdef', validate=validate, mtime=1736617934)
+    monkeypatch.setattr('os.path.isfile', lambda file: file.endswith('index.html'))
+    client.app.add_static_route(
+        '/downloads', '/opt/somesite/downloads', fallback_filename='index.html'
+    )
+
+    # The requested file does not exist, so the fallback is served; discover
+    # its validator from a baseline request.
+    base = client.simulate_request(path='/downloads/missing.zip')
+    assert base.headers.get('Content-Type') == 'text/html'
+    if_range = base.headers['ETag'] if matches else '"nomatch"'
+
+    resp = client.simulate_request(
+        path='/downloads/missing.zip',
+        headers={'Range': 'bytes=1-3', 'If-Range': if_range},
+    )
+    if matches:
+        assert resp.status == falcon.HTTP_206
+        assert resp.headers['Content-Range'] == 'bytes 1-3/16'
+        assert int(resp.headers['Content-Length']) == 3
+        assert resp.text == '123'
+    else:
+        assert resp.status == falcon.HTTP_200
+        assert 'Content-Range' not in resp.headers
+        assert int(resp.headers['Content-Length']) == 16
+        assert resp.text == '0123456789abcdef'
+    assert resp.headers.get('Content-Type') == 'text/html'
