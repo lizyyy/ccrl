@@ -537,6 +537,51 @@ def test_partitioned_value(client):
     assert not cookie.partitioned
 
 
+def test_partitioned_implies_secure():
+    # Browsers reject a Partitioned cookie that is not also Secure (CHIPS),
+    # so set_cookie() must force Secure on, overriding an explicit secure=False.
+    resp = falcon.Response()
+    resp.set_cookie('foo', 'bar', secure=False, partitioned=True)
+
+    morsel = resp._cookies['foo']
+    assert morsel['partitioned'] is True
+    assert morsel['secure'] is True
+    assert morsel.output() == 'Set-Cookie: foo=bar; HttpOnly; Partitioned; Secure'
+
+
+def test_partitioned_implies_secure_with_secure_disabled_by_default():
+    # Partitioned must force Secure even when secure cookies are disabled
+    # globally via the secure_cookies_by_default option.
+    resp = falcon.Response()
+    resp.options.secure_cookies_by_default = False
+
+    resp.set_cookie('foo', 'bar', partitioned=True)
+    assert resp._cookies['foo']['secure'] is True
+
+    # Control: a non-partitioned cookie still honors the disabled default.
+    resp.set_cookie('bar', 'baz')
+    assert not resp._cookies['bar']['secure']
+
+
+def test_partitioned_registered_as_boolean_flag():
+    # Regression guard: 'partitioned' must be registered both as a reserved
+    # attribute and as a boolean flag. If it is missing from _flags (as can
+    # happen on Python versions that add it to _reserved natively, e.g. 3.14),
+    # a value-less Partitioned attribute breaks SimpleCookie rendering and
+    # parsing, leaving falcon.testing.Cookie unable to read it back.
+    assert 'partitioned' in http_cookies.Morsel._reserved
+    assert 'partitioned' in http_cookies.Morsel._flags
+
+    # End-to-end: a rendered Partitioned attribute round-trips through the
+    # parser used by falcon.testing.Cookie.
+    parsed = http_cookies.SimpleCookie()
+    parsed.load('foo=bar; Secure; HttpOnly; Partitioned; SameSite=None')
+    cookie = testing.Cookie(parsed['foo'])
+    assert cookie.partitioned is True
+    assert cookie.secure is True
+    assert cookie.http_only is True
+
+
 def test_unset_cookie_deprecation_warning():
     resp = falcon.Response()
 

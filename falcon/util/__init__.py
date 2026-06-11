@@ -89,7 +89,14 @@ __all__ = (
 _reserved_cookie_attrs = http_cookies.Morsel._reserved  # type: ignore[attr-defined]
 if 'partitioned' not in _reserved_cookie_attrs:  # pragma: no cover
     _reserved_cookie_attrs['partitioned'] = 'Partitioned'
-    # NOTE(vytas): Partitioned is a boolean flag, similar to HttpOnly and Secure.
+# NOTE(vytas): Partitioned is a boolean flag, similar to HttpOnly and Secure.
+#   This must be registered independently of the _reserved check above: some
+#   Python versions (e.g. 3.14) add 'partitioned' to Morsel._reserved natively
+#   without also marking it a flag. If it is not in _flags, a value-less
+#   ``Partitioned`` attribute breaks both rendering (the attribute is dropped)
+#   and parsing (SimpleCookie aborts), so falcon.testing.Cookie would report
+#   incomplete data.
+if 'partitioned' not in http_cookies.Morsel._flags:  # pragma: no cover
     http_cookies.Morsel._flags.add('partitioned')  # type: ignore[attr-defined]
 
 

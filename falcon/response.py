@@ -472,6 +472,12 @@ class Response:
                 https://site-b.example. While this attribute is not yet
                 standardized, it is already used by Chrome.
 
+                Note:
+                    A partitioned cookie is always emitted with the ``Secure``
+                    attribute set, regardless of the `secure` argument or the
+                    `secure_cookies_by_default` option, since user agents reject
+                    a ``Partitioned`` cookie that is not also ``Secure``.
+
                 (See also: `CHIPS`_)
 
                 .. versionadded:: 4.0
@@ -542,6 +548,14 @@ class Response:
             self._cookies[name]['path'] = path
 
         is_secure = self.options.secure_cookies_by_default if secure is None else secure
+
+        if partitioned:
+            # NOTE(vytas): The CHIPS specification requires partitioned cookies
+            #   to also carry the Secure attribute; user agents reject a
+            #   Partitioned cookie that is not Secure. Force Secure on here,
+            #   mirroring how unset_cookie() defaults SameSite to 'Lax' in order
+            #   to avoid emitting cookies that the browser would discard.
+            is_secure = True
 
         if is_secure:
             self._cookies[name]['secure'] = True
