@@ -85,6 +85,7 @@
   "scripts": {
     "docs": "pnpm -C docs run dev",
     "docs:build": "pnpm -C docs run build",
+    "docs:verify": "pnpm -C docs run verify",
     "docs:serve": "pnpm -C docs run serve",
     "docs:preview": "pnpm -C docs run preview",
     "lint": "eslint .",

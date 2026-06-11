@@ -32,7 +32,7 @@ export function pwa() {
       ],
     },
     workbox: {
-      globPatterns: ['**/*.{css,js,html,svg,png,ico,txt,woff2}'],
+      globPatterns: ['**/*.{css,js,html,svg,png,ico,txt,woff2,webmanifest}'],
       runtimeCaching: [
         {
           urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

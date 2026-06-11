@@ -28,7 +28,7 @@ export async function optimizePages() {
       preloadImg = `${preloadImg}\n\t<link rel="prefetch" href="/prompt-update.png">`
 
     html = html.replace(
-      /<link rel="stylesheet" href="(.*?)">/g,
+      /<link rel="(?:preload )?stylesheet" href="(.*?)"[^>]*>/g,
       `
     ${preconnect}
     <link rel="preload" as="style" href="$1" />

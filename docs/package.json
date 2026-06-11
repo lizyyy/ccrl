@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vitepress dev",
-    "build": "vitepress build && esno scripts/build.ts",
+    "build": "vitepress build && esno scripts/build.ts && esno scripts/verify-build.ts",
+    "verify": "esno scripts/verify-build.ts",
     "preview": "npm run build && vitepress serve",
     "serve": "npm run build && serve .vitepress/dist"
   },
