@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-sql-driver/mysql"
@@ -47,8 +48,10 @@ import (
 )
 
 const defaultStep = 50
+const batchIDSize = 500
 
 var out string
+var since uint32
 
 var Command = &cobra.Command{
 	Use:   "archive",
@@ -60,7 +63,7 @@ var Command = &cobra.Command{
 
 		fmt.Println("dumping data with args:", args)
 
-		start(out)
+		start(out, since)
 
 		return nil
 	},
@@ -68,6 +71,8 @@ var Command = &cobra.Command{
 
 func init() {
 	Command.Flags().StringVar(&out, "out", "archive.zip", "zip file output location")
+	Command.Flags().Uint32Var(&since, "since", 0,
+		"only export records updated after this unix timestamp (incremental mode)")
 }
 
 var ctx = context.Background() //nolint:gochecknoglobals
@@ -76,7 +81,18 @@ var maxSubjectID model.SubjectID     //nolint:gochecknoglobals
 var maxCharacterID model.CharacterID //nolint:gochecknoglobals
 var maxPersonID model.PersonID       //nolint:gochecknoglobals
 
-func start(out string) {
+// Manifest describes the export metadata written into the zip as manifest.json.
+type Manifest struct {
+	Mode       string `json:"mode"`
+	Since      uint32 `json:"since,omitempty"`
+	ExportedAt uint32 `json:"exported_at"`
+}
+
+func writeManifest(w io.Writer, mode string, since, exportedAt uint32) {
+	encode(w, Manifest{Mode: mode, Since: since, ExportedAt: exportedAt})
+}
+
+func start(out string, since uint32) {
 	var q *query.Query
 	err := fx.New(
 		fx.NopLogger,
@@ -96,6 +112,8 @@ func start(out string) {
 	}
 
 	getMaxID(q)
+
+	exportedAt := uint32(time.Now().Unix())
 
 	abs, err := filepath.Abs(out)
 	if err != nil {
@@ -124,20 +142,66 @@ func start(out string) {
 		}
 	}(z)
 
-	for _, s := range []struct {
+	// Write manifest as the first zip entry.
+	manifestW, err := z.Create("manifest.json")
+	if err != nil {
+		panic(err)
+	}
+
+	incremental := since > 0
+	if incremental {
+		writeManifest(manifestW, "incremental", since, exportedAt)
+	} else {
+		writeManifest(manifestW, "full", 0, exportedAt)
+	}
+
+	// Collect changed entity IDs for incremental relation filtering.
+	var changedSubjectIDs []model.SubjectID
+	var changedPersonIDs []model.PersonID
+	var changedCharacterIDs []model.CharacterID
+
+	if incremental {
+		changedSubjectIDs = collectChangedSubjectIDs(q, since)
+		changedPersonIDs = collectChangedPersonIDs(q, since)
+		changedCharacterIDs = collectChangedCharacterIDs(q, since)
+	}
+
+	type exportTask struct {
 		FileName string
 		Fn       func(q *query.Query, w io.Writer)
-	}{
-		{FileName: "subject.jsonlines", Fn: exportSubjects},
-		{FileName: "person.jsonlines", Fn: exportPersons},
-		{FileName: "character.jsonlines", Fn: exportCharacters},
-		{FileName: "episode.jsonlines", Fn: exportEpisodes},
-		{FileName: "subject-relations.jsonlines", Fn: exportSubjectRelations},
-		{FileName: "subject-persons.jsonlines", Fn: exportSubjectPersonRelations},
-		{FileName: "subject-characters.jsonlines", Fn: exportSubjectCharacterRelations},
-		{FileName: "person-characters.jsonlines", Fn: exportPersonCharacterRelations},
-		{FileName: "person-relations.jsonlines", Fn: exportPersonRelations},
-	} {
+	}
+
+	tasks := []exportTask{
+		{FileName: "subject.jsonlines", Fn: func(q *query.Query, w io.Writer) {
+			exportSubjects(q, w, since)
+		}},
+		{FileName: "person.jsonlines", Fn: func(q *query.Query, w io.Writer) {
+			exportPersons(q, w, since)
+		}},
+		{FileName: "character.jsonlines", Fn: func(q *query.Query, w io.Writer) {
+			exportCharacters(q, w, since)
+		}},
+		{FileName: "episode.jsonlines", Fn: func(q *query.Query, w io.Writer) {
+			exportEpisodes(q, w, since)
+		}},
+		{FileName: "subject-relations.jsonlines", Fn: func(q *query.Query, w io.Writer) {
+			exportSubjectRelations(q, w, changedSubjectIDs)
+		}},
+		{FileName: "subject-persons.jsonlines", Fn: func(q *query.Query, w io.Writer) {
+			exportSubjectPersonRelations(q, w, changedSubjectIDs, changedPersonIDs)
+		}},
+		{FileName: "subject-characters.jsonlines", Fn: func(q *query.Query, w io.Writer) {
+			exportSubjectCharacterRelations(q, w, changedSubjectIDs, changedCharacterIDs)
+		}},
+		{FileName: "person-characters.jsonlines", Fn: func(q *query.Query, w io.Writer) {
+			exportPersonCharacterRelations(q, w, changedPersonIDs)
+		}},
+		{FileName: "person-relations.jsonlines", Fn: func(q *query.Query, w io.Writer) {
+			exportPersonRelations(q, w, changedPersonIDs)
+		}},
+	}
+
+	for _, s := range tasks {
 		w, err := z.Create(s.FileName)
 		if err != nil {
 			panic(err)
@@ -167,6 +231,96 @@ func getMaxID(q *query.Query) {
 		panic(err)
 	}
 	maxPersonID = lastPerson.ID
+}
+
+// collectChanged*IDs queries entity tables for rows updated since the given timestamp.
+
+func collectChangedSubjectIDs(q *query.Query, since uint32) []model.SubjectID {
+	rows, err := q.WithContext(ctx).Subject.
+		Select(q.Subject.ID).
+		Where(q.Subject.Dateline.Gte(since), q.Subject.Ban.Eq(0)).Find()
+	if err != nil {
+		panic(err)
+	}
+
+	ids := make([]model.SubjectID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+
+	return ids
+}
+
+func collectChangedPersonIDs(q *query.Query, since uint32) []model.PersonID {
+	rows, err := q.WithContext(ctx).Person.
+		Select(q.Person.ID).
+		Where(q.Person.Lastpost.Gte(since)).Find()
+	if err != nil {
+		panic(err)
+	}
+
+	ids := make([]model.PersonID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+
+	return ids
+}
+
+func collectChangedCharacterIDs(q *query.Query, since uint32) []model.CharacterID {
+	rows, err := q.WithContext(ctx).Character.
+		Select(q.Character.ID).
+		Where(q.Character.Lastpost.Gte(since)).Find()
+	if err != nil {
+		panic(err)
+	}
+
+	ids := make([]model.CharacterID, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+	}
+
+	return ids
+}
+
+// batchIDs splits a slice of IDs into batches of at most batchIDSize.
+func batchIDs[T ~uint32](ids []T) [][]T {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	var batches [][]T
+
+	for i := 0; i < len(ids); i += batchIDSize {
+		end := i + batchIDSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+
+		batches = append(batches, ids[i:end])
+	}
+
+	return batches
+}
+
+// queryWithChangedIDs runs a query filtered to the given IDs (batched via IN clauses)
+// and feeds each result row to writeFn. This is used by incremental relation exports
+// that need to filter by a single ID column.
+func queryWithChangedIDs[T any, ID ~uint32](
+	ids []ID,
+	queryFn func(batch []ID) ([]*T, error),
+	writeFn func(*T),
+) {
+	for _, batch := range batchIDs(ids) {
+		rows, err := queryFn(batch)
+		if err != nil {
+			panic(err)
+		}
+
+		for _, r := range rows {
+			writeFn(r)
+		}
+	}
 }
 
 type Score struct {
@@ -216,10 +370,24 @@ type Tag struct {
 	Count uint   `json:"count"`
 }
 
-func exportSubjects(q *query.Query, w io.Writer) {
+func exportSubjects(q *query.Query, w io.Writer, since uint32) {
 	for i := model.SubjectID(0); i < maxSubjectID; i += defaultStep {
-		subjects, err := q.WithContext(ctx).Subject.Preload(q.Subject.Fields).
-			Where(q.Subject.ID.Gt(i), q.Subject.ID.Lte(i+defaultStep), q.Subject.Ban.Eq(0)).Find()
+		var subjects []*dao.Subject
+
+		var err error
+
+		if since > 0 {
+			subjects, err = q.WithContext(ctx).Subject.Preload(q.Subject.Fields).
+				Where(
+					q.Subject.ID.Gt(i), q.Subject.ID.Lte(i+defaultStep),
+					q.Subject.Ban.Eq(0),
+					q.Subject.Dateline.Gte(since),
+				).Find()
+		} else {
+			subjects, err = q.WithContext(ctx).Subject.Preload(q.Subject.Fields).
+				Where(q.Subject.ID.Gt(i), q.Subject.ID.Lte(i+defaultStep), q.Subject.Ban.Eq(0)).Find()
+		}
+
 		if err != nil {
 			panic(err)
 		}
@@ -329,10 +497,23 @@ type Person struct {
 	Collects uint32         `json:"collects"`
 }
 
-func exportPersons(q *query.Query, w io.Writer) {
+func exportPersons(q *query.Query, w io.Writer, since uint32) {
 	for i := model.PersonID(0); i < maxPersonID; i += defaultStep {
-		persons, err := q.WithContext(context.Background()).Person.
-			Where(q.Person.ID.Gt(i), q.Person.ID.Lte(i+defaultStep)).Find()
+		var persons []*dao.Person
+
+		var err error
+
+		if since > 0 {
+			persons, err = q.WithContext(context.Background()).Person.
+				Where(
+					q.Person.ID.Gt(i), q.Person.ID.Lte(i+defaultStep),
+					q.Person.Lastpost.Gte(since),
+				).Find()
+		} else {
+			persons, err = q.WithContext(context.Background()).Person.
+				Where(q.Person.ID.Gt(i), q.Person.ID.Lte(i+defaultStep)).Find()
+		}
+
 		if err != nil {
 			panic(err)
 		}
@@ -400,10 +581,23 @@ type Character struct {
 	Collects uint32            `json:"collects"`
 }
 
-func exportCharacters(q *query.Query, w io.Writer) {
+func exportCharacters(q *query.Query, w io.Writer, since uint32) {
 	for i := model.CharacterID(0); i < maxCharacterID; i += defaultStep {
-		characters, err := q.WithContext(context.Background()).Character.
-			Where(q.Character.ID.Gt(i), q.Character.ID.Lte(i+defaultStep)).Find()
+		var characters []*dao.Character
+
+		var err error
+
+		if since > 0 {
+			characters, err = q.WithContext(context.Background()).Character.
+				Where(
+					q.Character.ID.Gt(i), q.Character.ID.Lte(i+defaultStep),
+					q.Character.Lastpost.Gte(since),
+				).Find()
+		} else {
+			characters, err = q.WithContext(context.Background()).Character.
+				Where(q.Character.ID.Gt(i), q.Character.ID.Lte(i+defaultStep)).Find()
+		}
+
 		if err != nil {
 			panic(err)
 		}
@@ -439,14 +633,29 @@ type Episode struct {
 	Type        episode.Type    `json:"type"`
 }
 
-func exportEpisodes(q *query.Query, w io.Writer) {
+func exportEpisodes(q *query.Query, w io.Writer, since uint32) {
 	lastEpisode, err := q.WithContext(ctx).Episode.Order(q.Episode.ID.Desc()).Take()
 	if err != nil {
 		panic(err)
 	}
+
 	for i := model.EpisodeID(0); i < lastEpisode.ID; i += defaultStep {
-		episodes, err := q.WithContext(context.Background()).Episode.
-			Where(q.Episode.ID.Gt(i), q.Episode.ID.Lte(i+defaultStep), q.Episode.Ban.Eq(0)).Find()
+		var episodes []*dao.Episode
+
+		var err error
+
+		if since > 0 {
+			episodes, err = q.WithContext(context.Background()).Episode.
+				Where(
+					q.Episode.ID.Gt(i), q.Episode.ID.Lte(i+defaultStep),
+					q.Episode.Ban.Eq(0),
+					q.Episode.Lastpost.Gte(since),
+				).Find()
+		} else {
+			episodes, err = q.WithContext(context.Background()).Episode.
+				Where(q.Episode.ID.Gt(i), q.Episode.ID.Lte(i+defaultStep), q.Episode.Ban.Eq(0)).Find()
+		}
+
 		if err != nil {
 			panic(err)
 		}
@@ -475,7 +684,29 @@ type SubjectRelation struct {
 	Order            uint16          `json:"order"`
 }
 
-func exportSubjectRelations(q *query.Query, w io.Writer) {
+func exportSubjectRelations(q *query.Query, w io.Writer, changedSubjectIDs []model.SubjectID) {
+	if len(changedSubjectIDs) > 0 {
+		// Incremental: query only relations for changed subjects via IN clause.
+		queryWithChangedIDs(changedSubjectIDs,
+			func(batch []model.SubjectID) ([]*dao.SubjectRelation, error) {
+				return q.WithContext(ctx).SubjectRelation.
+					Order(q.SubjectRelation.SubjectID, q.SubjectRelation.SubjectID).
+					Where(q.SubjectRelation.SubjectID.In(batch...)).Find()
+			},
+			func(rel *dao.SubjectRelation) {
+				encode(w, SubjectRelation{
+					SubjectID:        rel.SubjectID,
+					RelationType:     rel.RelationType,
+					RelatedSubjectID: rel.RelatedSubjectID,
+					Order:            rel.Order,
+				})
+			},
+		)
+
+		return
+	}
+
+	// Full mode: iterate all subject ID ranges (unchanged behavior).
 	for i := model.SubjectID(0); i < maxSubjectID; i += defaultStep {
 		relations, err := q.WithContext(context.Background()).SubjectRelation.
 			Order(q.SubjectRelation.SubjectID, q.SubjectRelation.SubjectID).
@@ -502,7 +733,63 @@ type SubjectPerson struct {
 	AppearEps string          `json:"appear_eps"`
 }
 
-func exportSubjectPersonRelations(q *query.Query, w io.Writer) {
+func exportSubjectPersonRelations(
+	q *query.Query, w io.Writer,
+	changedSubjectIDs []model.SubjectID,
+	changedPersonIDs []model.PersonID,
+) {
+	if len(changedSubjectIDs) > 0 || len(changedPersonIDs) > 0 {
+		// Incremental: use OR to match either changed subjects or changed persons.
+		for _, sBatch := range batchIDs(changedSubjectIDs) {
+			rows, err := q.WithContext(ctx).PersonSubjects.
+				Order(q.PersonSubjects.SubjectID, q.PersonSubjects.PersonID).
+				Where(q.PersonSubjects.SubjectID.In(sBatch...)).
+				Or(q.PersonSubjects.PersonID.In(changedPersonIDs...)).
+				Find()
+			if err != nil {
+				panic(err)
+			}
+
+			for _, rel := range rows {
+				encode(w, SubjectPerson{
+					PersonID:  rel.PersonID,
+					SubjectID: rel.SubjectID,
+					Position:  rel.PrsnPosition,
+					AppearEps: rel.PrsnAppearEps,
+				})
+			}
+		}
+
+		// Also export relations where the person changed but the subject did not
+		// (these are missed by the subject-ID batch loop above).
+		changedSubSet := toSet(changedSubjectIDs)
+
+		for _, pBatch := range batchIDs(changedPersonIDs) {
+			rows, err := q.WithContext(ctx).PersonSubjects.
+				Order(q.PersonSubjects.SubjectID, q.PersonSubjects.PersonID).
+				Where(q.PersonSubjects.PersonID.In(pBatch...)).Find()
+			if err != nil {
+				panic(err)
+			}
+
+			for _, rel := range rows {
+				if _, ok := changedSubSet[rel.SubjectID]; ok {
+					continue // already emitted in the subject-ID pass
+				}
+
+				encode(w, SubjectPerson{
+					PersonID:  rel.PersonID,
+					SubjectID: rel.SubjectID,
+					Position:  rel.PrsnPosition,
+					AppearEps: rel.PrsnAppearEps,
+				})
+			}
+		}
+
+		return
+	}
+
+	// Full mode: iterate all subject ID ranges.
 	for i := model.SubjectID(0); i < maxSubjectID; i += defaultStep {
 		relations, err := q.WithContext(context.Background()).PersonSubjects.
 			Order(q.PersonSubjects.SubjectID, q.PersonSubjects.PersonID).
@@ -522,6 +809,16 @@ func exportSubjectPersonRelations(q *query.Query, w io.Writer) {
 	}
 }
 
+// toSet converts a slice of uint32 IDs into a set for O(1) membership checks.
+func toSet[T ~uint32](ids []T) map[T]struct{} {
+	s := make(map[T]struct{}, len(ids))
+	for _, id := range ids {
+		s[id] = struct{}{}
+	}
+
+	return s
+}
+
 type SubjectCharacter struct {
 	CharacterID model.CharacterID `json:"character_id"`
 	SubjectID   model.SubjectID   `json:"subject_id"`
@@ -529,7 +826,61 @@ type SubjectCharacter struct {
 	Order       uint16            `json:"order"`
 }
 
-func exportSubjectCharacterRelations(q *query.Query, w io.Writer) {
+func exportSubjectCharacterRelations(
+	q *query.Query, w io.Writer,
+	changedSubjectIDs []model.SubjectID,
+	changedCharacterIDs []model.CharacterID,
+) {
+	if len(changedSubjectIDs) > 0 || len(changedCharacterIDs) > 0 {
+		// Incremental: match changed subjects OR changed characters.
+		for _, sBatch := range batchIDs(changedSubjectIDs) {
+			rows, err := q.WithContext(ctx).CharacterSubjects.
+				Order(q.CharacterSubjects.SubjectID, q.CharacterSubjects.CrtOrder).
+				Where(q.CharacterSubjects.SubjectID.In(sBatch...)).
+				Or(q.CharacterSubjects.CharacterID.In(changedCharacterIDs...)).
+				Find()
+			if err != nil {
+				panic(err)
+			}
+
+			for _, rel := range rows {
+				encode(w, SubjectCharacter{
+					CharacterID: rel.CharacterID,
+					SubjectID:   rel.SubjectID,
+					Type:        rel.CrtType,
+					Order:       rel.CrtOrder,
+				})
+			}
+		}
+
+		changedSubSet := toSet(changedSubjectIDs)
+
+		for _, cBatch := range batchIDs(changedCharacterIDs) {
+			rows, err := q.WithContext(ctx).CharacterSubjects.
+				Order(q.CharacterSubjects.SubjectID, q.CharacterSubjects.CrtOrder).
+				Where(q.CharacterSubjects.CharacterID.In(cBatch...)).Find()
+			if err != nil {
+				panic(err)
+			}
+
+			for _, rel := range rows {
+				if _, ok := changedSubSet[rel.SubjectID]; ok {
+					continue
+				}
+
+				encode(w, SubjectCharacter{
+					CharacterID: rel.CharacterID,
+					SubjectID:   rel.SubjectID,
+					Type:        rel.CrtType,
+					Order:       rel.CrtOrder,
+				})
+			}
+		}
+
+		return
+	}
+
+	// Full mode.
 	for i := model.SubjectID(0); i < maxSubjectID; i += defaultStep {
 		relations, err := q.WithContext(context.Background()).CharacterSubjects.
 			Order(q.CharacterSubjects.SubjectID, q.CharacterSubjects.CrtOrder).
@@ -557,7 +908,30 @@ type PersonCharacter struct {
 	Summary     string            `json:"summary"`
 }
 
-func exportPersonCharacterRelations(q *query.Query, w io.Writer) {
+func exportPersonCharacterRelations(q *query.Query, w io.Writer, changedPersonIDs []model.PersonID) {
+	if len(changedPersonIDs) > 0 {
+		// Incremental: query only casts for changed persons.
+		queryWithChangedIDs(changedPersonIDs,
+			func(batch []model.PersonID) ([]*dao.Cast, error) {
+				return q.WithContext(ctx).Cast.
+					Order(q.Cast.PersonID, q.Cast.CharacterID).
+					Where(q.Cast.PersonID.In(batch...)).Find()
+			},
+			func(rel *dao.Cast) {
+				encode(w, PersonCharacter{
+					PersonID:    rel.PersonID,
+					SubjectID:   rel.SubjectID,
+					CharacterID: rel.CharacterID,
+					Type:        rel.RltType,
+					Summary:     rel.Summary,
+				})
+			},
+		)
+
+		return
+	}
+
+	// Full mode.
 	for i := model.PersonID(0); i < maxPersonID; i += defaultStep {
 		relations, err := q.WithContext(context.Background()).Cast.
 			Order(q.Cast.PersonID, q.Cast.CharacterID).
@@ -587,7 +961,31 @@ type PersonRelation struct {
 	Ended           bool           `json:"ended"`
 }
 
-func exportPersonRelations(q *query.Query, w io.Writer) {
+func exportPersonRelations(q *query.Query, w io.Writer, changedPersonIDs []model.PersonID) {
+	if len(changedPersonIDs) > 0 {
+		// Incremental: query only relations for changed persons.
+		queryWithChangedIDs(changedPersonIDs,
+			func(batch []model.PersonID) ([]*dao.PersonRelation, error) {
+				return q.WithContext(ctx).PersonRelation.
+					Order(q.PersonRelation.PersonID, q.PersonRelation.PersonID).
+					Where(q.PersonRelation.PersonID.In(batch...)).Find()
+			},
+			func(rel *dao.PersonRelation) {
+				encode(w, PersonRelation{
+					PersonType:      rel.PersonType,
+					PersonID:        rel.PersonID,
+					RelatedPersonID: rel.RelatedPersonID,
+					RelationType:    rel.RelationType,
+					Spoiler:         rel.Spoiler,
+					Ended:           rel.Ended,
+				})
+			},
+		)
+
+		return
+	}
+
+	// Full mode.
 	for i := model.PersonID(0); i < maxPersonID; i += defaultStep {
 		relations, err := q.WithContext(context.Background()).PersonRelation.
 			Order(q.PersonRelation.PersonID, q.PersonRelation.PersonID).
