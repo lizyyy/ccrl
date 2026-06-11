@@ -395,7 +395,11 @@ func sequentialMerge( // skipcq: GO-R1005
 					case int:
 						param = strconv.Itoa(clean)
 					case float64:
-						param = strconv.FormatFloat(clean, 'E', -1, 32)
+						// use decimal notation ('f') with full float64 precision so that
+						// numeric ids (decoded from JSON as float64) are propagated as plain
+						// integers instead of scientific notation, which would break the
+						// downstream url_pattern matching.
+						param = strconv.FormatFloat(clean, 'f', -1, 64)
 					case bool:
 						param = strconv.FormatBool(clean)
 					default:

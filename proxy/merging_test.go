@@ -23,6 +23,7 @@ func TestNewMergeDataMiddleware(t *testing.T) {
 		testNewMergeDataMiddleware_ok,
 		testNewMergeDataMiddleware_sequential,
 		testNewMergeDataMiddleware_sequentialGet,
+		testNewMergeDataMiddleware_sequentialNumericParams,
 		testNewMergeDataMiddleware_sequential_unavailableParams,
 		testNewMergeDataMiddleware_sequential_erroredBackend,
 		testNewMergeDataMiddleware_sequential_erroredFirstBackend,
@@ -192,7 +193,7 @@ func testNewMergeDataMiddleware_sequential(t *testing.T) {
 			checkBody(t, r)
 			checkRequestParam(t, r, "Resp0_int", "42")
 			checkRequestParam(t, r, "Resp0_string", "some")
-			checkRequestParam(t, r, "Resp0_float", "3.14E+00")
+			checkRequestParam(t, r, "Resp0_float", "3.14")
 			checkRequestParam(t, r, "Resp0_bool", "true")
 			checkRequestParam(t, r, "Resp0_struct.foo", "bar")
 			checkRequestParam(t, r, "Resp0_propagated", "everywhere")
@@ -203,7 +204,7 @@ func testNewMergeDataMiddleware_sequential(t *testing.T) {
 			checkBody(t, r)
 			checkRequestParam(t, r, "Resp0_int", "42")
 			checkRequestParam(t, r, "Resp0_string", "some")
-			checkRequestParam(t, r, "Resp0_float", "3.14E+00")
+			checkRequestParam(t, r, "Resp0_float", "3.14")
 			checkRequestParam(t, r, "Resp0_bool", "true")
 			checkRequestParam(t, r, "Resp0_struct.foo", "bar")
 			checkRequestParam(t, r, "Resp1_tupu", "foo")
@@ -317,7 +318,7 @@ func testNewMergeDataMiddleware_sequentialGet(t *testing.T) {
 			checkAndModifyHeaders(r)
 			checkRequestParam(t, r, "Resp0_int", "42")
 			checkRequestParam(t, r, "Resp0_string", "some")
-			checkRequestParam(t, r, "Resp0_float", "3.14E+00")
+			checkRequestParam(t, r, "Resp0_float", "3.14")
 			checkRequestParam(t, r, "Resp0_bool", "true")
 			checkRequestParam(t, r, "Resp0_struct.foo", "bar")
 			checkRequestParam(t, r, "Resp0_propagated", "everywhere")
@@ -327,7 +328,7 @@ func testNewMergeDataMiddleware_sequentialGet(t *testing.T) {
 			checkAndModifyHeaders(r)
 			checkRequestParam(t, r, "Resp0_int", "42")
 			checkRequestParam(t, r, "Resp0_string", "some")
-			checkRequestParam(t, r, "Resp0_float", "3.14E+00")
+			checkRequestParam(t, r, "Resp0_float", "3.14")
 			checkRequestParam(t, r, "Resp0_bool", "true")
 			checkRequestParam(t, r, "Resp0_struct.foo", "bar")
 			checkRequestParam(t, r, "Resp1_tupu", "foo")
@@ -374,6 +375,89 @@ func testNewMergeDataMiddleware_sequentialGet(t *testing.T) {
 		if len(out.Data) != 10 {
 			t.Errorf("We weren't expecting a partial response but we got %v!\n", out)
 		}
+		if !out.IsComplete {
+			t.Errorf("We were expecting a completed response but we got an incompleted one!\n")
+		}
+	}
+}
+
+// testNewMergeDataMiddleware_sequentialNumericParams is a regression test for the
+// sequential proxy parameter propagation: numeric ids decoded from JSON (as
+// float64) must be injected into the next backend url_pattern as plain integers
+// instead of scientific notation (e.g. 1.23456789E+08), which used to break the
+// downstream path matching. It also guards that string, array and full-response
+// propagation keep their previous behaviour.
+func testNewMergeDataMiddleware_sequentialNumericParams(t *testing.T) {
+	timeout := 1000
+	endpoint := config.EndpointConfig{
+		Backend: []*config.Backend{
+			{URLPattern: "/"},
+			{URLPattern: "/users/{{.Resp0_id}}/{{.Resp0_big_id}}/{{.Resp0_small}}/{{.Resp0_zero}}/{{.Resp0_price}}/{{.Resp0_name}}/{{.Resp0_tags}}"},
+			{URLPattern: "/raw", Encoding: "no-op"},
+			{URLPattern: "/sink"},
+		},
+		Timeout: time.Duration(timeout) * time.Millisecond,
+		ExtraConfig: config.ExtraConfig{
+			Namespace: map[string]interface{}{
+				isSequentialKey:        true,
+				sequentialPropagateKey: []interface{}{"resp2"},
+			},
+		},
+	}
+
+	mw := NewMergeDataMiddleware(logging.NoOp, &endpoint)
+	p := mw(
+		// backend 0 emulates a JSON-decoded response: every number is a float64.
+		dummyProxy(&Response{Data: map[string]interface{}{
+			"id":     float64(123456789),
+			"big_id": float64(9007199254740991), // 2^53-1, not representable as float32
+			"small":  float64(7),
+			"zero":   float64(0),
+			"price":  float64(3.5),
+			"name":   "widget",
+			"tags":   []interface{}{"1", "2"},
+		}, IsComplete: true}),
+		// backend 1 receives the propagated params injected into its url_pattern.
+		func(_ context.Context, r *Request) (*Response, error) {
+			// regression: numeric ids must be plain integers, not 1.23456789E+08.
+			checkRequestParam(t, r, "Resp0_id", "123456789")
+			checkRequestParam(t, r, "Resp0_big_id", "9007199254740991")
+			checkRequestParam(t, r, "Resp0_small", "7")
+			checkRequestParam(t, r, "Resp0_zero", "0")
+			// a genuine fractional value stays in decimal form.
+			checkRequestParam(t, r, "Resp0_price", "3.5")
+			// string and array propagation must be unchanged.
+			checkRequestParam(t, r, "Resp0_name", "widget")
+			checkRequestParam(t, r, "Resp0_tags", "1,2")
+			return &Response{Data: map[string]interface{}{}, IsComplete: true}, nil
+		},
+		// backend 2 emits a raw body to be propagated as a full response.
+		func(_ context.Context, _ *Request) (*Response, error) {
+			return &Response{Data: map[string]interface{}{}, Io: io.NopCloser(strings.NewReader("raw-body")), IsComplete: true}, nil
+		},
+		// backend 3 asserts the full response is propagated unchanged.
+		func(_ context.Context, r *Request) (*Response, error) {
+			checkRequestParam(t, r, "Resp2", "raw-body")
+			return &Response{Data: map[string]interface{}{}, IsComplete: true}, nil
+		},
+	)
+	mustEnd := time.After(time.Duration(2*timeout) * time.Millisecond)
+	out, err := p(context.Background(), &Request{
+		Params:  map[string]string{},
+		Body:    io.NopCloser(strings.NewReader("")),
+		Headers: map[string][]string{},
+	})
+	if err != nil {
+		t.Errorf("The middleware propagated an unexpected error: %s\n", err.Error())
+	}
+	if out == nil {
+		t.Errorf("The proxy returned a null result\n")
+		return
+	}
+	select {
+	case <-mustEnd:
+		t.Errorf("We were expecting a response but we got none\n")
+	default:
 		if !out.IsComplete {
 			t.Errorf("We were expecting a completed response but we got an incompleted one!\n")
 		}
