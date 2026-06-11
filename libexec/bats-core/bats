@@ -85,6 +85,8 @@ HELP_TEXT_HEADER
   -T, --timing              Add timing information to tests
   -x, --trace               Print test commands as they are executed (like `set -x`)
   --verbose-run             Make `run` print `$output` by default
+  --warnings-format <type>  Format for warning output: text (default) or github-actions
+                              (github-actions emits CI annotation commands)
   -v, --version             Display the version number
 
   For more information, see https://github.com/bats-core/bats-core
@@ -170,6 +172,7 @@ formatter=${BATS_FORMATTER:-'tap'}
 report_formatter=''
 recursive=
 setup_suite_file=''
+BATS_WARNINGS_FORMAT=${BATS_WARNINGS_FORMAT:-text}
 export BATS_TEMPDIR_CLEANUP=1
 
 while [[ "$#" -ne 0 ]]; do
@@ -309,6 +312,15 @@ while [[ "$#" -ne 0 ]]; do
     shift
     BATS_LINE_REFERENCE_FORMAT=$1
     ;;
+  --warnings-format)
+    shift
+    if [[ $1 =~ ^(text|github-actions)$ ]]; then
+      BATS_WARNINGS_FORMAT="$1"
+    else
+      printf "Unknown warnings format '%s', valid options are: text, github-actions\n" "$1" >&2
+      exit 1
+    fi
+    ;;
   -*)
     abort "Bad command line option '$1'"
     ;;
@@ -338,18 +350,27 @@ elif ! BATS_RUN_TMPDIR=$(mktemp -d "${BATS_TMPDIR}/bats-run-XXXXXX"); then
 fi
 
 export BATS_WARNING_FILE="${BATS_RUN_TMPDIR}/warnings.log"
+export BATS_WARNING_MACHINE_FILE="${BATS_RUN_TMPDIR}/warnings.machine.log"
+export BATS_WARNINGS_FORMAT
 export BATS_RUN_ERREXIT=${BATS_RUN_ERREXIT:-}
+
+# shellcheck source=lib/bats-core/warnings.bash
+source "$BATS_ROOT/$BATS_LIBDIR/bats-core/warnings.bash"
 
 bats_exit_trap() {
   if [[ -s "$BATS_WARNING_FILE" ]]; then
-    local pre_cat='' post_cat=''
-    if [[ $formatter == pretty ]]; then
-      pre_cat=$'\x1B[31m'
-      post_cat=$'\x1B[0m'
-    fi
-    printf "\nThe following warnings were encountered during tests:\n%s" "$pre_cat"
-    cat "$BATS_WARNING_FILE"
-    printf "%s" "$post_cat"
+    case "${BATS_WARNINGS_FORMAT:-text}" in
+    text)
+      bats_flush_warnings_text
+      ;;
+    github-actions)
+      bats_flush_warnings_github_actions
+      ;;
+    *)
+      printf "Unknown warnings format '%s', falling back to text\n" "$BATS_WARNINGS_FORMAT" >&2
+      bats_flush_warnings_text
+      ;;
+    esac
   fi >&2
 
   if [[ -n "$BATS_TEMPDIR_CLEANUP" ]]; then

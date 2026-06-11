@@ -439,7 +439,7 @@ run() { # [!|-N] [--keep-empty-lines] [--separate-stderr] [--] <command to run..
       return 1
     fi
   elif [[ "$status" -eq 127 ]]; then # "command not found"
-    bats_generate_warning 1 "$BATS_RUN_COMMAND"
+    bats_generate_warning 1 --source-file "${BASH_SOURCE[1]}" --source-line "${BASH_LINENO[0]}" "$BATS_RUN_COMMAND"
   fi
 
   if [[ ${BATS_VERBOSE_RUN:-} ]]; then

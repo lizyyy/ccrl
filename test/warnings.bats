@@ -70,3 +70,49 @@ setup() {
   [ "${lines[1]}" == "ok 1 test" ]
   [ "${#lines[@]}" -eq 2 ]
 }
+
+@test "--warnings-format github-actions emits BW01 as CI annotation" {
+  reentrant_run -0 bats --warnings-format github-actions "$FIXTURE_ROOT/BW01.bats"
+  [ "${lines[0]}" == "1..1" ]
+  [ "${lines[1]}" == "ok 1 Trigger BW01" ]
+  [[ "${lines[2]}" == "::warning file="*",line=3,title=BW01::"*"exited with code 127"* ]]
+  [ "${#lines[@]}" -eq 3 ]
+}
+
+@test "--warnings-format github-actions emits BW02 as CI annotation" {
+  reentrant_run -0 bats --warnings-format github-actions "$FIXTURE_ROOT/BW02.bats"
+  [ "${lines[0]}" == "1..1" ]
+  [ "${lines[1]}" == "ok 1 Trigger BW02" ]
+  [[ "${lines[2]}" == "::warning file="*",line=2,title=BW02::"*"requires at least BATS_VERSION"* ]]
+  [ "${#lines[@]}" -eq 3 ]
+}
+
+@test "--warnings-format github-actions emits BW03 as CI annotation" {
+  reentrant_run -0 bats --warnings-format github-actions "$FIXTURE_ROOT/BW03/define_setup_suite_in_wrong_file.bats"
+  [ "${lines[0]}" == "1..1" ]
+  [ "${lines[1]}" == "ok 1 test" ]
+  [[ "${lines[2]}" == "::warning file="*"define_setup_suite_in_wrong_file.bats,title=BW03::"*"setup_suite"* ]]
+  [ "${#lines[@]}" -eq 3 ]
+}
+
+@test "--warnings-format with invalid value is rejected" {
+  reentrant_run -1 bats --warnings-format bogus "$FIXTURE_ROOT/BW01.bats"
+  [[ "$output" == *"Unknown warnings format 'bogus'"* ]]
+}
+
+@test "BATS_WARNINGS_FORMAT env var controls warning format" {
+  REENTRANT_RUN_PRESERVE+=(BATS_WARNINGS_FORMAT)
+  export BATS_WARNINGS_FORMAT=github-actions
+  reentrant_run -0 bats "$FIXTURE_ROOT/BW01.bats"
+  [ "${lines[0]}" == "1..1" ]
+  [ "${lines[1]}" == "ok 1 Trigger BW01" ]
+  [[ "${lines[2]}" == "::warning file="*",line=3,title=BW01::"*"exited with code 127"* ]]
+}
+
+@test "--warnings-format text preserves default human-readable output" {
+  reentrant_run -0 bats --warnings-format text "$FIXTURE_ROOT/BW01.bats"
+  [ "${lines[0]}" == "1..1" ]
+  [ "${lines[1]}" == "ok 1 Trigger BW01" ]
+  [ "${lines[2]}" == "The following warnings were encountered during tests:" ]
+  [ "${lines[3]}" == "BW01: \`run\`'s command \`=0 actually-intended-command with some args\` exited with code 127, indicating 'Command not found'. Use run's return code checks, e.g. \`run -127\`, to fix this message." ]
+}
