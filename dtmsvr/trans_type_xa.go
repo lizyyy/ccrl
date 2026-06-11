@@ -29,7 +29,7 @@ func (t *transXaProcessor) ProcessOnce(ctx context.Context, branches []TransBran
 	}
 	currentType := dtmimp.If(t.Status == dtmcli.StatusSubmitted, dtmimp.OpCommit, dtmimp.OpRollback).(string)
 	for i, branch := range branches {
-		if branch.Op == currentType && branch.Status != dtmcli.StatusSucceed {
+		if branch.Op == currentType && branch.Status == dtmcli.StatusPrepared {
 			err := t.execBranch(ctx, &branch, i)
 			if err != nil {
 				return err

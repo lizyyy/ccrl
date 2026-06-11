@@ -120,3 +120,39 @@ func TestXaNotTimeout(t *testing.T) {
 	assert.Equal(t, StatusSucceed, getTransStatus(gid))
 	assert.Equal(t, []string{StatusPrepared, StatusSucceed}, getBranchesStatus(gid))
 }
+
+func TestXaCommitTransientError(t *testing.T) {
+	gid := dtmimp.GetFuncName()
+	err := dtmcli.XaGlobalTransaction(DtmServer, gid, func(xa *dtmcli.Xa) (*resty.Response, error) {
+		req := busi.GenReqHTTP(30, false, false)
+		_, err := xa.CallBranch(req, busi.Busi+"/TransOutXa")
+		assert.Nil(t, err)
+		_, err = xa.CallBranch(req, busi.Busi+"/TransInXa")
+		assert.Nil(t, err)
+		busi.MainSwitch.NextResult.SetOnce(dtmcli.ResultOngoing) // make first branch commit temp error
+		return nil, nil
+	})
+	assert.Nil(t, err)
+	waitTransProcessed(gid)
+	assert.Equal(t, StatusSubmitted, getTransStatus(gid))
+	cronTransOnce(t, gid)
+	assert.Equal(t, StatusSucceed, getTransStatus(gid))
+	assert.Equal(t, []string{StatusPrepared, StatusSucceed, StatusPrepared, StatusSucceed}, getBranchesStatus(gid))
+}
+
+func TestXaRollbackTransientError(t *testing.T) {
+	gid := dtmimp.GetFuncName()
+	err := dtmcli.XaGlobalTransaction(DtmServer, gid, func(xa *dtmcli.Xa) (*resty.Response, error) {
+		req := busi.GenReqHTTP(30, false, false)
+		_, err := xa.CallBranch(req, busi.Busi+"/TransOutXa")
+		assert.Nil(t, err)
+		busi.MainSwitch.NextResult.SetOnce(dtmcli.ResultOngoing) // make rollback temp error
+		return nil, fmt.Errorf("trigger abort")
+	})
+	assert.Error(t, err)
+	waitTransProcessed(gid)
+	assert.Equal(t, StatusAborting, getTransStatus(gid))
+	cronTransOnce(t, gid)
+	assert.Equal(t, StatusFailed, getTransStatus(gid))
+	assert.Equal(t, []string{StatusSucceed, StatusPrepared}, getBranchesStatus(gid))
+}
