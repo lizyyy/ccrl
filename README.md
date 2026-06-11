@@ -99,10 +99,22 @@ $ ruby-build -d /path/to/3.4-custom /opt/rubies  # installs to /opt/rubies/3.4-c
 $ rbenv install /path/to/3.4-custom              # installs to $(rbenv root)/versions/3.4-custom
 ```
 
-You can also provide a _directory_ of custom build definition files.
-The path(s) will be searched along with ruby-build's bundled `share/ruby-build/` directory.
-(Perhaps a collection of 3rd-party build definitions published as a git repo,
-or an organization's custom build definitions distributed in-house.)
+You can also provide one or more _directories_ of custom build definition files
+via the `RUBY_BUILD_DEFINITIONS` environment variable (colon-separated).
+This is useful for sharing a collection of 3rd-party build definitions
+(e.g. published as a git repo) or distributing an organization's custom
+definitions in-house.
+
+When resolving a definition, ruby-build searches the following paths **in
+order** and uses the **first match** it finds:
+
+1. Each directory listed in `$RUBY_BUILD_DEFINITIONS` (colon-separated, left-to-right).
+2. Each `$RBENV_ROOT/plugins/*/share/ruby-build` directory (alphabetical by plugin name; rbenv plugin mode only).
+3. `$RUBY_BUILD_ROOT/share/ruby-build` if `$RUBY_BUILD_ROOT` is set, otherwise the bundled `<ruby-build-install>/share/ruby-build`.
+
+This means that paths in `RUBY_BUILD_DEFINITIONS` take priority over the
+bundled definitions, so you can use custom definitions to override or extend
+the defaults.
 
 ```sh
 # As a standalone program
@@ -112,6 +124,20 @@ $ RUBY_BUILD_DEFINITIONS=/path/to/custom/defs ruby-build -d 3.5-custom /opt/rubi
 # As an rbenv plugin
 $ RUBY_BUILD_DEFINITIONS=/path/to/custom/defs rbenv install --list                  # lists all available versions of Ruby, including custom defs
 $ RUBY_BUILD_DEFINITIONS=/path/to/custom/defs rbenv install 3.5-custom              # installs to $(rbenv root)/versions/3.5-custom
+```
+
+**Local verification example** — create a custom definition and confirm it
+appears in `--definitions` output:
+
+```sh
+$ mkdir -p /tmp/my-defs
+$ cat > /tmp/my-defs/3.5-custom <<'EOF'
+# A minimal build definition
+install_package "ruby-3.5-custom" "https://cache.ruby-lang.org/pub/ruby/3.5/ruby-3.5.0-preview1.tar.gz#<sha256>" ld_flags_dirs standard build_openssl
+EOF
+
+$ RUBY_BUILD_DEFINITIONS=/tmp/my-defs ruby-build --definitions | grep custom
+3.5-custom
 ```
 
 Check out [default build definitions][definitions] as examples on how to write definition files.
@@ -133,8 +159,8 @@ The build process may be configured through the following environment variables:
 | `RUBY_BUILD_MIRROR_PACKAGE_URL` | Custom complete mirror URL (e.g. http://mirror.example.com/package-1.0.0.tar.gz).                |
 | `RUBY_BUILD_SKIP_MIRROR`        | Bypass the download mirror and fetch all package files from their original URLs.                 |
 | `RUBY_BUILD_TARBALL_OVERRIDE`   | Override the URL to fetch the ruby tarball from, optionally followed by `#checksum`.             |
-| `RUBY_BUILD_DEFINITIONS`        | Colon-separated list of paths to search for build definition files.                              |
-| `RUBY_BUILD_ROOT`               | The path prefix to search for build definitions files. *Deprecated:* use `RUBY_BUILD_DEFINITIONS`|
+| `RUBY_BUILD_DEFINITIONS`        | Colon-separated list of directories to search for build definition files. Searched _before_ the bundled definitions; first match wins. |
+| `RUBY_BUILD_ROOT`               | Path prefix whose `share/ruby-build/` subdirectory is searched for build definitions (lowest priority). _Deprecated:_ use `RUBY_BUILD_DEFINITIONS`. |
 | `RUBY_BUILD_VENDOR_OPENSSL`     | Build and vendor openssl even if the system openssl is compatible                                |
 | `CC`                            | Path to the C compiler.                                                                          |
 | `RUBY_CFLAGS`                   | Additional `CFLAGS` options (_e.g.,_ to override `-O3`).                                         |

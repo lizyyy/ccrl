@@ -291,19 +291,27 @@ Custom complete mirror URL
 Bypass the download mirror and fetch all package files from their original URLs
 .RE
 .sp
+\fBRUBY_BUILD_DEFINITIONS\fP
+.RS 4
+Colon\-separated list of directories to search for build definition files.
+These paths are searched \fBbefore\fP the bundled definitions (and before
+\fIRUBY_BUILD_ROOT\fP); the first matching file wins.
+When ruby\-build is invoked as an rbenv plugin, each
+\f(CR$RBENV_ROOT/plugins/*/share/ruby\-build\fP directory is also appended to
+this list automatically.
+.RE
+.sp
 \fBRUBY_BUILD_ROOT\fP (default: "share/ruby\-build" within ruby\-build install location)
 .RS 4
-Custom build definition directory
+Path prefix whose \f(CRshare/ruby\-build/\fP subdirectory is searched for build
+definitions.
+This path has the \fBlowest\fP priority and is searched last.
+\fIDeprecated:\fP use \fIRUBY_BUILD_DEFINITIONS\fP instead.
 .RE
 .sp
 \fBRUBY_BUILD_TARBALL_OVERRIDE\fP
 .RS 4
 Override the URL to fetch the ruby tarball from, optionally followed by "#<checksum>"
-.RE
-.sp
-\fBRUBY_BUILD_DEFINITIONS\fP
-.RS 4
-Paths to search for build definitions in addition to \fIRUBY_BUILD_ROOT\fP
 .RE
 .sp
 \fBCC\fP

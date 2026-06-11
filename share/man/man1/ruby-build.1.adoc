@@ -155,14 +155,22 @@ $ rbenv install 3.3.11
 *RUBY_BUILD_SKIP_MIRROR*::
   Bypass the download mirror and fetch all package files from their original URLs
 
+*RUBY_BUILD_DEFINITIONS*::
+  Colon-separated list of directories to search for build definition files.
+  These paths are searched *before* the bundled definitions (and before
+  _RUBY_BUILD_ROOT_); the first matching file wins.
+  When ruby-build is invoked as an rbenv plugin, each
+  `$RBENV_ROOT/plugins/*/share/ruby-build` directory is also appended to
+  this list automatically.
+
 *RUBY_BUILD_ROOT* (default: "share/ruby-build" within ruby-build install location)::
-  Custom build definition directory
+  Path prefix whose `share/ruby-build/` subdirectory is searched for build
+  definitions.
+  This path has the *lowest* priority and is searched last.
+  _Deprecated:_ use _RUBY_BUILD_DEFINITIONS_ instead.
 
 *RUBY_BUILD_TARBALL_OVERRIDE*::
   Override the URL to fetch the ruby tarball from, optionally followed by "#<checksum>"
-
-*RUBY_BUILD_DEFINITIONS*::
-  Paths to search for build definitions in addition to _RUBY_BUILD_ROOT_
 
 *CC*::
   Path to the C compiler
