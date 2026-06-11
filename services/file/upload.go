@@ -16,6 +16,13 @@ func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 		return nil, errors.InternalServerError("Disk is not configured")
 	}
 
+	// Reject unauthenticated requests before touching the disk so that no
+	// file is written and we never dereference a nil user.
+	user := c.User()
+	if user == nil {
+		return nil, errors.Unauthenticated("Unauthenticated")
+	}
+
 	files, err := c.Files()
 	if err != nil {
 		return nil, err
@@ -28,7 +35,7 @@ func (m *FileService) Upload(c fs.Context, _ any) (_ fs.Map, err error) {
 			continue
 		}
 
-		savedFile, err := m.saveFile(c, file, c.User().ID)
+		savedFile, err := m.saveFile(c, file, user.ID)
 		if err != nil {
 			c.Logger().Errorf("Error saving file: %s", err)
 			errorFiles = append(errorFiles, file)

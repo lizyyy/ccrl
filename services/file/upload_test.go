@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/fastschema/fastschema/fs"
@@ -93,4 +94,37 @@ func TestFileServiceUpload(t *testing.T) {
 	response = utils.Must(utils.ReadCloserToString(resp.Body))
 	assert.NoError(t, json.Unmarshal([]byte(response), &fileUploadResponse))
 	assert.Len(t, fileUploadResponse.Data["success"], 1)
+}
+
+func TestFileServiceUploadUnauthenticated(t *testing.T) {
+	// Server whose middleware does NOT set an authenticated user, mirroring a
+	// real unauthenticated request where c.User() returns nil.
+	ms, server := createFileService(t, func(c fs.Context) error {
+		return c.Next()
+	})
+
+	mw, body := createFileBody(t)
+	mw.Close()
+	req := httptest.NewRequest("POST", "/file/upload", body)
+	req.Header.Add("Content-Type", mw.FormDataContentType())
+
+	// Must not panic and must return a clear 401 instead of dereferencing nil.
+	resp := utils.Must(server.Test(req))
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+	assert.Equal(t, 401, resp.StatusCode)
+
+	// No side effect: the request is rejected before anything is written to
+	// disk. The disk root is a freshly created temp dir, so it must stay empty.
+	root := ms.Disk().Root()
+	fileCount := 0
+	assert.NoError(t, filepath.Walk(root, func(_ string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			fileCount++
+		}
+		return nil
+	}))
+	assert.Equal(t, 0, fileCount)
 }

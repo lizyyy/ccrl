@@ -30,7 +30,7 @@ func (s testApp) Disk(names ...string) fs.Disk {
 	return s.disks[0]
 }
 
-func createFileService(t *testing.T) (*ms.FileService, *rr.Server) {
+func createFileService(t *testing.T, middlewares ...fs.Middleware) (*ms.FileService, *rr.Server) {
 	sb := utils.Must(schema.NewBuilderFromDir(t.TempDir(), fs.SystemSchemaTypes...))
 	disks := utils.Must(rclonefs.NewFromConfig([]*fs.DiskConfig{{
 		Name:    "local_test",
@@ -47,10 +47,14 @@ func createFileService(t *testing.T) (*ms.FileService, *rr.Server) {
 		}
 	}))
 	resources := fs.NewResourcesManager()
-	resources.Middlewares = append(resources.Middlewares, func(c fs.Context) error {
-		c.Local("user", &fs.User{ID: 1})
-		return c.Next()
-	})
+	if len(middlewares) == 0 {
+		// Default to a middleware that simulates an authenticated request.
+		middlewares = []fs.Middleware{func(c fs.Context) error {
+			c.Local("user", &fs.User{ID: 1})
+			return c.Next()
+		}}
+	}
+	resources.Middlewares = append(resources.Middlewares, middlewares...)
 	resources.Group("file").
 		Add(fs.NewResource("upload", fileService.Upload, &fs.Meta{
 			Post: "/upload",
