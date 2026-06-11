@@ -150,6 +150,61 @@ The build process may be configured through the following environment variables:
 | `RUBY_REPO`                     | The URL of the git repository to use when building `ruby-dev`                                    |
 | `RUBY_REF`                      | The git branch (or revision) to use when building `ruby-dev`, e.g. `some-branch@af12decf`        |
 
+#### OpenSSL Resolution
+
+Most CRuby definition files bundle a vendored OpenSSL alongside the Ruby install line, guarded by a `--if needs_openssl:<range>` condition. At build time, ruby-build runs a multi-step detection to decide whether to compile the bundled OpenSSL or link Ruby to one already available on the system.
+
+##### Decision order in `needs_openssl()`
+
+The check runs the following steps in order; the first matching condition wins:
+
+1. **`RUBY_BUILD_VENDOR_OPENSSL` is set** → always compile the bundled OpenSSL. No further detection is performed.
+2. **`RUBY_CONFIGURE_OPTS` already contains `--with-openssl-dir=`** → skip vendoring entirely. The user-supplied path is used as-is.
+3. **System OpenSSL is detected and falls within the definition's range** → skip vendoring. Detection uses:
+   - `pkg-config --modversion openssl`, but only if pkg-config's prefix is _not_ inside the Homebrew Cellar (to avoid double-counting Homebrew installations);
+   - otherwise, the C preprocessor on `<openssl/opensslv.h>` (i.e. whatever `cc` would actually compile against);
+   - on macOS, `/usr/bin/openssl` is explicitly skipped when it reports `OpenSSL 0.9.8` or `LibreSSL`, since Apple prevents linking against these.
+4. **A Homebrew-installed `openssl@*` formula falls within the range** → skip vendoring and pass `--with-openssl-dir=<prefix>` to Ruby's configure. When multiple formulae match, the _highest_ matching version is chosen.
+5. **Nothing matched** → compile the bundled OpenSSL from source into `<prefix>/openssl/`, then pass `--with-openssl-dir` pointing to it. CA certificates are symlinked from the system store (macOS keychain, `/etc/ssl/certs`, etc.).
+
+##### Version ranges in definition files
+
+Each definition file declares the OpenSSL range its Ruby version can compile against. The syntax is `needs_openssl:<lower>-<upper>`, where `.x` in the upper bound expands to `.99`. For example, `needs_openssl:1.0.2-3.x.x` means "system OpenSSL >= 1.0.2 and < 3.99.99".
+
+The ranges currently used across bundled definitions:
+
+| Range | Vendored OpenSSL | Ruby versions using it | Origin |
+|---|---|---|---|
+| `0.9.6-1.x.x` | openssl-1.0.2u | 1.9.3 – 2.3.x, all `rbx-*` | openssl gem ≤ 1.1.1 requires OpenSSL 0.9.6 – 1.0.x |
+| `1.0.1-1.x.x` | openssl-1.1.1w | 2.4.x – 3.0.x | openssl gem 2.x requires OpenSSL 1.0.1 – 1.1.x |
+| `1.0.2-3.x.x` | openssl-3.0.x | 3.1.x – 3.4.x | openssl gem 3.x supports OpenSSL 1.0.2 – 3.x |
+| `1.1.1-3.x.x` | openssl-3.0.x | 4.0.x, ruby-dev, 4.1-dev | Ruby 4.x drops OpenSSL 1.0.x support |
+
+The lower bound is the minimum OpenSSL version the Ruby openssl extension can compile against. The upper bound (`3.x.x`) reflects the latest OpenSSL major series that the ruby openssl extension is known to work with. When a new OpenSSL major version ships (e.g. 4.x), definitions will need to be updated to widen the upper bound _and_ the vendored OpenSSL may need to be upgraded.
+
+##### How ranges are assigned when creating definitions
+
+`script/update-cruby` generates new CRuby definition files. It selects the range based on the Ruby major version:
+
+- Ruby major ≥ 4 → `needs_openssl:1.1.1-3.x.x`
+- Ruby major < 4 → `needs_openssl:1.0.2-3.x.x`
+
+For dev/pre-release definitions (`ruby-dev`, `4.1-dev`, etc.) the range and vendored version are set manually and may differ from stable releases.
+
+##### Updating the vendored OpenSSL version
+
+`script/update-openssl <new-version>` bumps the vendored OpenSSL patch version across all definitions that share the same major.minor series. For example, running `script/update-openssl 3.0.19` rewrites every definition file whose openssl line references `"openssl-3.0` to point to the new tarball and its SHA-256. It does _not_ change the `needs_openssl:` range.
+
+This means that updating the vendored version and updating the accepted range are independent operations. When a new OpenSSL series is adopted (e.g. 3.0 → 3.5), the definitions that should move to it must be edited individually or via a new script, since the major.minor prefix in the tarball name changes.
+
+##### Ruby < 2.7.7 `--with-openssl-dir` workaround
+
+Ruby versions before 2.7.7 are known to prioritize the result of `pkg-config --libs openssl` over the directory explicitly supplied by `--with-openssl-dir` ([ruby/openssl#486](https://github.com/ruby/openssl/pull/486)). When ruby-build detects this situation, it prepends the supplied directory's `pkgconfig/` to `PKG_CONFIG_PATH` so that `pkg-config` resolves to the same OpenSSL that `--with-openssl-dir` points to.
+
+##### Forcing the openssl extension
+
+For Ruby ≥ 2.5, ruby-build automatically adds `--with-ext=openssl,psych,+` to Ruby's configure flags (unless `--with-ext` or `--without-ext` was already specified). This causes `make` to fail if the openssl extension could not be compiled, preventing a silent build of a Ruby that would be broken at runtime.
+
 #### Applying Patches
 
 Both `rbenv install` and `ruby-build` commands support the `-p/--patch` flag to apply a patch to the Ruby source code before building. Patches are read from standard input:
