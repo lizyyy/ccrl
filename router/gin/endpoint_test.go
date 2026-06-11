@@ -258,6 +258,92 @@ func TestEndpointHandler_incompleteAndErrored(t *testing.T) {
 	time.Sleep(5 * time.Millisecond)
 }
 
+func TestEndpointHandler_staticErroredFallback(t *testing.T) {
+	endpoint := &config.EndpointConfig{
+		Method:      "GET",
+		Endpoint:    "/static-errored",
+		Timeout:     10,
+		CacheTTL:    0,
+		QueryString: []string{},
+		ExtraConfig: config.ExtraConfig{
+			proxy.Namespace: map[string]interface{}{
+				"static": map[string]interface{}{
+					"strategy": "errored",
+					"data": map[string]interface{}{
+						"fallback": "value",
+						"message":  "service degraded",
+					},
+				},
+			},
+		},
+	}
+
+	// Backend that always fails
+	backendErr := errors.New("backend unavailable")
+	backendProxy := func(_ context.Context, _ *proxy.Request) (*proxy.Response, error) {
+		return nil, backendErr
+	}
+
+	// Wrap backend with static middleware
+	mw := proxy.NewStaticMiddleware(logging.NoOp, endpoint)
+	p := mw(backendProxy)
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/test", EndpointHandler(endpoint, p))
+
+	req, _ := http.NewRequest("GET", "http://127.0.0.1:8080/test", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Errorf("expected status 200 with static errored fallback, got: %d", w.Code)
+	}
+
+	body, _ := io.ReadAll(w.Result().Body)
+	var respBody map[string]interface{}
+	if err := json.Unmarshal(body, &respBody); err != nil {
+		t.Fatalf("expected valid JSON body, got error: %s, body: %s", err, string(body))
+	}
+	if respBody["fallback"] != "value" {
+		t.Errorf("expected fallback data 'value', got: %v", respBody["fallback"])
+	}
+	if respBody["message"] != "service degraded" {
+		t.Errorf("expected fallback message 'service degraded', got: %v", respBody["message"])
+	}
+
+	if got := w.Header().Get(server.CompleteResponseHeaderName); got != server.HeaderIncompleteResponseValue {
+		t.Errorf("expected %s=%s, got: %s", server.CompleteResponseHeaderName, server.HeaderIncompleteResponseValue, got)
+	}
+}
+
+func TestEndpointHandler_staticErroredFallback_noSwallowNormalErrors(t *testing.T) {
+	// Endpoint WITHOUT static errored fallback — normal errors must still return 500
+	endpoint := &config.EndpointConfig{
+		Method:      "GET",
+		Endpoint:    "/no-fallback",
+		Timeout:     10,
+		CacheTTL:    0,
+		QueryString: []string{},
+	}
+
+	p := func(_ context.Context, _ *proxy.Request) (*proxy.Response, error) {
+		return nil, errors.New("backend unavailable")
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/test", EndpointHandler(endpoint, p))
+
+	req, _ := http.NewRequest("GET", "http://127.0.0.1:8080/test", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("expected status 500 without static fallback, got: %d", w.Code)
+	}
+}
+
 func TestEndpointHandler_cancelEmpty(t *testing.T) {
 	p := func(_ context.Context, _ *proxy.Request) (*proxy.Response, error) {
 		time.Sleep(100 * time.Millisecond)

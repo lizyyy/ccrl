@@ -332,6 +332,118 @@ func testStaticMatcher(t *testing.T, marcher func(*Response, error) bool, testCa
 	}
 }
 
+func TestNewStaticMiddleware_erroredStrategy_clearsError(t *testing.T) {
+	fallbackData := map[string]interface{}{
+		"fallback": "value",
+		"status":   "degraded",
+	}
+	endpoint := config.EndpointConfig{
+		ExtraConfig: config.ExtraConfig{
+			Namespace: map[string]interface{}{
+				staticKey: map[string]interface{}{
+					"data":     fallbackData,
+					"strategy": staticIfErroredStrategy,
+				},
+			},
+		},
+	}
+	mw := NewStaticMiddleware(logging.NoOp, &endpoint)
+
+	backendErr := errors.New("backend unavailable")
+
+	t.Run("error is cleared and fallback data is returned when backend fails", func(t *testing.T) {
+		p := mw(func(_ context.Context, _ *Request) (*Response, error) {
+			return nil, backendErr
+		})
+		resp, err := p(context.Background(), &Request{})
+		if err != nil {
+			t.Fatalf("expected error to be cleared by errored strategy, got: %s", err)
+		}
+		if resp == nil {
+			t.Fatal("expected a non-nil response with fallback data")
+		}
+		if resp.Data["fallback"] != "value" {
+			t.Errorf("expected fallback data 'value', got: %v", resp.Data["fallback"])
+		}
+		if resp.Data["status"] != "degraded" {
+			t.Errorf("expected fallback data 'degraded', got: %v", resp.Data["status"])
+		}
+	})
+
+	t.Run("error is cleared when backend returns partial response with error", func(t *testing.T) {
+		p := mw(func(_ context.Context, _ *Request) (*Response, error) {
+			return &Response{
+				Data: map[string]interface{}{"original": "data"},
+			}, backendErr
+		})
+		resp, err := p(context.Background(), &Request{})
+		if err != nil {
+			t.Fatalf("expected error to be cleared by errored strategy, got: %s", err)
+		}
+		if resp == nil {
+			t.Fatal("expected a non-nil response")
+		}
+		// fallback data should be merged on top of existing data
+		if resp.Data["fallback"] != "value" {
+			t.Errorf("expected fallback data 'value', got: %v", resp.Data["fallback"])
+		}
+		if resp.Data["original"] != "data" {
+			t.Errorf("expected original data to be preserved, got: %v", resp.Data["original"])
+		}
+	})
+
+	t.Run("no fallback when backend succeeds", func(t *testing.T) {
+		p := mw(func(_ context.Context, _ *Request) (*Response, error) {
+			return &Response{
+				Data:      map[string]interface{}{"real": "data"},
+				IsComplete: true,
+			}, nil
+		})
+		resp, err := p(context.Background(), &Request{})
+		if err != nil {
+			t.Fatalf("unexpected error: %s", err)
+		}
+		if resp == nil {
+			t.Fatal("expected a non-nil response")
+		}
+		if _, hasFallback := resp.Data["fallback"]; hasFallback {
+			t.Error("fallback data should NOT be injected when backend succeeds")
+		}
+		if resp.Data["real"] != "data" {
+			t.Errorf("expected original data, got: %v", resp.Data["real"])
+		}
+	})
+}
+
+func TestNewStaticMiddleware_incompleteStrategy_preservesError(t *testing.T) {
+	endpoint := config.EndpointConfig{
+		ExtraConfig: config.ExtraConfig{
+			Namespace: map[string]interface{}{
+				staticKey: map[string]interface{}{
+					"data":     map[string]interface{}{"fallback": "value"},
+					"strategy": staticIfIncompleteStrategy,
+				},
+			},
+		},
+	}
+	mw := NewStaticMiddleware(logging.NoOp, &endpoint)
+
+	backendErr := errors.New("backend unavailable")
+	p := mw(func(_ context.Context, _ *Request) (*Response, error) {
+		return nil, backendErr
+	})
+	resp, err := p(context.Background(), &Request{})
+	if err != backendErr {
+		t.Errorf("incomplete strategy should NOT clear errors, got: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("expected a non-nil response with fallback data")
+	}
+	if resp.Data["fallback"] != "value" {
+		t.Errorf("expected fallback data, got: %v", resp.Data["fallback"])
+	}
+}
+
 func Test_getStaticMiddlewareCfg_ko(t *testing.T) {
 	for i, cfg := range []config.ExtraConfig{
 		{"a": 42},

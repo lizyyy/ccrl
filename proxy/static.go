@@ -50,6 +50,9 @@ func NewStaticMiddleware(logger logging.Logger, endpointConfig *config.EndpointC
 				result.Data[k] = v
 			}
 
+			if cfg.ClearError {
+				return result, nil
+			}
 			return result, err
 		}
 	}
@@ -66,9 +69,10 @@ const (
 )
 
 type staticConfig struct {
-	Data     map[string]interface{}
-	Strategy string
-	Match    func(*Response, error) bool
+	Data       map[string]interface{}
+	Strategy   string
+	Match      func(*Response, error) bool
+	ClearError bool
 }
 
 func getStaticMiddlewareCfg(extra config.ExtraConfig) (staticConfig, bool) {
@@ -109,6 +113,7 @@ func getStaticMiddlewareCfg(extra config.ExtraConfig) (staticConfig, bool) {
 		cfg.Match = staticIfSuccessMatch
 	case staticIfErroredStrategy:
 		cfg.Match = staticIfErroredMatch
+		cfg.ClearError = true
 	case staticIfCompleteStrategy:
 		cfg.Match = staticIfCompleteMatch
 	case staticIfIncompleteStrategy:
