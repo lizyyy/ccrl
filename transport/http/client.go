@@ -93,6 +93,7 @@ func (c Client) Endpoint() endpoint.Endpoint {
 
 		var (
 			resp *http.Response
+			req  *http.Request
 			err  error
 		)
 		if c.finalizer != nil {
@@ -101,13 +102,17 @@ func (c Client) Endpoint() endpoint.Endpoint {
 					ctx = context.WithValue(ctx, ContextKeyResponseHeaders, resp.Header)
 					ctx = context.WithValue(ctx, ContextKeyResponseSize, resp.ContentLength)
 				}
+				if req != nil {
+					ctx = context.WithValue(ctx, ContextKeyRequestMethod, req.Method)
+					ctx = context.WithValue(ctx, ContextKeyRequestURL, req.URL.String())
+				}
 				for _, f := range c.finalizer {
 					f(ctx, err)
 				}
 			}()
 		}
 
-		req, err := c.req(ctx, request)
+		req, err = c.req(ctx, request)
 		if err != nil {
 			cancel()
 			return nil, err
@@ -211,7 +216,7 @@ func makeCreateRequestFunc(method string, target *url.URL, enc EncodeRequestFunc
 		}
 
 		if err = enc(ctx, req, request); err != nil {
-			return nil, err
+			return req, err
 		}
 
 		return req, nil

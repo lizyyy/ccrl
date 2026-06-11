@@ -200,6 +200,219 @@ func TestClientFinalizer(t *testing.T) {
 	}
 }
 
+func TestClientFinalizerEncodeError(t *testing.T) {
+	// When the EncodeRequestFunc fails, the finalizer should still receive
+	// the request method and URL for diagnostic logging.
+	var (
+		targetURL = &url.URL{Scheme: "https", Host: "example.com", Path: "/encode-fail"}
+		encErr    = fmt.Errorf("encode boom")
+		encode    = func(context.Context, *http.Request, interface{}) error { return encErr }
+		decode    = func(context.Context, *http.Response) (interface{}, error) { return nil, nil }
+		done      = make(chan struct{})
+	)
+
+	client := httptransport.NewClient(
+		"POST",
+		targetURL,
+		encode,
+		decode,
+		httptransport.ClientFinalizer(func(ctx context.Context, err error) {
+			defer close(done)
+
+			if err == nil {
+				t.Error("expected non-nil error in finalizer")
+			}
+
+			method, _ := ctx.Value(httptransport.ContextKeyRequestMethod).(string)
+			if want := "POST"; method != want {
+				t.Errorf("request method: want %q, have %q", want, method)
+			}
+
+			reqURL, _ := ctx.Value(httptransport.ContextKeyRequestURL).(string)
+			if want := targetURL.String(); reqURL != want {
+				t.Errorf("request URL: want %q, have %q", want, reqURL)
+			}
+		}),
+	)
+
+	_, err := client.Endpoint()(context.Background(), struct{}{})
+	if err == nil {
+		t.Fatal("expected error from endpoint")
+	}
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting for finalizer")
+	}
+}
+
+func TestClientFinalizerHTTPDoError(t *testing.T) {
+	// When the HTTP client Do fails, the finalizer should receive
+	// the request method and URL for diagnostic logging.
+	var (
+		targetURL = &url.URL{Scheme: "https", Host: "example.com", Path: "/do-fail"}
+		doErr     = fmt.Errorf("do boom")
+		encode    = func(context.Context, *http.Request, interface{}) error { return nil }
+		decode    = func(context.Context, *http.Response) (interface{}, error) { return nil, nil }
+		done      = make(chan struct{})
+	)
+
+	client := httptransport.NewClient(
+		"GET",
+		targetURL,
+		encode,
+		decode,
+		httptransport.SetClient(httpClientFunc(func(*http.Request) (*http.Response, error) {
+			return nil, doErr
+		})),
+		httptransport.ClientFinalizer(func(ctx context.Context, err error) {
+			defer close(done)
+
+			if err == nil {
+				t.Error("expected non-nil error in finalizer")
+			}
+
+			method, _ := ctx.Value(httptransport.ContextKeyRequestMethod).(string)
+			if want := "GET"; method != want {
+				t.Errorf("request method: want %q, have %q", want, method)
+			}
+
+			reqURL, _ := ctx.Value(httptransport.ContextKeyRequestURL).(string)
+			if want := targetURL.String(); reqURL != want {
+				t.Errorf("request URL: want %q, have %q", want, reqURL)
+			}
+
+			// No response was received, so response keys must be absent.
+			if ctx.Value(httptransport.ContextKeyResponseHeaders) != nil {
+				t.Error("expected no response headers in context")
+			}
+		}),
+	)
+
+	_, err := client.Endpoint()(context.Background(), struct{}{})
+	if err == nil {
+		t.Fatal("expected error from endpoint")
+	}
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting for finalizer")
+	}
+}
+
+func TestClientFinalizerDecodeError(t *testing.T) {
+	// When the DecodeResponseFunc fails, the finalizer should receive
+	// both request info (method, URL) and response info (headers, size).
+	var (
+		headerKey    = "X-Resp-Key"
+		headerVal    = "resp-value"
+		responseBody = "some body\n"
+		decErr       = fmt.Errorf("decode boom")
+		encode       = func(context.Context, *http.Request, interface{}) error { return nil }
+		decode       = func(context.Context, *http.Response) (interface{}, error) { return nil, decErr }
+		done         = make(chan struct{})
+	)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(headerKey, headerVal)
+		w.Write([]byte(responseBody))
+	}))
+	defer server.Close()
+
+	serverURL := mustParse(server.URL)
+
+	client := httptransport.NewClient(
+		"GET",
+		serverURL,
+		encode,
+		decode,
+		httptransport.ClientFinalizer(func(ctx context.Context, err error) {
+			defer close(done)
+
+			if err == nil {
+				t.Error("expected non-nil error in finalizer")
+			}
+
+			// Request context should be available.
+			method, _ := ctx.Value(httptransport.ContextKeyRequestMethod).(string)
+			if want := "GET"; method != want {
+				t.Errorf("request method: want %q, have %q", want, method)
+			}
+
+			reqURL, _ := ctx.Value(httptransport.ContextKeyRequestURL).(string)
+			if want := serverURL.String(); reqURL != want {
+				t.Errorf("request URL: want %q, have %q", want, reqURL)
+			}
+
+			// Response context should also be available since the HTTP call succeeded.
+			respHeaders, _ := ctx.Value(httptransport.ContextKeyResponseHeaders).(http.Header)
+			if respHeaders == nil {
+				t.Fatal("expected response headers in context")
+			}
+			if want, have := headerVal, respHeaders.Get(headerKey); want != have {
+				t.Errorf("response header %s: want %q, have %q", headerKey, want, have)
+			}
+		}),
+	)
+
+	_, err := client.Endpoint()(context.Background(), struct{}{})
+	if err == nil {
+		t.Fatal("expected error from endpoint")
+	}
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting for finalizer")
+	}
+}
+
+func TestClientFinalizerRequestCreationError(t *testing.T) {
+	// When http.NewRequest itself fails (e.g. invalid method), the finalizer
+	// should still be called with the error. Request context keys will be absent
+	// because no *http.Request was ever constructed.
+	var (
+		decode = func(context.Context, *http.Response) (interface{}, error) { return nil, nil }
+		done   = make(chan struct{})
+	)
+
+	client := httptransport.NewClient(
+		// An invalid HTTP method triggers an error from http.NewRequest.
+		"BAD METHOD",
+		&url.URL{Scheme: "https", Host: "example.com"},
+		func(context.Context, *http.Request, interface{}) error { return nil },
+		decode,
+		httptransport.ClientFinalizer(func(ctx context.Context, err error) {
+			defer close(done)
+
+			if err == nil {
+				t.Error("expected non-nil error in finalizer")
+			}
+
+			// No request was created, so request keys must be absent.
+			if ctx.Value(httptransport.ContextKeyRequestMethod) != nil {
+				t.Error("expected no request method in context")
+			}
+			if ctx.Value(httptransport.ContextKeyRequestURL) != nil {
+				t.Error("expected no request URL in context")
+			}
+		}),
+	)
+
+	_, err := client.Endpoint()(context.Background(), struct{}{})
+	if err == nil {
+		t.Fatal("expected error from endpoint")
+	}
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("timeout waiting for finalizer")
+	}
+}
+
 func TestEncodeJSONRequest(t *testing.T) {
 	var header http.Header
 	var body string
