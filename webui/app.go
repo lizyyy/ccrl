@@ -145,6 +145,29 @@ func (a *App) Start(pool *state.AgentPool) func(c *fiber.Ctx) error {
 	}
 }
 
+// PreflightAgentConfig validates an agent configuration without any side effects.
+// It does not write pool.json, start/restart agents, or acquire the pool lock.
+func (a *App) PreflightAgentConfig() func(c *fiber.Ctx) error {
+	return func(c *fiber.Ctx) error {
+		config := state.AgentConfig{}
+		if err := c.BodyParser(&config); err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+				"valid":  false,
+				"errors": []state.FieldError{{Field: "_body", Message: err.Error()}},
+			})
+		}
+
+		errs := state.ValidateAgentConfig(&config)
+		if errs == nil {
+			errs = []state.FieldError{}
+		}
+		return c.JSON(fiber.Map{
+			"valid":  len(errs) == 0,
+			"errors": errs,
+		})
+	}
+}
+
 func (a *App) Create(pool *state.AgentPool) func(c *fiber.Ctx) error {
 	return func(c *fiber.Ctx) error {
 		config := state.AgentConfig{}

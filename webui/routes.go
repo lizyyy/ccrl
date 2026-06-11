@@ -68,6 +68,7 @@ func (app *App) registerRoutes(pool *state.AgentPool, webapp *fiber.App) {
 	webapp.Get("/api/notify/:name", app.Notify(pool))
 
 	webapp.Post("/api/agent/create", app.Create(pool))
+	webapp.Post("/api/agent/validate", app.PreflightAgentConfig())
 	webapp.Delete("/api/agent/:name", app.Delete(pool))
 	webapp.Put("/api/agent/:name/pause", app.Pause(pool))
 	webapp.Put("/api/agent/:name/start", app.Start(pool))

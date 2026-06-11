@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mudler/LocalAGI/core/agent"
 	"github.com/mudler/LocalAGI/core/types"
@@ -748,4 +749,134 @@ func (a *AgentConfig) MarshalJSON() ([]byte, error) {
 	}
 
 	return json.Marshal(aux)
+}
+
+// FieldError describes a single validation error tied to a specific config field.
+type FieldError struct {
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
+
+// ValidateAgentConfig performs read-only, field-level validation on an AgentConfig.
+// It does not touch pool.json, start/restart agents, or acquire the pool lock.
+// It is designed to be called from a preflight HTTP endpoint so the frontend
+// can surface errors before committing.
+func ValidateAgentConfig(c *AgentConfig) []FieldError {
+	var errs []FieldError
+
+	// --- Basic Info ---
+	if c.Name == "" {
+		errs = append(errs, FieldError{Field: "name", Message: "name is required"})
+	} else {
+		if strings.ContainsAny(c.Name, "/ ") {
+			errs = append(errs, FieldError{Field: "name", Message: "name must not contain '/' or spaces"})
+		}
+	}
+
+	// --- Model settings ---
+	if c.APIURL != "" {
+		if !strings.HasPrefix(c.APIURL, "http://") && !strings.HasPrefix(c.APIURL, "https://") {
+			errs = append(errs, FieldError{Field: "api_url", Message: "api_url must start with http:// or https://"})
+		}
+	}
+
+	// --- Numeric bounds ---
+	if c.ParallelJobs < 0 {
+		errs = append(errs, FieldError{Field: "parallel_jobs", Message: "parallel_jobs must be >= 0"})
+	}
+	if c.MaxEvaluationLoops < 0 {
+		errs = append(errs, FieldError{Field: "max_evaluation_loops", Message: "max_evaluation_loops must be >= 0"})
+	}
+	if c.MaxAttempts < 0 {
+		errs = append(errs, FieldError{Field: "max_attempts", Message: "max_attempts must be >= 0"})
+	}
+	if c.LoopDetection < 0 {
+		errs = append(errs, FieldError{Field: "loop_detection", Message: "loop_detection must be >= 0"})
+	}
+	if c.KnowledgeBaseResults < 0 {
+		errs = append(errs, FieldError{Field: "kb_results", Message: "kb_results must be >= 0"})
+	}
+	if c.AutoCompactionThreshold < 0 {
+		errs = append(errs, FieldError{Field: "auto_compaction_threshold", Message: "auto_compaction_threshold must be >= 0"})
+	}
+
+	// --- Duration fields ---
+	validateDuration := func(field, value string) {
+		if value == "" {
+			return
+		}
+		if _, err := time.ParseDuration(value); err != nil {
+			errs = append(errs, FieldError{Field: field, Message: "invalid duration: " + err.Error()})
+		}
+	}
+	validateDuration("periodic_runs", c.PeriodicRuns)
+	validateDuration("scheduler_poll_interval", c.SchedulerPollInterval)
+	validateDuration("last_message_duration", c.LastMessageDuration)
+
+	// --- Enum fields ---
+	if c.KBCompactionInterval != "" {
+		switch c.KBCompactionInterval {
+		case "daily", "weekly", "monthly":
+			// ok
+		default:
+			errs = append(errs, FieldError{Field: "kb_compaction_interval", Message: "must be one of: daily, weekly, monthly"})
+		}
+	}
+
+	if c.ConversationStorageMode != "" {
+		switch c.ConversationStorageMode {
+		case "user_only", "user_and_assistant", "whole_conversation":
+			// ok
+		default:
+			errs = append(errs, FieldError{Field: "conversation_storage_mode", Message: "must be one of: user_only, user_and_assistant, whole_conversation"})
+		}
+	}
+
+	// --- MCP servers ---
+	for i, s := range c.MCPServers {
+		if s.URL == "" {
+			errs = append(errs, FieldError{
+				Field:   fmt.Sprintf("mcp_servers[%d].url", i),
+				Message: "url is required",
+			})
+		}
+	}
+
+	// --- MCP STDIO servers ---
+	for i, s := range c.MCPSTDIOServers {
+		if s.Cmd == "" {
+			errs = append(errs, FieldError{
+				Field:   fmt.Sprintf("mcp_stdio_servers[%d].cmd", i),
+				Message: "cmd is required",
+			})
+		}
+	}
+
+	// --- Sub-config JSON blobs ---
+	validateJSONConfig := func(field string, index int, raw string) {
+		if raw == "" {
+			return
+		}
+		var m map[string]interface{}
+		if err := json.Unmarshal([]byte(raw), &m); err != nil {
+			errs = append(errs, FieldError{
+				Field:   fmt.Sprintf("%s[%d].config", field, index),
+				Message: "invalid JSON: " + err.Error(),
+			})
+		}
+	}
+	for i, conn := range c.Connector {
+		validateJSONConfig("connectors", i, conn.Config)
+	}
+	for i, act := range c.Actions {
+		validateJSONConfig("actions", i, act.Config)
+	}
+	for i, dp := range c.DynamicPrompts {
+		validateJSONConfig("dynamic_prompts", i, dp.Config)
+	}
+	for i, f := range c.Filters {
+		validateJSONConfig("filters", i, f.Config)
+	}
+
+	return errs
 }
