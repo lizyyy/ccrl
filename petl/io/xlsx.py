@@ -8,6 +8,40 @@ from petl.util.base import Table, data
 from petl.io.sources import read_source_from_arg, write_source_from_arg
 
 
+def _select_sheet(wb, sheet):
+    """Resolve a worksheet from *wb* given a sheet selector.
+
+    *sheet* can be ``None`` (first sheet), an ``int`` (index into
+    ``wb.sheetnames``), or a ``str`` (exact, case-sensitive name).
+    """
+    if sheet is None:
+        return wb[wb.sheetnames[0]]
+    if isinstance(sheet, int):
+        return wb[wb.sheetnames[sheet]]
+    return wb[str(sheet)]
+
+
+def _iter_write_rows(tbl, write_header):
+    """Yield rows from *tbl* ready for writing to a worksheet.
+
+    When *write_header* is ``True`` the first row (header) is converted
+    to ``text_type`` so that non-string header objects are written as
+    their string representation.
+    """
+    if write_header:
+        it = iter(tbl)
+        try:
+            hdr = next(it)
+            flds = list(map(text_type, hdr))
+            rows = itertools.chain([flds], it)
+        except StopIteration:
+            rows = it
+    else:
+        rows = data(tbl)
+    for row in rows:
+        yield row
+
+
 def fromxlsx(filename, sheet=None, range_string=None, min_row=None,
              min_col=None, max_row=None, max_col=None, read_only=False,
              **kwargs):
@@ -63,12 +97,7 @@ class XLSXView(Table):
             wb = openpyxl.load_workbook(filename=source2,
                                         read_only=self.read_only,
                                         **self.kwargs)
-            if self.sheet is None:
-                ws = wb[wb.sheetnames[0]]
-            elif isinstance(self.sheet, int):
-                ws = wb[wb.sheetnames[self.sheet]]
-            else:
-                ws = wb[str(self.sheet)]
+            ws = _select_sheet(wb, self.sheet)
             if self.range_string is not None:
                 rows = ws[self.range_string]
             else:
@@ -111,17 +140,7 @@ def toxlsx(tbl, filename, sheet=None, write_header=True, mode="replace"):
     """
     wb = _load_or_create_workbook(filename, mode, sheet)
     ws = _insert_sheet_on_workbook(mode, sheet, wb)
-    if write_header:
-        it = iter(tbl)
-        try:
-            hdr = next(it)
-            flds = list(map(text_type, hdr))
-            rows = itertools.chain([flds], it)
-        except StopIteration:
-            rows = it
-    else:
-        rows = data(tbl)
-    for row in rows:
+    for row in _iter_write_rows(tbl, write_header):
         ws.append(row)
     target = write_source_from_arg(filename)
     with target.open('wb') as target2:
@@ -129,14 +148,29 @@ def toxlsx(tbl, filename, sheet=None, write_header=True, mode="replace"):
 
 
 def _load_or_create_workbook(filename, mode, sheet):
+    """Open an existing workbook or create a fresh one.
+
+    A fresh workbook is created when:
+      - *mode* is ``"overwrite"`` (the whole file is replaced), or
+      - *mode* is ``"replace"`` and *sheet* is ``None`` (no named sheet
+        to preserve, so the entire file is replaced).
+
+    Otherwise the existing file is loaded.  If the file does not exist
+    (or is not a valid workbook) a fresh one is created as a fallback.
+    """
     if PY3:
         FileNotFound = FileNotFoundError
     else:
         FileNotFound = IOError
 
     import openpyxl
+
+    needs_existing_file = (
+        mode == "add"
+        or (mode == "replace" and sheet is not None)
+    )
     wb = None
-    if not (mode == "overwrite" or (mode == "replace" and sheet is None)):
+    if needs_existing_file:
         try:
             source = read_source_from_arg(filename)
             with source.open('rb') as source2:
@@ -149,22 +183,42 @@ def _load_or_create_workbook(filename, mode, sheet):
 
 
 def _insert_sheet_on_workbook(mode, sheet, wb):
+    """Obtain the target worksheet for writing.
+
+    ``mode="replace"``
+        If a sheet named *sheet* exists, clear all its rows; otherwise
+        create a new sheet.  *sheet* may be ``None`` (a fresh write-only
+        workbook was created and its default sheet is returned as-is).
+
+    ``mode="add"``
+        Create a new sheet.  Raises ``ValueError`` when *sheet* is not
+        ``None`` and a sheet with that exact name already exists
+        (openpyxl silently appends a numeric suffix in that case).
+
+    ``mode="overwrite"``
+        Create a new sheet on a freshly-created workbook — name
+        collisions are impossible.
+    """
     if mode == "replace":
+        if sheet is None:
+            # Fresh write-only workbook (no sheets yet) — create one.
+            return wb.create_sheet(title=None)
         try:
             ws = wb[str(sheet)]
             ws.delete_rows(1, ws.max_row)
         except KeyError:
             ws = wb.create_sheet(title=sheet)
+        return ws
     elif mode == "add":
         ws = wb.create_sheet(title=sheet)
-        # it creates a sheet named "foo1" if "foo" exists.
+        # openpyxl auto-renames if the name collides (e.g. "foo" -> "foo1").
         if sheet is not None and ws.title != sheet:
             raise ValueError("Sheet %s already exists in file" % sheet)
+        return ws
     elif mode == "overwrite":
-        ws = wb.create_sheet(title=sheet)
+        return wb.create_sheet(title=sheet)
     else:
         raise ValueError("Unknown mode '%s'" % mode)
-    return ws
 
 
 Table.toxlsx = toxlsx
@@ -179,23 +233,8 @@ def appendxlsx(tbl, filename, sheet=None, write_header=False):
     source = read_source_from_arg(filename)
     with source.open('rb') as source2:
         wb = openpyxl.load_workbook(filename=source2, read_only=False)
-        if sheet is None:
-            ws = wb[wb.sheetnames[0]]
-        elif isinstance(sheet, int):
-            ws = wb[wb.sheetnames[sheet]]
-        else:
-            ws = wb[str(sheet)]
-        if write_header:
-            it = iter(tbl)
-            try:
-                hdr = next(it)
-                flds = list(map(text_type, hdr))
-                rows = itertools.chain([flds], it)
-            except StopIteration:
-                rows = it
-        else:
-            rows = data(tbl)
-        for row in rows:
+        ws = _select_sheet(wb, sheet)
+        for row in _iter_write_rows(tbl, write_header):
             ws.append(row)
         target = write_source_from_arg(filename)
         with target.open('wb') as target2:

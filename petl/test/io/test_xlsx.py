@@ -16,8 +16,17 @@ openpyxl = pytest.importorskip("openpyxl")
 
 @pytest.fixture()
 def xlsx_test_filename():
-    pkg_resources = pytest.importorskip("pkg_resources") # conda is missing pkg_resources
-    return pkg_resources.resource_filename('petl', 'test/resources/test.xlsx')
+    try:
+        # pkg_resources removed in Python 3.12+
+        import importlib.resources
+        path = str(importlib.resources.files('petl')
+                   .joinpath('test/resources/test.xlsx'))
+    except (ImportError, AttributeError):
+        pkg_resources = pytest.importorskip("pkg_resources")
+        path = pkg_resources.resource_filename('petl', 'test/resources/test.xlsx')
+    import os
+    assert os.path.exists(path), "test fixture %s not found" % path
+    return path
 
 
 @pytest.fixture(scope="module")
