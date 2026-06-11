@@ -123,7 +123,11 @@ public class DtHttpClient {
         entity.setContentEncoding(contentEncoding);
         httpPost.setEntity(entity);
         try (final CloseableHttpResponse response = httpClient.execute(httpPost)) {
-            LOG.debug("Get response: {}", response.getStatusLine().getStatusCode());
+            int statusCode = response.getStatusLine().getStatusCode();
+            LOG.debug("Get response: {}", statusCode);
+            if (statusCode < 200 || statusCode >= 300) {
+                throw new IOException("HTTP POST failed with status code: " + statusCode);
+            }
         }
     }
 

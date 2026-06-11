@@ -41,6 +41,8 @@ import java.util.HashMap;
 public class HttpOutputFormat extends AbstractDtRichOutputFormat<Tuple2<Boolean, Row>> {
     private static final Logger LOG = LoggerFactory.getLogger(HttpOutputFormat.class);
 
+    private static final long RETRY_WAIT_MILLISECONDS = 1000L;
+
     /**
      * Default connection timeout when connecting to the server socket (infinite).
      */
@@ -85,9 +87,27 @@ public class HttpOutputFormat extends AbstractDtRichOutputFormat<Tuple2<Boolean,
                 map.put(fields[i], row.getField(i));
             }
 
-            // post request
+            // post request with retry
             value = PluginUtil.objectToString(map);
-            DtHttpClient.post(httpTableInfo.getUrl(), value);
+            long maxRetries = httpTableInfo.getMaxNumRetries();
+            IOException lastException = null;
+            for (int attempt = 0; maxRetries == -1 || attempt <= maxRetries; attempt++) {
+                try {
+                    DtHttpClient.post(httpTableInfo.getUrl(), value);
+                    lastException = null;
+                    break;
+                } catch (IOException e) {
+                    lastException = e;
+                    if (maxRetries == -1 || attempt < maxRetries) {
+                        LOG.warn("HTTP POST attempt {} failed, retrying: {}", attempt + 1, e.getMessage());
+                        ThreadUtil.sleepMilliseconds(RETRY_WAIT_MILLISECONDS);
+                    }
+                }
+            }
+
+            if (lastException != null) {
+                throw lastException;
+            }
 
             // metrics
             outRecords.inc();
