@@ -5,6 +5,7 @@ package proxy
 import (
 	"bytes"
 	"io"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -145,5 +146,66 @@ func TestCloneRequest(t *testing.T) {
 
 	if !bytes.Equal(cb, rb) || body != string(rb) {
 		t.Errorf("unexpected bodies. original: %s, returned: %s", string(rb), string(cb))
+	}
+}
+
+// TestCloneRequest_QueryNotShared proves that deep-cloning a request (as the
+// merge middleware does for unsafe / sandboxed backends) gives every backend an
+// independent copy of the query strings, including the underlying value slices.
+// A downstream plugin that rewrites an allowed query value on one backend must
+// not be visible to the other backends nor to the original request. This covers
+// duplicate values under the same key, which is the case that used to bleed
+// across backends because the []string was shared by reference.
+func TestCloneRequest_QueryNotShared(t *testing.T) {
+	original := Request{
+		Method: "GET",
+		Query: url.Values{
+			"id":     {"1", "1"}, // duplicate values under the same key
+			"filter": {"active"},
+		},
+		Params:  map[string]string{},
+		Headers: map[string][]string{},
+	}
+
+	// two backends clone the same incoming request, like parallelMerge does
+	// when reqClone == CloneRequest.
+	backendA := CloneRequest(&original)
+	backendB := CloneRequest(&original)
+
+	// a downstream plugin on backend A rewrites an allowed query value
+	// (slice-element write) and mutates the query map (Set/Add).
+	backendA.Query["id"][0] = "A-modified"
+	backendA.Query.Set("filter", "A-only")
+	backendA.Query.Add("injected", "A")
+
+	// backend B must still observe the original, untouched values.
+	if got := backendB.Query["id"][0]; got != "1" {
+		t.Errorf("backend B id[0] polluted by backend A: got %q, want %q", got, "1")
+	}
+	if got := backendB.Query["id"][1]; got != "1" {
+		t.Errorf("backend B id[1] polluted by backend A: got %q, want %q", got, "1")
+	}
+	if got := backendB.Query.Get("filter"); got != "active" {
+		t.Errorf("backend B filter polluted by backend A: got %q, want %q", got, "active")
+	}
+	if _, ok := backendB.Query["injected"]; ok {
+		t.Error("backend B saw 'injected' key added by backend A")
+	}
+
+	// the original request held by the merge middleware must also be intact.
+	if got := original.Query["id"][0]; got != "1" {
+		t.Errorf("original id[0] polluted by backend A: got %q, want %q", got, "1")
+	}
+	if got := original.Query.Get("filter"); got != "active" {
+		t.Errorf("original filter polluted by backend A: got %q, want %q", got, "active")
+	}
+	if _, ok := original.Query["injected"]; ok {
+		t.Error("original saw 'injected' key added by backend A")
+	}
+
+	// sanity: backend A really did receive the modification, i.e. the clone is
+	// a usable, independent request and not a frozen copy.
+	if got := backendA.Query["id"][0]; got != "A-modified" {
+		t.Errorf("backend A modification lost: got %q, want %q", got, "A-modified")
 	}
 }

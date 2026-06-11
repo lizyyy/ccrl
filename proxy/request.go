@@ -73,6 +73,7 @@ func CloneRequest(r *Request) *Request {
 	clone := r.Clone()
 	clone.Headers = CloneRequestHeaders(r.Headers)
 	clone.Params = CloneRequestParams(r.Params)
+	clone.Query = CloneRequestQuery(r.Query)
 	if r.Body == nil {
 		return &clone
 	}
@@ -110,6 +111,20 @@ func CloneRequestParams(params map[string]string) map[string]string {
 	m := make(map[string]string, len(params))
 	for k, v := range params {
 		m[k] = v
+	}
+	return m
+}
+
+// CloneRequestQuery returns a deep copy of the received request query strings,
+// duplicating both the map and the underlying value slices, so write
+// modifications on the clone (or on the original) cannot leak across the
+// requests that share them (e.g. parallel/sandboxed backends).
+func CloneRequestQuery(query url.Values) url.Values {
+	m := make(url.Values, len(query))
+	for k, vs := range query {
+		tmp := make([]string, len(vs))
+		copy(tmp, vs)
+		m[k] = tmp
 	}
 	return m
 }
