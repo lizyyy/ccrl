@@ -227,16 +227,20 @@ func (r *RequestBody) ToChatCompletionMessages() []openai.ChatCompletionMessage 
 			if m.Content != nil && m.Content.IsItems() {
 				for _, c := range m.Content.GetItems() {
 					switch c.Type {
-					case "text":
+					case "text", "input_text":
 						content = append(content, openai.ChatMessagePart{
 							Type: "text",
 							Text: c.Text,
 						})
-					case "image":
+					case "image", "input_image":
 						oneImageWasFound = true
+						imgURL := &openai.ChatMessageImageURL{URL: c.ImageURL}
+						if c.Detail != "" {
+							imgURL.Detail = openai.ImageURLDetail(c.Detail)
+						}
 						content = append(content, openai.ChatMessagePart{
 							Type:     "image",
-							ImageURL: &openai.ChatMessageImageURL{URL: c.ImageURL},
+							ImageURL: imgURL,
 						})
 					}
 				}
@@ -420,11 +424,13 @@ type InputMessage struct {
 	Content Content `json:"content"`
 }
 
-// ContentItem represents an item in a content array
+// ContentItem represents an item in a content array.
+// Type may be "text"/"input_text" for text parts or "image"/"input_image" for image parts.
 type ContentItem struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
 	ImageURL string `json:"image_url,omitempty"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 // Tool represents a tool that can be called by the assistant

@@ -60,11 +60,13 @@ type InputMessage struct {
 	Content any    `json:"content"`
 }
 
-// ContentItem represents an item in a content array
+// ContentItem represents an item in a content array.
+// Type may be "text"/"input_text" for text parts or "image"/"input_image" for image parts.
 type ContentItem struct {
 	Type     string `json:"type"`
 	Text     string `json:"text,omitempty"`
 	ImageURL string `json:"image_url,omitempty"`
+	Detail   string `json:"detail,omitempty"`
 }
 
 // ResponseBody represents the response from the AI model
