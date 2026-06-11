@@ -2,7 +2,9 @@ package v1
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,10 +42,32 @@ func (h *SummariesHandler) RegisterRoutes(router chi.Router) {
 	})
 }
 
-// TODO: Support parameters: project, branches, timeout, writes_only
+// TODO: Support parameters: project, branches, writes_only
 // See https://wakatime.com/developers#summaries.
 // Timezone can be specified via an offset suffix (e.g. +02:00) in date strings.
 // Requires https://github.com/muety/wakapi/issues/108.
+
+// parseTimeout reads the "timeout" query parameter (integer, in seconds) from
+// the request and validates it against the supported heartbeat timeout range.
+// If the parameter is absent, (nil, nil, 0) is returned so that callers can
+// pass nil as the customTimeout to the summary service (user's default applies).
+// For invalid values it returns a non-nil error together with http.StatusBadRequest.
+func parseTimeout(r *http.Request) (*time.Duration, error, int) {
+	raw := r.URL.Query().Get("timeout")
+	if raw == "" {
+		return nil, nil, 0
+	}
+	val, err := strconv.Atoi(raw)
+	if err != nil {
+		return nil, errors.New(fmt.Sprintf("invalid 'timeout' parameter: %s", raw)), http.StatusBadRequest
+	}
+	dur := time.Duration(val) * time.Second
+	if dur < models.MinHeartbeatsTimeout || dur > models.MaxHeartbeatsTimeout {
+		return nil, errors.New(fmt.Sprintf("invalid 'timeout' parameter: %d seconds (must be between %d and %d)",
+			val, int(models.MinHeartbeatsTimeout.Seconds()), int(models.MaxHeartbeatsTimeout.Seconds()))), http.StatusBadRequest
+	}
+	return &dur, nil, 0
+}
 
 // @Summary Retrieve WakaTime-compatible summaries
 // @Description Mimics https://wakatime.com/developers#summaries.
@@ -54,6 +78,7 @@ func (h *SummariesHandler) RegisterRoutes(router chi.Router) {
 // @Param range query string false "Range interval identifier" Enums(today, yesterday, week, month, year, 7_days, last_7_days, 30_days, last_30_days, 6_months, last_6_months, 12_months, last_12_months, last_year, any, all_time)
 // @Param start query string false "Start date (e.g. '2021-02-07')"
 // @Param end query string false "End date (e.g. '2021-02-08')"
+// @Param timeout query int false "Heartbeat timeout in seconds (overrides user preference)"
 // @Param project query string false "Project to filter by"
 // @Param language query string false "Language to filter by"
 // @Param editor query string false "Editor to filter by"
@@ -62,6 +87,7 @@ func (h *SummariesHandler) RegisterRoutes(router chi.Router) {
 // @Param label query string false "Project label to filter by"
 // @Security ApiKeyAuth
 // @Success 200 {object} v1.SummariesViewModel
+// @Failure 400 {string} string "Bad Request"
 // @Router /compat/wakatime/v1/users/{user}/summaries [get]
 func (h *SummariesHandler) Get(w http.ResponseWriter, r *http.Request) {
 	user, err := routeutils.CheckEffectiveUser(w, r, h.userSrvc, "current")
@@ -83,6 +109,12 @@ func (h *SummariesHandler) Get(w http.ResponseWriter, r *http.Request) {
 func (h *SummariesHandler) loadUserSummaries(r *http.Request, user *models.User) ([]*models.Summary, error, int) {
 	params := r.URL.Query()
 	rangeParam, startParam, endParam, tzParam := params.Get("range"), params.Get("start"), params.Get("end"), params.Get("timezone")
+
+	// Parse optional timeout override (seconds)
+	customTimeout, err, status := parseTimeout(r)
+	if err != nil {
+		return nil, err, status
+	}
 
 	timezone := user.TZ()
 	startOfWeek := user.StartOfWeekDay()
@@ -141,7 +173,7 @@ func (h *SummariesHandler) loadUserSummaries(r *http.Request, user *models.User)
 	filters := helpers.ParseSummaryFilters(r)
 
 	for i, interval := range intervals {
-		summary, err := h.summarySrvc.Aliased(interval[0], interval[1], user, h.summarySrvc.Retrieve, filters, nil, end.After(time.Now()))
+		summary, err := h.summarySrvc.Aliased(interval[0], interval[1], user, h.summarySrvc.Retrieve, filters, customTimeout, end.After(time.Now()))
 		if err != nil {
 			return nil, err, http.StatusInternalServerError
 		}
