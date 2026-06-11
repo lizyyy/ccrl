@@ -1,0 +1,109 @@
+version: "3"
+
+dotenv: [".env", ".envrc"]
+
+tasks:
+  default:
+    silent: true
+    cmds:
+      - task --list
+
+  build:
+    desc: Build Web Server Binary
+    sources:
+      - ./**/*.go
+      - go.mod
+    generates:
+      - ./dist/chii.exe
+    cmds:
+      - go build -trimpath -o dist/chii.exe main.go
+    env:
+      CGO_ENABLED: "0"
+
+  lint:
+    silent: true
+    desc: Run 'golangci-lint'
+    cmds:
+      - golangci-lint --path-prefix  "{{ .TASKFILE_DIR }}" run --fix
+
+  test:
+    desc: Run mocked tests, need nothing.
+    cmds:
+      - go test -timeout 3s -tags test {{.CLI_ARGS}} ./...
+    env:
+      CGO_ENABLED: "0"
+
+  web:
+    desc: Run Web Server
+    cmds:
+      - task: build
+      - ./dist/chii.exe --config config.toml web
+
+  consumer:
+    desc: Run Kafka Consumer
+    cmds:
+      - go run main.go canal --config config.toml
+
+  openapi-test:
+    desc: Test OpenAPI Schema
+    cmds:
+      - yarn run test
+
+  openapi:
+    desc: Build OpenAPI Schema
+    cmds:
+      - yarn run build
+
+  bench:
+    desc: Run benchmark
+    cmds:
+      - go test -bench=. -benchmem ./pkg/wiki
+
+  test-db:
+    desc: Run mocked tests, and tests require mysql and redis. alias for `TEST_MYSQL=1 TEST_REDIS=1 task test`
+    cmds:
+      - go test -timeout 10s -tags test {{.CLI_ARGS}} ./...
+    env:
+      TEST_MYSQL: "1"
+      TEST_REDIS: "1"
+
+  test-all:
+    desc: Run all tests.
+    cmds:
+      - go test -timeout 10s -tags test ./...
+    env:
+      TEST_MYSQL: "1"
+      TEST_REDIS: "1"
+
+  mod:
+    desc: "go mod tidy"
+    cmds:
+      - go mod tidy
+
+  gen:
+    desc: Generate all generated GO files
+    cmds:
+      - task: gorm
+      - task: mock
+
+  mock:
+    desc: Generate Mocks.
+    cmds:
+      - rm ./internal/mocks/ -rf
+      - go run github.com/vektra/mockery/v3 --config ./.mockery.yaml
+
+  gorm:
+    desc: Run gorm-gen to generate go struct from mysql database.
+    generates:
+      - ./dal/query/gen.go
+    sources:
+      - ./cmd/gen/gorm/main.go
+      - go.mod
+    cmds:
+      - go run --tags gen ./cmd/gen/gorm/main.go
+
+  clean:
+    cmds:
+      - rm -rf ./dist/
+      - rm -rf .task
+      - rm -rf .bin
