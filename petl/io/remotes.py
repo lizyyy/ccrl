@@ -10,7 +10,18 @@ from petl.io.sources import register_reader, register_writer, get_reader, get_wr
 
 logger = logging.getLogger(__name__)
 
-# region RemoteSource
+# This module wires petl's I/O to two optional remote backends:
+#
+#   * ``fsspec``      -> :class:`RemoteSource` (many protocols: s3, gcs, ...)
+#   * ``smbprotocol`` -> :class:`SMBSource`   (smb:// network shares)
+#
+# Both are *optional* extras. The imports for ``fsspec`` and ``smbclient`` are
+# kept inside functions (never at module top level) so that a plain ``import
+# petl`` keeps working even when neither package is installed.
+
+# region fsspec remote source
+
+# -- opening files -----------------------------------------------------------
 
 
 class RemoteSource(object):
@@ -90,17 +101,21 @@ class RemoteSource(object):
             yield source
 
 
-# registering filesystems with packages installed
+# -- registering fsspec protocols --------------------------------------------
 
 
-def _register_filesystems(only_available=False):
-    """Register all known fsspec implementations as remote source."""
-    from fsspec.registry import known_implementations, registry
-    # https://filesystem-spec.readthedocs.io/en/latest/api.html#built-in-implementations
-    # https://filesystem-spec.readthedocs.io/en/latest/api.html#other-known-implementations
-    _register_filesystems_from(known_implementations, only_available)
-    # https://filesystem-spec.readthedocs.io/en/latest/api.html#fsspec.registry.register_implementation
-    _register_filesystems_from(registry, only_available)
+def _register_when_available(protocol, missing_deps, get_handler, register_handler):
+    """Register :class:`RemoteSource` for `protocol`, unless petl already has a
+    working fallback for a protocol whose fsspec dependency is missing.
+
+    When fsspec lacks the optional package for a protocol it still lists it but
+    flags it with an error. In that case we only take over the protocol if petl
+    has no handler of its own yet. This is what lets petl keep serving e.g.
+    ``http``/``https`` through :class:`~petl.io.sources.URLSource` (urllib) when
+    fsspec's ``requests``-based handler is unavailable.
+    """
+    if not missing_deps or get_handler(protocol) is None:
+        register_handler(protocol, RemoteSource)
 
 
 def _register_filesystems_from(fsspec_registry, only_available):
@@ -115,12 +130,18 @@ def _register_filesystems_from(fsspec_registry, only_available):
         # When missing a package for fsspec use the available source in petl
         # E.g: fsspec requires `requests` package installed for handling http and https
         # but petl has URLSource that can work with urlib
-        has_reader = get_reader(protocol)
-        if not missing_deps or has_reader is None:
-            register_reader(protocol, RemoteSource)
-        has_writer = get_writer(protocol)
-        if not missing_deps or has_writer is None:
-            register_writer(protocol, RemoteSource)
+        _register_when_available(protocol, missing_deps, get_reader, register_reader)
+        _register_when_available(protocol, missing_deps, get_writer, register_writer)
+
+
+def _register_filesystems(only_available=False):
+    """Register all known fsspec implementations as remote source."""
+    from fsspec.registry import known_implementations, registry
+    # https://filesystem-spec.readthedocs.io/en/latest/api.html#built-in-implementations
+    # https://filesystem-spec.readthedocs.io/en/latest/api.html#other-known-implementations
+    _register_filesystems_from(known_implementations, only_available)
+    # https://filesystem-spec.readthedocs.io/en/latest/api.html#fsspec.registry.register_implementation
+    _register_filesystems_from(registry, only_available)
 
 
 def _try_register_filesystems():
@@ -140,7 +161,9 @@ if PY3:
 
 # endregion
 
-# region SMBSource
+# region SMB remote source
+
+# -- opening files -----------------------------------------------------------
 
 
 class SMBSource(object):
@@ -197,6 +220,9 @@ class SMBSource(object):
             yield source
         finally:
             source.close()
+
+
+# -- low-level smbprotocol access & url parsing ------------------------------
 
 
 def _open_file_smbprotocol(url, mode="rb", **kwargs):
