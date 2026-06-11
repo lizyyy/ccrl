@@ -68,9 +68,9 @@ suite_footer() {
 print_test_case() {
   if [[ "$test_result_state" == ok && -z "$_system_out_log" && -z "$_buffer_log" ]]; then
     # pass and no output can be shortened
-    printf "    <testcase classname=\"%s\" name=\"%s\" time=\"%s\" />\n" "$(xml_escape "${class}")" "$(xml_escape "${name}")" "$(milliseconds_to_seconds "${test_exec_time}")"
+    printf "    <testcase classname=\"%s\" name=\"%s\" time=\"%s\" />\n" "$(xml_escape "${classname_prefix}${class}")" "$(xml_escape "${name}")" "$(milliseconds_to_seconds "${test_exec_time}")"
   else
-    printf "    <testcase classname=\"%s\" name=\"%s\" time=\"%s\">\n" "$(xml_escape "${class}")" "$(xml_escape "${name}")" "$(milliseconds_to_seconds "${test_exec_time}")"
+    printf "    <testcase classname=\"%s\" name=\"%s\" time=\"%s\">\n" "$(xml_escape "${classname_prefix}${class}")" "$(xml_escape "${name}")" "$(milliseconds_to_seconds "${test_exec_time}")"
     if [[ -n "$_system_out_log" ]]; then
       printf "        <system-out>%s</system-out>\n" "$(xml_escape "${_system_out_log}")"
     fi
@@ -257,7 +257,8 @@ main() {
         _suite_buffer="" \
         _system_out_log="" \
         test_result_state="" \
-        test_skip_message=""
+        test_skip_message="" \
+        classname_prefix=""
 
   local -i file_count=0 \
             file_failures=0 \
@@ -273,6 +274,10 @@ main() {
     --base-path)
       shift
       normalize_base_path BASE_PATH "$1"
+      ;;
+    --classname-prefix)
+      shift
+      classname_prefix="$1"
       ;;
     esac
     shift

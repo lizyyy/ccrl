@@ -200,3 +200,41 @@ TESTSUITES_REGEX="<testsuites time=\"$FLOAT_REGEX\">"
   [[ "${lines[3]}" == '    <testcase classname="setup_suite" '*'>' ]]
   [[ "${lines[5]}" == *'call-to-undefined-command'* ]]
 }
+
+@test "junit formatter: BATS_JUNIT_FORMATTER_CLASSNAME_PREFIX prefixes the classname but not the testsuite name" {
+  # shellcheck disable=SC2030,SC2031
+  REENTRANT_RUN_PRESERVE+=(BATS_JUNIT_FORMATTER_CLASSNAME_PREFIX)
+  BATS_JUNIT_FORMATTER_CLASSNAME_PREFIX='myproject.' reentrant_run bats --formatter junit "$FIXTURE_ROOT/skipped.bats"
+
+  [ "$status" -eq 0 ]
+  # the testsuite name must stay unprefixed for backwards compatibility ...
+  [[ "${lines[2]}" == '<testsuite name="skipped.bats"'* ]]
+  [[ "${lines[2]}" != *'myproject.'* ]]
+  # ... while the prefix is applied to the classname used for CI aggregation
+  [[ "${lines[3]}" == '    <testcase classname="myproject.skipped.bats" name="a skipped test" '* ]]
+  [[ "${lines[6]}" == '    <testcase classname="myproject.skipped.bats" name="a skipped test with a reason" '* ]]
+}
+
+@test "junit report formatter: BATS_JUNIT_FORMATTER_CLASSNAME_PREFIX prefixes classname in report.xml" {
+  # shellcheck disable=SC2030,SC2031
+  REENTRANT_RUN_PRESERVE+=(BATS_JUNIT_FORMATTER_CLASSNAME_PREFIX)
+  cd "$BATS_TEST_TMPDIR" # don't litter sources with output files
+  BATS_JUNIT_FORMATTER_CLASSNAME_PREFIX='myproject.' reentrant_run bats --report-formatter junit "$FIXTURE_ROOT/suite/"
+
+  [ -e "report.xml" ]
+  run cat "report.xml"
+
+  [[ "${lines[2]}" == *'<testsuite name="file1.bats"'* ]]
+  [[ "${lines[2]}" != *'myproject.'* ]]
+  [[ "${lines[3]}" == *'<testcase classname="myproject.file1.bats"'* ]]
+  [[ "${lines[5]}" == *'<testsuite name="file2.bats"'* ]]
+  [[ "${lines[6]}" == *'<testcase classname="myproject.file2.bats"'* ]]
+}
+
+@test "junit formatter: without BATS_JUNIT_FORMATTER_CLASSNAME_PREFIX the classname is unchanged" {
+  reentrant_run bats --formatter junit "$FIXTURE_ROOT/skipped.bats"
+
+  [ "$status" -eq 0 ]
+  [[ "${lines[2]}" == '<testsuite name="skipped.bats"'* ]]
+  [[ "${lines[3]}" == '    <testcase classname="skipped.bats" name="a skipped test" '* ]]
+}

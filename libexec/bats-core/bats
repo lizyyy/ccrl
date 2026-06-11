@@ -372,10 +372,16 @@ fi
 if [[ "$formatter" == "junit" ]]; then
   flags+=('-T')
   formatter_flags+=('--base-path' "${arguments[0]}")
+  if [[ -n "${BATS_JUNIT_FORMATTER_CLASSNAME_PREFIX:-}" ]]; then
+    formatter_flags+=('--classname-prefix' "$BATS_JUNIT_FORMATTER_CLASSNAME_PREFIX")
+  fi
 fi
 if [[ "$report_formatter" == "junit" ]]; then
   flags+=('-T')
   report_formatter_flags+=('--base-path' "${arguments[0]}")
+  if [[ -n "${BATS_JUNIT_FORMATTER_CLASSNAME_PREFIX:-}" ]]; then
+    report_formatter_flags+=('--classname-prefix' "$BATS_JUNIT_FORMATTER_CLASSNAME_PREFIX")
+  fi
 fi
 
 if [[ "$formatter" == "pretty" ]]; then
