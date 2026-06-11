@@ -180,6 +180,13 @@ func (a *Agent) SharedState() *types.AgentSharedState {
 	return a.sharedState
 }
 
+// Scheduler returns the agent's task scheduler, which manages reminders and
+// recurring/one-time tasks. Callers must not retain the returned pointer
+// beyond the agent's lifetime.
+func (a *Agent) Scheduler() *scheduler.Scheduler {
+	return a.taskScheduler
+}
+
 // SetStreamCallback sets (or replaces) the stream callback on a live agent.
 // This allows callers to wire streaming events after agent creation,
 func (a *Agent) SetStreamCallback(fn func(cogito.StreamEvent)) {

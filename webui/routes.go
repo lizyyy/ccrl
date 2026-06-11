@@ -189,6 +189,14 @@ func (app *App) registerRoutes(pool *state.AgentPool, webapp *fiber.App) {
 		return c.JSON(fiber.Map{"Name": name, "cleared": true})
 	})
 
+	// Scheduler / tasks API (per-agent scope)
+	webapp.Get("/api/agent/:name/tasks", app.ListTasks(pool))
+	webapp.Post("/api/agent/:name/tasks", app.CreateTask(pool))
+	webapp.Put("/api/agent/:name/tasks/:id/pause", app.PauseTask(pool))
+	webapp.Put("/api/agent/:name/tasks/:id/resume", app.ResumeTask(pool))
+	webapp.Delete("/api/agent/:name/tasks/:id", app.DeleteTask(pool))
+	webapp.Get("/api/agent/:name/tasks/:id/runs", app.GetTaskRuns(pool))
+
 	webapp.Post("/settings/import", app.ImportAgent(pool))
 	webapp.Get("/settings/export/:name", app.ExportAgent(pool))
 
