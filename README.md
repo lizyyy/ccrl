@@ -6,6 +6,8 @@ It is available as a plugin for [rbenv][] as the `rbenv install` command, or as 
 
 ## Installation
 
+This section covers how to install the **ruby-build** tool itself. (To install Ruby versions afterward, see [Usage](#usage) below.)
+
 ### Homebrew package manager
 ```sh
 brew install ruby-build
@@ -21,6 +23,8 @@ brew upgrade ruby-build
 git clone https://github.com/rbenv/ruby-build.git "$(rbenv root)"/plugins/ruby-build
 ```
 
+This installs ruby-build as an rbenv plugin, providing the `rbenv install` command (see [Usage](#usage) below).
+
 Upgrade with:
 ```sh
 git -C "$(rbenv root)"/plugins/ruby-build pull
@@ -34,9 +38,13 @@ tar -xzf ruby-build-*.tar.gz
 PREFIX=/usr/local ./ruby-build-*/install.sh
 ```
 
+To upgrade, download the latest tarball and re-run `install.sh` with the same `PREFIX`. This overwrites the previous installation in place.
+
 ## Usage
 
 ### Basic Usage
+
+After installing ruby-build (see [Installation](#installation)), use it to install Ruby versions. The `rbenv install` command below is **not** installing ruby-build — it is the command ruby-build provides for installing Ruby.
 
 ```sh
 # As a standalone program
