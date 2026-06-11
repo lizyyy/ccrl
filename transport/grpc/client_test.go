@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
 
+	grpctransport "github.com/go-kit/kit/transport/grpc"
 	test "github.com/go-kit/kit/transport/grpc/_grpc_test"
 	"github.com/go-kit/kit/transport/grpc/_grpc_test/pb"
 )
@@ -15,6 +17,78 @@ import (
 const (
 	hostPort string = "localhost:8002"
 )
+
+func TestNewClientNilReply(t *testing.T) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatal("expected NewClient to panic when grpcReply is nil, but it did not")
+		}
+		msg, ok := r.(string)
+		if !ok {
+			t.Fatalf("expected string panic message, got %T: %v", r, r)
+		}
+		if want := "grpcReply must not be nil"; !strings.Contains(msg, want) {
+			t.Fatalf("panic message should contain %q, got %q", want, msg)
+		}
+	}()
+
+	grpctransport.NewClient(
+		nil, "svc", "method",
+		func(ctx context.Context, req interface{}) (interface{}, error) { return nil, nil },
+		func(ctx context.Context, rep interface{}) (interface{}, error) { return nil, nil },
+		nil, // nil grpcReply
+	)
+}
+
+func TestNewClientTypedNilPointerReply(t *testing.T) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatal("expected NewClient to panic when grpcReply is a typed nil pointer, but it did not")
+		}
+		msg, ok := r.(string)
+		if !ok {
+			t.Fatalf("expected string panic message, got %T: %v", r, r)
+		}
+		if want := "grpcReply must not be a nil pointer"; !strings.Contains(msg, want) {
+			t.Fatalf("panic message should contain %q, got %q", want, msg)
+		}
+	}()
+
+	grpctransport.NewClient(
+		nil, "svc", "method",
+		func(ctx context.Context, req interface{}) (interface{}, error) { return nil, nil },
+		func(ctx context.Context, rep interface{}) (interface{}, error) { return nil, nil },
+		(*pb.TestResponse)(nil), // typed nil pointer
+	)
+}
+
+func TestNewClientValidReplyStruct(t *testing.T) {
+	// Verify that a zero-value struct reply template is accepted.
+	c := grpctransport.NewClient(
+		nil, "svc", "method",
+		func(ctx context.Context, req interface{}) (interface{}, error) { return nil, nil },
+		func(ctx context.Context, rep interface{}) (interface{}, error) { return nil, nil },
+		pb.TestResponse{},
+	)
+	if c == nil {
+		t.Fatal("expected non-nil Client")
+	}
+}
+
+func TestNewClientValidReplyPointer(t *testing.T) {
+	// Verify that a non-nil pointer to a zero-value struct is still accepted.
+	c := grpctransport.NewClient(
+		nil, "svc", "method",
+		func(ctx context.Context, req interface{}) (interface{}, error) { return nil, nil },
+		func(ctx context.Context, rep interface{}) (interface{}, error) { return nil, nil },
+		&pb.TestResponse{},
+	)
+	if c == nil {
+		t.Fatal("expected non-nil Client")
+	}
+}
 
 func TestGRPCClient(t *testing.T) {
 	var (

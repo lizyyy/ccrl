@@ -37,6 +37,18 @@ func NewClient(
 	grpcReply interface{},
 	options ...ClientOption,
 ) *Client {
+	// Validate grpcReply early to avoid a cryptic reflect panic later.
+	// We must handle both untyped nil and typed nil pointers (e.g.
+	// (*pb.SomeReply)(nil)), which are non-nil interface values whose
+	// underlying pointer is nil.
+	if grpcReply == nil {
+		panic("grpc.NewClient: grpcReply must not be nil; pass a zero-value struct such as pb.SomeReply{} or &pb.SomeReply{}")
+	}
+	replyValue := reflect.ValueOf(grpcReply)
+	if replyValue.Kind() == reflect.Ptr && replyValue.IsNil() {
+		panic("grpc.NewClient: grpcReply must not be a nil pointer; pass a non-nil pointer such as &pb.SomeReply{} or a zero-value struct such as pb.SomeReply{}")
+	}
+
 	c := &Client{
 		client: cc,
 		method: fmt.Sprintf("/%s/%s", serviceName, method),
@@ -47,9 +59,7 @@ func NewClient(
 		// use structs directly, while existing consumers will not break if they
 		// remain to use pointers to structs.
 		grpcReply: reflect.TypeOf(
-			reflect.Indirect(
-				reflect.ValueOf(grpcReply),
-			).Interface(),
+			reflect.Indirect(replyValue).Interface(),
 		),
 		before: []ClientRequestFunc{},
 		after:  []ClientResponseFunc{},
