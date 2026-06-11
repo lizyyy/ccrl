@@ -51,6 +51,19 @@ $ rbenv install 3.4.9  # installs Ruby 3.4.9 to ~/.rbenv/versions/3.4.9
 $ rbenv install 3      # installs latest Ruby 3.x
 ```
 
+#### Re-installing an existing version
+
+If the target Ruby version is already installed, `rbenv install` behaves as follows:
+
+| Scenario | Behavior |
+|---|---|
+| Interactive terminal (no flags) | Prompts `continue with installation? (y/N)`. Answer **y** to overwrite; anything else aborts. |
+| Non-interactive (CI, cron, piped stdin) | Exits with status **1** and prints: `rbenv: must use '--force' or '--skip-existing' in non-interactive mode` |
+| `--force` (`-f`) | Proceeds immediately, **overwriting** the existing installation. |
+| `--skip-existing` (`-s`) | Exits with status **0** without rebuilding — ideal for idempotent CI/CD pipelines. |
+
+**CI tip:** always pass `--skip-existing` (or `--force` if you need a rebuild) in non-interactive environments to avoid the prompt-related failure.
+
 > [!WARNING]
 > ruby-build mostly does not verify that system dependencies are present before downloading and attempting to compile Ruby from source. Please ensure that [all requisite libraries][build-env] such as build tools and development headers are already present on your system.
 

@@ -9,8 +9,19 @@
 #
 #   -l, --list           List latest stable versions for each Ruby
 #   -L, --list-all       List all local versions, including outdated ones
-#   -f, --force          Allow overwriting an existing installed version
-#   -s, --skip-existing  Avoid overwriting an existing installed version
+#   -f, --force          Overwrite an existing installed version.
+#                        Use this when you want to rebuild or reinstall a
+#                        Ruby version that is already present on disk.
+#   -s, --skip-existing  Skip installation if the version is already present.
+#                        Exits successfully (0) without rebuilding, which is
+#                        useful for idempotent provisioning scripts.
+#
+#   Behavior when the target version already exists and neither flag is given:
+#     - Interactive terminal: prompts "continue with installation? (y/N)".
+#       Answering "y" proceeds (equivalent to --force); anything else aborts.
+#     - Non-interactive (CI, piped input, cron, etc.): exits with status 1
+#       because there is no TTY to read a reply. Add --force or --skip-existing
+#       to avoid this failure.
 #
 #   ruby-build options:
 #
