@@ -102,7 +102,14 @@ func (wf *Workflow) process(handler WfFunc2, data []byte) (res []byte, err error
 
 	status := reply.Transaction.Status
 	if status == dtmcli.StatusSucceed {
-		return base64.StdEncoding.DecodeString(reply.Transaction.Result)
+		if reply.Transaction.Result == "" {
+			return nil, nil
+		}
+		res, err2 := base64.StdEncoding.DecodeString(reply.Transaction.Result)
+		if err2 != nil {
+			return nil, fmt.Errorf("workflow %s: corrupted result in store: %w", wf.Gid, err2)
+		}
+		return res, nil
 	} else if status == dtmcli.StatusFailed {
 		return nil, dtmcli.ErrorMessage2Error(reply.Transaction.RollbackReason, dtmcli.ErrFailure)
 	}
