@@ -526,3 +526,147 @@ def test_decorate_on_request_disabled(util):
 
     assert result.status_code == 200
     assert result.text == ''
+
+
+# ---------------------------------------------------------------------------
+# Regression tests: on_request fallback for suffixed routes
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def resources_with_on_request_fallback(monkeypatch):
+    monkeypatch.setattr(falcon.hooks, 'decorate_on_request', True)
+
+    class namespace:
+        @falcon.after(Smartness())
+        class SuffixedFallbackResource:
+            """Has on_request (unsuffixed) + on_get_item (suffixed).
+
+            When the route uses suffix='item', POST should fall back to the
+            unsuffixed on_request.
+            """
+
+            def on_request(self, req, resp, **kwargs):
+                resp.text = 'fallback'
+
+            def on_get_item(self, req, resp, id):
+                resp.text = f'item {id}'
+
+        @falcon.after(Smartness())
+        class SuffixedFallbackResourceAsync:
+            async def on_request(self, req, resp, **kwargs):
+                resp.text = 'fallback'
+
+            async def on_get_item(self, req, resp, id):
+                resp.text = f'item {id}'
+
+        @falcon.after(Smartness())
+        class ExplicitAndFallbackResource:
+            """Has on_get + on_request (both unsuffixed).
+
+            GET should go to on_get; other methods to on_request.
+            """
+
+            def on_get(self, req, resp):
+                resp.text = 'explicit get'
+
+            def on_request(self, req, resp):
+                resp.text = f'fallback {req.method}'
+
+    return namespace
+
+
+@pytest.mark.parametrize(
+    'resource_cls, asgi',
+    (
+        ('SuffixedFallbackResource', False),
+        ('SuffixedFallbackResourceAsync', True),
+    ),
+)
+def test_after_hook_on_request_fallback_for_suffixed_route(
+    util, asgi, resources_with_on_request_fallback, resource_cls
+):
+    """Verify that on_request is used as default responder for a suffixed
+    route when on_request_{suffix} is not defined but on_request is.
+    """
+    app = util.create_app(asgi=asgi)
+    app.router_options.default_to_on_request = True
+
+    resource = getattr(resources_with_on_request_fallback, resource_cls)()
+    app.add_route('/{id}', resource, suffix='item')
+
+    # GET should go to on_get_item (explicit)
+    result = testing.simulate_get(app, '/42')
+    assert result.status_code == 200
+    assert result.text == 'item 42 and smart'
+
+    # POST should fall back to on_request (unsuffixed fallback)
+    result = testing.simulate_post(app, '/42')
+    assert result.status_code == 200
+    assert result.text == 'fallback and smart'
+
+
+def test_after_hook_on_request_fallback_with_explicit_method(
+    util, resources_with_on_request_fallback
+):
+    """Verify that after hooks fire for both explicit responders and
+    on_request fallback when both are defined on the same resource.
+    """
+    app = util.create_app(asgi=False)
+    app.router_options.default_to_on_request = True
+
+    resource = resources_with_on_request_fallback.ExplicitAndFallbackResource()
+    app.add_route('/', resource)
+
+    # GET goes to explicit on_get, after hook appends 'and smart'
+    result = testing.simulate_get(app, '/')
+    assert result.status_code == 200
+    assert result.text == 'explicit get and smart'
+
+    # POST goes to on_request fallback, after hook appends 'and smart'
+    result = testing.simulate_post(app, '/')
+    assert result.status_code == 200
+    assert result.text == 'fallback POST and smart'
+
+    # DELETE also goes to on_request fallback
+    result = testing.simulate_delete(app, '/')
+    assert result.status_code == 200
+    assert result.text == 'fallback DELETE and smart'
+
+
+def test_after_hook_on_request_fallback_no_suffixed_method_error_still_raised(util):
+    """SuffixedMethodNotFoundError should still be raised when neither
+    on_request_{suffix} nor on_request exists on the resource.
+    """
+    app = util.create_app(asgi=False)
+    app.router_options.default_to_on_request = True
+
+    class EmptyResource:
+        pass
+
+    with pytest.raises(falcon.routing.util.SuffixedMethodNotFoundError):
+        app.add_route('/', EmptyResource(), suffix='item')
+
+
+def test_after_hook_on_request_fallback_suppresses_suffixed_method_error(
+    util, monkeypatch
+):
+    """SuffixedMethodNotFoundError should NOT be raised when on_request
+    exists as a fallback, even if no on_{method}_{suffix} methods are defined.
+    """
+    monkeypatch.setattr(falcon.hooks, 'decorate_on_request', True)
+
+    app = util.create_app(asgi=False)
+    app.router_options.default_to_on_request = True
+
+    @falcon.after(Smartness())
+    class FallbackOnlyResource:
+        def on_request(self, req, resp, **kwargs):
+            resp.text = 'caught'
+
+    # Should NOT raise SuffixedMethodNotFoundError
+    app.add_route('/', FallbackOnlyResource(), suffix='collection')
+
+    result = testing.simulate_get(app, '/')
+    assert result.status_code == 200
+    assert result.text == 'caught and smart'

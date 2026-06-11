@@ -219,6 +219,11 @@ class CompiledRouter:
 
             default_responder = getattr(resource, responder_name, None)
 
+            # Fall back to the unsuffixed on_request if on_request_{suffix}
+            # is not defined on the resource.
+            if default_responder is None and suffix:
+                default_responder = getattr(resource, 'on_request', None)
+
         # NOTE(gespyrop): We do not verify whether the default responder is
         # a regular synchronous method or a coroutine since it falls under the
         # general case that will be handled by _require_coroutine_responders()

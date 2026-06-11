@@ -78,8 +78,9 @@ def map_http_methods(
             if callable(responder):
                 method_map[method] = responder
 
-    has_default_responder = default_to_on_request and hasattr(
-        resource, f'on_request_{suffix}'
+    has_default_responder = default_to_on_request and (
+        hasattr(resource, f'on_request_{suffix}')
+        or (suffix and hasattr(resource, 'on_request'))
     )
 
     # If suffix is specified and doesn't map to any methods, raise an error
