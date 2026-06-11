@@ -28,3 +28,18 @@ func TestTypes(t *testing.T) {
 func TestXaSqlTimeout(t *testing.T) {
 	SetBarrierTableName(dtmimp.BarrierTableName) // just cover this func
 }
+
+func TestGetBarrierTableName(t *testing.T) {
+	// When BarrierTableName is empty, should fall back to the global default
+	bb := &BranchBarrier{}
+	assert.Equal(t, dtmimp.BarrierTableName, bb.getBarrierTableName())
+
+	// When BarrierTableName is set, should use the instance field
+	customTable := "my_custom.barrier"
+	bb.BarrierTableName = customTable
+	assert.Equal(t, customTable, bb.getBarrierTableName())
+
+	// Reset and verify fallback still works
+	bb.BarrierTableName = ""
+	assert.Equal(t, dtmimp.BarrierTableName, bb.getBarrierTableName())
+}

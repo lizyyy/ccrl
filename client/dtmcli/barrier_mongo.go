@@ -14,6 +14,7 @@ import (
 // experimental
 func (bb *BranchBarrier) MongoCall(mc *mongo.Client, busiCall func(mongo.SessionContext) error) (rerr error) {
 	bid := bb.newBarrierID()
+	tableName := bb.getBarrierTableName()
 	return mc.UseSession(context.Background(), func(sc mongo.SessionContext) (rerr error) {
 		rerr = sc.StartTransaction()
 		if rerr != nil {
@@ -29,8 +30,8 @@ func (bb *BranchBarrier) MongoCall(mc *mongo.Client, busiCall func(mongo.Session
 			dtmimp.OpCompensate: dtmimp.OpAction,
 		}[bb.Op]
 
-		originAffected, oerr := mongoInsertBarrier(sc, mc, bb.TransType, bb.Gid, bb.BranchID, originOp, bid, bb.Op)
-		currentAffected, rerr := mongoInsertBarrier(sc, mc, bb.TransType, bb.Gid, bb.BranchID, bb.Op, bid, bb.Op)
+		originAffected, oerr := mongoInsertBarrier(sc, mc, bb.TransType, bb.Gid, bb.BranchID, originOp, bid, bb.Op, tableName)
+		currentAffected, rerr := mongoInsertBarrier(sc, mc, bb.TransType, bb.Gid, bb.BranchID, bb.Op, bid, bb.Op, tableName)
 		logger.Debugf("originAffected: %d currentAffected: %d", originAffected, currentAffected)
 
 		if rerr == nil && bb.Op == dtmimp.MsgDoOp && currentAffected == 0 { // for msg's DoAndSubmit, repeated insert should be rejected.
@@ -54,10 +55,11 @@ func (bb *BranchBarrier) MongoCall(mc *mongo.Client, busiCall func(mongo.Session
 // MongoQueryPrepared query prepared for redis
 // experimental
 func (bb *BranchBarrier) MongoQueryPrepared(mc *mongo.Client) error {
-	_, err := mongoInsertBarrier(context.Background(), mc, bb.TransType, bb.Gid, dtmimp.MsgDoBranch0, dtmimp.MsgDoOp, dtmimp.MsgDoBarrier1, dtmimp.OpRollback)
+	tableName := bb.getBarrierTableName()
+	_, err := mongoInsertBarrier(context.Background(), mc, bb.TransType, bb.Gid, dtmimp.MsgDoBranch0, dtmimp.MsgDoOp, dtmimp.MsgDoBarrier1, dtmimp.OpRollback, tableName)
 	var result bson.M
 	if err == nil {
-		fs := strings.Split(dtmimp.BarrierTableName, ".")
+		fs := strings.Split(tableName, ".")
 		barrier := mc.Database(fs[0]).Collection(fs[1])
 		err = barrier.FindOne(context.Background(), bson.D{
 			{Key: "gid", Value: bb.Gid},
@@ -76,11 +78,11 @@ func (bb *BranchBarrier) MongoQueryPrepared(mc *mongo.Client) error {
 	return err
 }
 
-func mongoInsertBarrier(sc context.Context, mc *mongo.Client, transType string, gid string, branchID string, op string, barrierID string, reason string) (int64, error) {
+func mongoInsertBarrier(sc context.Context, mc *mongo.Client, transType string, gid string, branchID string, op string, barrierID string, reason string, barrierTableName string) (int64, error) {
 	if op == "" {
 		return 0, nil
 	}
-	fs := strings.Split(dtmimp.BarrierTableName, ".")
+	fs := strings.Split(barrierTableName, ".")
 	barrier := mc.Database(fs[0]).Collection(fs[1])
 	r := barrier.FindOne(sc, bson.D{
 		{Key: "gid", Value: gid},

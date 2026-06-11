@@ -38,6 +38,15 @@ func (bb *BranchBarrier) newBarrierID() string {
 	return fmt.Sprintf("%02d", bb.BarrierID)
 }
 
+// getBarrierTableName returns the effective barrier table name.
+// It prefers the per-instance BarrierTableName; falls back to the global default.
+func (bb *BranchBarrier) getBarrierTableName() string {
+	if bb.BarrierTableName != "" {
+		return bb.BarrierTableName
+	}
+	return dtmimp.BarrierTableName
+}
+
 // BarrierFromQuery construct transaction info from request
 func BarrierFromQuery(qs url.Values) (*BranchBarrier, error) {
 	return BarrierFrom(dtmimp.EscapeGet(qs, "trans_type"), dtmimp.EscapeGet(qs, "gid"), dtmimp.EscapeGet(qs, "branch_id"), dtmimp.EscapeGet(qs, "op"))
@@ -106,10 +115,11 @@ func (bb *BranchBarrier) CallWithDB(db *sql.DB, busiCall BarrierBusiFunc) error 
 
 // QueryPrepared queries prepared data
 func (bb *BranchBarrier) QueryPrepared(db *sql.DB) error {
+	tableName := bb.getBarrierTableName()
 	_, err := dtmimp.InsertBarrier(db, bb.TransType, bb.Gid, dtmimp.MsgDoBranch0, dtmimp.MsgDoOp, dtmimp.MsgDoBarrier1, dtmimp.OpRollback, bb.DBType, bb.BarrierTableName)
 	var reason string
 	if err == nil {
-		sql := fmt.Sprintf("select reason from %s where gid=? and branch_id=? and op=? and barrier_id=?", dtmimp.BarrierTableName)
+		sql := fmt.Sprintf("select reason from %s where gid=? and branch_id=? and op=? and barrier_id=?", tableName)
 		sql = dtmimp.GetDBSpecial(bb.DBType).GetPlaceHoldSQL(sql)
 		logger.Debugf("queryrow: %s", sql, bb.Gid, dtmimp.MsgDoBranch0, dtmimp.MsgDoOp, dtmimp.MsgDoBarrier1)
 		err = db.QueryRow(sql, bb.Gid, dtmimp.MsgDoBranch0, dtmimp.MsgDoOp, dtmimp.MsgDoBarrier1).Scan(&reason)
