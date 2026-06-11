@@ -136,21 +136,35 @@ pub(crate) fn create_encode_response_body<T: Encoder>(
 ) -> Body {
     let stream = async_stream::try_stream! {
         let mut buf = BytesMut::new();
+        let mut trailers_sent = false;
 
         while let Some(item) = stream.next().await {
             match item {
                 Ok(message) => {
-                    if let Ok(data) = encode_data_frame(&mut encoder, &mut buf, message, compression).await {
-                        yield Frame::data(data);
+                    match encode_data_frame(&mut encoder, &mut buf, message, compression).await {
+                        Ok(data) => {
+                            yield Frame::data(data);
+                        }
+                        Err(err) => {
+                            let status = Status::new(Code::Internal)
+                                .with_message(format!("failed to encode message: {err}"));
+                            yield Frame::trailers(status.to_headers());
+                            trailers_sent = true;
+                            break;
+                        }
                     }
                 }
                 Err(status) => {
                     yield Frame::trailers(status.to_headers());
+                    trailers_sent = true;
+                    break;
                 }
             }
         }
 
-        yield Frame::trailers(Status::new(Code::Ok).to_headers());
+        if !trailers_sent {
+            yield Frame::trailers(Status::new(Code::Ok).to_headers());
+        }
     };
 
     BodyExt::boxed(StreamBody::new(SyncStream::new(stream))).into()
@@ -275,5 +289,167 @@ mod tests {
             .expect("one message");
 
         assert_eq!(msg, stream_msg);
+    }
+
+    mod encode_error_tests {
+        use bytes::{Bytes, BytesMut};
+        use futures_util::stream;
+        use http_body_util::BodyExt;
+
+        use super::super::create_encode_response_body;
+        use crate::{Code, Status, Streaming, codec::Encoder};
+
+        /// An encoder that always fails with a configurable error message.
+        struct FailingEncoder {
+            error_message: String,
+        }
+
+        impl Encoder for FailingEncoder {
+            type Item = String;
+
+            fn encode(&mut self, _message: Self::Item, _buf: &mut BytesMut) -> std::io::Result<()> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    self.error_message.clone(),
+                ))
+            }
+        }
+
+        #[tokio::test]
+        async fn encode_failure_returns_internal_error_trailers() {
+            let encoder = FailingEncoder {
+                error_message: "boom: encoding failed".to_string(),
+            };
+
+            let stream = Streaming::new(stream::once(async { Ok("hello".to_string()) }));
+            let body = create_encode_response_body(encoder, stream, None);
+
+            // Collect all frames from the body
+            let mut body: http_body_util::combinators::BoxBody<Bytes, std::io::Error> = body.into();
+            let mut data_frames = 0;
+            let mut trailers = None;
+
+            while let Some(frame) = body.frame().await {
+                let frame = frame.expect("frame should not error");
+                if frame.is_data() {
+                    data_frames += 1;
+                } else if frame.is_trailers() {
+                    trailers = Some(frame.into_trailers().unwrap());
+                }
+            }
+
+            // No data frames should be yielded since encoding failed
+            assert_eq!(data_frames, 0, "no data frames should be sent on encode failure");
+
+            // Trailers should contain an Internal error status
+            let trailers = trailers.expect("trailers should be present");
+            let status = Status::from_headers(&trailers)
+                .expect("valid status headers")
+                .expect("status should be present");
+
+            assert_eq!(
+                status.code(),
+                Code::Internal,
+                "encode failure should produce Internal status"
+            );
+            assert!(
+                status.message().unwrap().contains("encoding failed"),
+                "status message should contain the original error, got: {:?}",
+                status.message()
+            );
+            assert!(
+                !status.is_ok(),
+                "status must NOT be OK when encoding fails"
+            );
+        }
+
+        #[tokio::test]
+        async fn stream_error_terminates_with_error_trailers() {
+            let encoder = FailingEncoder {
+                // The encoder won't be called since the stream errors before producing messages
+                error_message: "should not be called".to_string(),
+            };
+
+            // Create a stream that yields one OK message, then an error
+            let stream = Streaming::new(stream::iter(vec![
+                Ok("first".to_string()),
+                Err(Status::new(Code::PermissionDenied).with_message("access denied")),
+            ]));
+
+            let body = create_encode_response_body(encoder, stream, None);
+            let mut body: http_body_util::combinators::BoxBody<Bytes, std::io::Error> = body.into();
+
+            let mut trailers = None;
+            let mut data_frames = 0;
+
+            while let Some(frame) = body.frame().await {
+                let frame = frame.expect("frame should not error");
+                if frame.is_data() {
+                    data_frames += 1;
+                } else if frame.is_trailers() {
+                    trailers = Some(frame.into_trailers().unwrap());
+                }
+            }
+
+            // The first OK message fails to encode (our encoder always fails),
+            // so we should get Internal error trailers immediately
+            assert_eq!(data_frames, 0);
+            let trailers = trailers.expect("trailers should be present");
+            let status = Status::from_headers(&trailers)
+                .expect("valid status")
+                .expect("status should be present");
+            assert!(!status.is_ok(), "status must not be OK");
+        }
+
+        #[tokio::test]
+        async fn stream_error_is_propagated_not_overwritten_by_ok() {
+            // Use a "passthrough" encoder that succeeds
+            struct OkEncoder;
+            impl Encoder for OkEncoder {
+                type Item = String;
+                fn encode(&mut self, message: Self::Item, buf: &mut BytesMut) -> std::io::Result<()> {
+                    buf.extend_from_slice(message.as_bytes());
+                    Ok(())
+                }
+            }
+
+            // Stream: one successful message, then an explicit error
+            let stream = Streaming::new(stream::iter(vec![
+                Ok("hello".to_string()),
+                Err(Status::new(Code::ResourceExhausted).with_message("quota exceeded")),
+            ]));
+
+            let body = create_encode_response_body(OkEncoder, stream, None);
+            let mut body: http_body_util::combinators::BoxBody<Bytes, std::io::Error> = body.into();
+
+            let mut all_trailers = Vec::new();
+            let mut data_frames = 0;
+
+            while let Some(frame) = body.frame().await {
+                let frame = frame.expect("frame should not error");
+                if frame.is_data() {
+                    data_frames += 1;
+                } else if frame.is_trailers() {
+                    all_trailers.push(frame.into_trailers().unwrap());
+                }
+            }
+
+            // Should have exactly one data frame (for "hello")
+            assert_eq!(data_frames, 1, "one data frame for the successful message");
+
+            // Should have exactly ONE trailers frame (the error), not two (error + OK)
+            assert_eq!(
+                all_trailers.len(),
+                1,
+                "exactly one trailers frame should be sent, got {}",
+                all_trailers.len()
+            );
+
+            let status = Status::from_headers(&all_trailers[0])
+                .expect("valid status")
+                .expect("status present");
+            assert_eq!(status.code(), Code::ResourceExhausted);
+            assert_eq!(status.message(), Some("quota exceeded"));
+        }
     }
 }
