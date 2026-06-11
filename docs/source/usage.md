@@ -109,6 +109,8 @@ If you have files where tests within the file would interfere with each other, y
 `--no-parallelize-within-files` to disable parallelization within all files.
 If you want more fine-grained control, you can `export BATS_NO_PARALLELIZE_WITHIN_FILE=true` in `setup_file()`
 or outside any function to disable parallelization only within the containing file.
+Alternatively, you can use the `# bats file_parallel=false` directive at the top of a `.bats` file
+to declaratively disable within-file parallelization for that file only (see [Controlling parallelism per file](writing-tests.html#controlling-parallelism-per-file)).
 
 [tap-format]: https://testanything.org
 [gnu-parallel]: https://www.gnu.org/software/parallel/

@@ -220,3 +220,24 @@ check_parallel_tests() { # <expected maximum parallelity>
   (( SECONDS < 5 ))
   [ "${lines[1]}" = 'Invalid number of jobs: -3' ]
 }
+
+@test "# bats file_parallel=false prevents parallelization within file" {
+  # The fixture uses `# bats file_parallel=false` directive and checks sequential execution.
+  # Without the directive, parallel execution would cause test 2 to fail.
+  bats --jobs 2 "$FIXTURE_ROOT/file_parallel_false.bats"
+}
+
+@test "# bats file_parallel=false does not affect other files in suite" {
+  # Run the suite with --jobs 2. The sequential.bats file declares file_parallel=false,
+  # so its tests run sequentially. The parallel_companion.bats file has no directive.
+  # The suite should succeed: sequential.bats passes (tests run serially),
+  # and parallel_companion.bats passes (single test, no conflict).
+  export FILE_MARKER
+  FILE_MARKER=$(mktemp "${BATS_RUN_TMPDIR}/file_marker.XXXXXX")
+  bats --jobs 2 "$FIXTURE_ROOT/file_parallel_false_suite/"
+}
+
+@test "# bats file_parallel=invalid produces an error" {
+  reentrant_run ! bats "$FIXTURE_ROOT/file_parallel_invalid.bats"
+  [[ "$output" == *"Invalid file_parallel value"* ]]
+}

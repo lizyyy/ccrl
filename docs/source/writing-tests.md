@@ -104,6 +104,38 @@ Execute only tests that (have tag a, but not tag b) or (have tag b and c).
 
 An empty tag list matches tests without tags.
 
+## Controlling parallelism per file
+
+When running tests with `--jobs`, individual files can opt out of
+within-file parallelization using the `# bats file_parallel=false` directive.
+This is useful when tests in a particular file share state or resources
+that would cause conflicts if run concurrently, while other files in the
+suite continue to run their tests in parallel.
+
+```bash
+# bats file_parallel=false
+
+@test "first test" {
+  # runs sequentially even with --jobs > 1
+}
+
+@test "second test" {
+  # guaranteed to start after "first test" has finished
+}
+```
+
+The directive must appear before any `@test` block in the file (typically
+as the first line). Setting `# bats file_parallel=true` resets the default
+behavior and re-enables within-file parallelization for subsequent tests.
+
+This directive is equivalent to setting
+`export BATS_NO_PARALLELIZE_WITHIN_FILE=true` in the file's top-level code
+or `setup_file()` function, but is more declarative and easier to discover.
+
+Note: this directive only affects parallelization _within_ the declaring file.
+Other files in the same suite are not affected and will still be parallelized
+across files when `--jobs` is used.
+
 ## Comment syntax
 
 External tools (like `shellcheck`, `shfmt`, and various IDE's) may not support

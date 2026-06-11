@@ -108,6 +108,24 @@ IFS=,
         'file_tags='*)
           extract_tags file_tags "${command#file_tags=}"
           ;;
+        'file_parallel='*)
+          file_parallel_value="${command#file_parallel=}"
+          case "$file_parallel_value" in
+          false)
+            printf 'export BATS_NO_PARALLELIZE_WITHIN_FILE=true\n'
+            ;;
+          true)
+            printf 'unset BATS_NO_PARALLELIZE_WITHIN_FILE\n'
+            ;;
+          *)
+            if [[ -n "${CHECK_BATS_COMMENT_COMMANDS:-}" ]]; then
+              printf "%s:%d: Error: Invalid file_parallel value: '%s'. " "$test_file" "$line_number" "$file_parallel_value"
+              printf "Valid values are 'true' or 'false'.\n"
+              exit_code=1
+            fi >&2
+            ;;
+          esac
+          ;;
         esac
       fi
       printf '%s\n' "$line"
