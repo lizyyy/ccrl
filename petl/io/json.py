@@ -214,13 +214,29 @@ class DictsGeneratorView(DictsView):
         if not self._header:
             self._determine_header()
         yield self._header
+        self._ensure_filecache()
+        for row in self._iter_cached_then_new():
+            yield row
 
+    def _determine_header(self):
+        it = iter(self.dicts)
+        peek, it = iterpeek(it, self.sample)
+        self.dicts = it
+        if isinstance(peek, dict):
+            peek = [peek]
+        self._header = tuple(_discover_fields(peek))
+        return it
+
+    def _ensure_filecache(self):
         if not self._filecache:
             if PY2:
                 self._filecache = NamedTemporaryFile(delete=False, mode='wb+', bufsize=0)
             else:
                 self._filecache = NamedTemporaryFile(delete=False, mode='wb+', buffering=0)
 
+    def _iter_cached_then_new(self):
+        # replay rows already written to the cache by file offset, then pull
+        # further rows from the generator, append them to the cache, and yield
         position = 0
         it = iter(self.dicts)
         while True:
@@ -234,24 +250,11 @@ class DictsGeneratorView(DictsView):
                 o = next(it)
             except StopIteration:
                 break
-            row = tuple(o.get(f, self.missing) for f in self._header)
+            row = _dict_to_row(o, self._header, self.missing)
             self._filecache.seek(self._cached)
             pickle.dump(row, self._filecache, protocol=-1)
             self._cached = position = self._filecache.tell()
             yield row
-
-    def _determine_header(self):
-        it = iter(self.dicts)
-        header = list()
-        peek, it = iterpeek(it, self.sample)
-        self.dicts = it
-        if isinstance(peek, dict):
-            peek = [peek]
-        for o in peek:
-            if hasattr(o, 'keys'):
-                header += [k for k in o.keys() if k not in header]
-        self._header = tuple(header)
-        return it
 
     def __del__(self):
         if self._filecache:
@@ -259,20 +262,33 @@ class DictsGeneratorView(DictsView):
             unlink(self._filecache.name)
 
 
+def _discover_fields(records):
+    """Collect dict keys across ``records`` in first-seen order, skipping any
+    item that is not a mapping. Used to infer a header."""
+    header = []
+    for o in records:
+        if hasattr(o, 'keys'):
+            header += [k for k in o.keys() if k not in header]
+    return header
+
+
+def _dict_to_row(o, header, missing):
+    """Build a row tuple from mapping ``o``, filling absent keys with
+    ``missing``."""
+    return tuple(o.get(f, missing) for f in header)
+
+
 def iterjlines(f, header, missing):
     it = iter(f)
 
     if header is None:
-        header = list()
+        # infer header from the first line only
         peek, it = iterpeek(it, 1)
-        json_obj = json.loads(peek)
-        if hasattr(json_obj, 'keys'):
-            header += [k for k in json_obj.keys() if k not in header]
+        header = _discover_fields([json.loads(peek)])
     yield tuple(header)
 
     for o in it:
-        json_obj = json.loads(o)
-        yield tuple(json_obj[f] if f in json_obj else missing for f in header)
+        yield _dict_to_row(json.loads(o), header, missing)
 
 
 def iterdicts(dicts, header, sample, missing):
@@ -280,17 +296,14 @@ def iterdicts(dicts, header, sample, missing):
 
     # determine header row
     if header is None:
-        # discover fields
-        header = list()
+        # discover fields from up to `sample` objects
         peek, it = iterpeek(it, sample)
-        for o in peek:
-            if hasattr(o, 'keys'):
-                header += [k for k in o.keys() if k not in header]
+        header = _discover_fields(peek)
     yield tuple(header)
 
     # generate data rows
     for o in it:
-        yield tuple(o.get(f, missing) for f in header)
+        yield _dict_to_row(o, header, missing)
 
 
 def tojson(table, source=None, prefix=None, suffix=None, *args, **kwargs):

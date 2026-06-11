@@ -339,3 +339,69 @@ def test_fromdicts_generator_missing():
               ('b', 2, "x"),
               ('c', "x", 2))
     ieq(expect, actual)
+
+
+def test_fromjson_missing():
+    # custom missing value fills keys absent from some objects
+    f = NamedTemporaryFile(delete=False, mode='w')
+    data = '[{"foo": "a", "bar": 1}, ' \
+           '{"foo": "b"}, ' \
+           '{"foo": "c", "bar": 3}]'
+    f.write(data)
+    f.close()
+
+    actual = fromjson(f.name, header=['foo', 'bar'], missing='x')
+    expect = (('foo', 'bar'),
+              ('a', 1),
+              ('b', 'x'),
+              ('c', 3))
+    ieq(expect, actual)
+    ieq(expect, actual)  # verify can iterate twice
+
+
+def test_fromjson_sample_limits_header():
+    # 'baz' appears only in the 3rd object, beyond the sample, so it is
+    # not discovered as a field
+    f = NamedTemporaryFile(delete=False, mode='w')
+    data = '[{"foo": "a", "bar": 1}, ' \
+           '{"foo": "b", "bar": 2}, ' \
+           '{"foo": "c", "bar": 3, "baz": 9}]'
+    f.write(data)
+    f.close()
+
+    actual = fromjson(f.name, sample=2)
+    expect = (('foo', 'bar'),
+              ('a', 1),
+              ('b', 2),
+              ('c', 3))
+    ieq(expect, actual)
+    ieq(expect, actual)  # verify can iterate twice
+
+
+def test_fromdicts_sample_limits_header():
+    # field discovery is limited to the first `sample` dicts
+    data = [OrderedDict([('foo', 'a'), ('bar', 1)]),
+            OrderedDict([('foo', 'b'), ('bar', 2)]),
+            OrderedDict([('foo', 'c'), ('bar', 3), ('baz', 9)])]
+    actual = fromdicts(data, sample=2)
+    expect = (('foo', 'bar'),
+              ('a', 1),
+              ('b', 2),
+              ('c', 3))
+    ieq(expect, actual)
+    ieq(expect, actual)  # verify can iterate twice
+
+
+def test_fromdicts_generator_sample_limits_header():
+    # same sample limit applies to the generator (file-cache) path
+    def generator():
+        yield OrderedDict([('foo', 'a'), ('bar', 1)])
+        yield OrderedDict([('foo', 'b'), ('bar', 2)])
+        yield OrderedDict([('foo', 'c'), ('bar', 3), ('baz', 9)])
+    actual = fromdicts(generator(), sample=2)
+    expect = (('foo', 'bar'),
+              ('a', 1),
+              ('b', 2),
+              ('c', 3))
+    ieq(expect, actual)
+    ieq(expect, actual)  # second pass replays from cache
