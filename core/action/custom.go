@@ -32,6 +32,55 @@ func NewCustom(config map[string]string, goPkgPath string) (*CustomAction, error
 	return a, nil
 }
 
+// ValidateCustom validates a custom action's Go code without executing Init or Run.
+// It initialises the Yaegi interpreter (which catches syntax/compile errors) and
+// then probes for the three required exported functions: Definition, RequiredFields
+// and Run. It does NOT call Init, so no side-effects or business logic are triggered.
+func ValidateCustom(config map[string]string) error {
+	a := &CustomAction{
+		config: config,
+	}
+
+	// Step 1 – compile/parse the Go source (catches syntax errors).
+	if err := a.initializeInterpreter(); err != nil {
+		return fmt.Errorf("syntax error: %w", err)
+	}
+
+	name := config["name"]
+	if name == "" {
+		name = "custom"
+	}
+
+	// Step 2 – verify Definition() exists and has the right signature.
+	v, err := a.i.Eval(fmt.Sprintf("%s.Definition", name))
+	if err != nil {
+		return fmt.Errorf("missing or invalid Definition() function: %w", err)
+	}
+	if _, ok := v.Interface().(func() map[string][]string); !ok {
+		return fmt.Errorf("Definition() has wrong signature: expected func() map[string][]string")
+	}
+
+	// Step 3 – verify RequiredFields() exists and has the right signature.
+	v, err = a.i.Eval(fmt.Sprintf("%s.RequiredFields", name))
+	if err != nil {
+		return fmt.Errorf("missing or invalid RequiredFields() function: %w", err)
+	}
+	if _, ok := v.Interface().(func() []string); !ok {
+		return fmt.Errorf("RequiredFields() has wrong signature: expected func() []string")
+	}
+
+	// Step 4 – verify Run() exists and has the right signature.
+	v, err = a.i.Eval(fmt.Sprintf("%s.Run", name))
+	if err != nil {
+		return fmt.Errorf("missing or invalid Run() function: %w", err)
+	}
+	if _, ok := v.Interface().(func(map[string]interface{}) (string, map[string]interface{}, error)); !ok {
+		return fmt.Errorf("Run() has wrong signature: expected func(map[string]interface{}) (string, map[string]interface{}, error)")
+	}
+
+	return nil
+}
+
 type CustomAction struct {
 	config    map[string]string
 	goPkgPath string

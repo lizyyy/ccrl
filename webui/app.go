@@ -515,6 +515,78 @@ func (a *App) ListActions() func(c *fiber.Ctx) error {
 	}
 }
 
+// ValidateReloadCustomActions validates every .go file inside the configured
+// custom-actions directory and, when all of them are valid, hot-reloads the
+// agent's action list without a full agent restart.  On any validation failure
+// the agent keeps its previous actions untouched.
+func (a *App) ValidateReloadCustomActions(pool *state.AgentPool) func(c *fiber.Ctx) error {
+	return func(c *fiber.Ctx) error {
+		agentName := c.Params("name")
+
+		// 1. Agent must exist (both config and running instance).
+		agentConfig := pool.GetConfig(agentName)
+		if agentConfig == nil {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "Agent not found"})
+		}
+
+		agent := pool.GetAgent(agentName)
+		if agent == nil {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "Agent not running"})
+		}
+
+		customDir := a.config.CustomActionsDir
+		if customDir == "" {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+				"error": "Custom actions directory is not configured",
+			})
+		}
+
+		// 2. Validate every .go file in the directory (no Run, no Init).
+		validatedCustomActions, err := services.ValidateCustomActionsDir(customDir)
+		if err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{
+				"error": fmt.Sprintf("Validation failed: %s", err),
+			})
+		}
+
+		// 3. Rebuild the full action list: configured actions + validated dir actions.
+		var allActions []coreTypes.Action
+		for _, ac := range agentConfig.Actions {
+			var cfg map[string]string
+			if err := json.Unmarshal([]byte(ac.Config), &cfg); err != nil {
+				xlog.Error("Error unmarshalling action config during reload", "error", err)
+				continue
+			}
+			action, err := services.Action(ac.Name, agentName, cfg, pool, map[string]string{
+				services.CustomActionsDir: customDir,
+			})
+			if err != nil {
+				xlog.Error("Error creating action during reload", "name", ac.Name, "error", err)
+				continue
+			}
+			allActions = append(allActions, action)
+		}
+		allActions = append(allActions, validatedCustomActions...)
+
+		// 4. Atomically swap the actions on the running agent.
+		agent.ReplaceActions(allActions)
+
+		xlog.Info("Custom actions reloaded", "agent", agentName, "count", len(validatedCustomActions))
+
+		return c.JSON(fiber.Map{
+			"status":  "ok",
+			"message": fmt.Sprintf("Reloaded %d custom action(s) successfully", len(validatedCustomActions)),
+			"actions": func() []string {
+				names := make([]string, 0, len(validatedCustomActions))
+				for _, a := range validatedCustomActions {
+					names = append(names, a.Definition().Name.String())
+				}
+				return names
+			}(),
+		})
+	}
+}
+
 // createToolCallResponse generates a proper tool call response for user-defined actions
 func (a *App) createToolCallResponse(id, agentName string, actionState coreTypes.ActionState, conv []openai.ChatCompletionMessage) types.ResponseBody {
 	// Create tool call ID

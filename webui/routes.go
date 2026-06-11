@@ -95,6 +95,7 @@ func (app *App) registerRoutes(pool *state.AgentPool, webapp *fiber.App) {
 	webapp.Post("/api/action/:name/definition", app.GetActionDefinition(pool))
 	webapp.Post("/api/action/:name/run", app.ExecuteAction(pool))
 	webapp.Get("/api/actions", app.ListActions())
+	webapp.Post("/api/agent/:name/custom-actions/validate-reload", app.ValidateReloadCustomActions(pool))
 
 	webapp.Post("/api/agent/group/generateProfiles", app.GenerateGroupProfiles(pool))
 	webapp.Post("/api/agent/group/create", app.CreateGroup(pool))

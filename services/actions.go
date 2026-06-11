@@ -369,6 +369,87 @@ func customActions(customActionsDir string, existingActionConfigs map[string]map
 	return
 }
 
+// ValidateCustomActionsDir scans customActionsDir for .go files and validates
+// every one of them using action.ValidateCustom (syntax check + required-function
+// probe).  It does NOT call Init or Run, so no business logic is executed.
+//
+// Returns the list of validated actions (fully initialised, ready to be injected
+// into an agent) or an error describing the first problem found.  Duplicate
+// action names are rejected explicitly.
+func ValidateCustomActionsDir(customActionsDir string) ([]types.Action, error) {
+	if customActionsDir == "" {
+		return nil, fmt.Errorf("custom actions directory is not configured")
+	}
+
+	files, err := os.ReadDir(customActionsDir)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read custom actions directory %q: %w", customActionsDir, err)
+	}
+
+	var allActions []types.Action
+	var sourceFiles []string
+
+	for _, file := range files {
+		if filepath.Ext(file.Name()) != ".go" {
+			continue
+		}
+
+		content, err := os.ReadFile(filepath.Join(customActionsDir, file.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("error reading file %s: %w", file.Name(), err)
+		}
+
+		actionName := strings.TrimSuffix(file.Name(), ".go")
+		actionConfig := map[string]string{
+			"name":        actionName,
+			"description": "",
+			"code":        string(content),
+			"unsafe":      "false",
+		}
+
+		// Validation pass – no Init, no Run.
+		if err := action.ValidateCustom(actionConfig); err != nil {
+			return nil, fmt.Errorf("validation failed for %s: %w", file.Name(), err)
+		}
+
+		// Build the real, fully-initialised action (Init is called here).
+		a, err := Action(ActionCustom, "", actionConfig, nil, map[string]string{})
+		if err != nil {
+			return nil, fmt.Errorf("error creating action from %s: %w", file.Name(), err)
+		}
+
+		allActions = append(allActions, a)
+		sourceFiles = append(sourceFiles, file.Name())
+	}
+
+	// Duplicate-name guard – keyed on the action's *definition* name so
+	// that two files that resolve to the same display name are rejected.
+	if err := validateNoDuplicateNames(allActions, sourceFiles); err != nil {
+		return nil, err
+	}
+
+	return allActions, nil
+}
+
+// validateNoDuplicateNames returns an error if two actions in the list share
+// the same Definition().Name.  sourceFiles maps each action (by index) to the
+// filename it was loaded from, used only for the error message.
+func validateNoDuplicateNames(actions []types.Action, sourceFiles []string) error {
+	seen := map[string]string{} // name → source file
+	for i, a := range actions {
+		name := a.Definition().Name.String()
+		if prev, exists := seen[name]; exists {
+			src := "?"
+			if i < len(sourceFiles) {
+				src = sourceFiles[i]
+			}
+			return fmt.Errorf("duplicate action name %q in files %s and %s", name, prev, src)
+		}
+		seen[name] = sourceFiles[i]
+	}
+	return nil
+}
+
 func Actions(actionsConfigs map[string]string) func(a *state.AgentConfig) func(ctx context.Context, pool *state.AgentPool) []types.Action {
 	return func(a *state.AgentConfig) func(ctx context.Context, pool *state.AgentPool) []types.Action {
 		return func(ctx context.Context, pool *state.AgentPool) []types.Action {

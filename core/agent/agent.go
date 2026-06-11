@@ -462,6 +462,15 @@ func (a *Agent) Memory() RAGDB {
 	return a.options.ragdb
 }
 
+// ReplaceActions atomically replaces the agent's user-defined actions list.
+// It is safe to call while the agent is running; the new actions take effect on
+// the next job that is processed.
+func (a *Agent) ReplaceActions(actions types.Actions) {
+	a.Lock()
+	defer a.Unlock()
+	a.options.userActions = actions
+}
+
 func (a *Agent) processPrompts(ctx context.Context, conversation Messages) Messages {
 	// Add custom prompts
 	for _, prompt := range a.options.prompts {
