@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"html"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -75,4 +76,59 @@ func mustScanHTMLString(t *testing.T, value string) utiltype.HTMLEscapedString {
 	require.NoError(t, (&result).Scan(value))
 
 	return result
+}
+
+func TestBuildMeta_FullMode(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2024, 6, 15, 10, 30, 0, 0, time.UTC)
+	m := buildMeta(0, now)
+
+	require.Equal(t, "full", m.Mode)
+	require.Equal(t, int64(0), m.Since)
+	require.Equal(t, "2024-06-15T10:30:00Z", m.GeneratedAt)
+	require.Empty(t, m.Comment)
+}
+
+func TestBuildMeta_IncrementalMode(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2024, 6, 15, 10, 30, 0, 0, time.UTC)
+	sinceTm := int64(1700000000)
+	m := buildMeta(sinceTm, now)
+
+	require.Equal(t, "incremental", m.Mode)
+	require.Equal(t, sinceTm, m.Since)
+	require.Equal(t, "2024-06-15T10:30:00Z", m.GeneratedAt)
+	require.NotEmpty(t, m.Comment)
+}
+
+func TestBuildMeta_JSONRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2024, 6, 15, 10, 30, 0, 0, time.UTC)
+
+	for _, tc := range []struct {
+		name  string
+		since int64
+		mode  string
+	}{
+		{"full", 0, "full"},
+		{"incremental", 1700000000, "incremental"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			m := buildMeta(tc.since, now)
+			var buf bytes.Buffer
+			encode(&buf, m)
+
+			var decoded Meta
+			require.NoError(t, json.Unmarshal(buf.Bytes(), &decoded))
+			require.Equal(t, tc.mode, decoded.Mode)
+			require.Equal(t, tc.since, decoded.Since)
+			require.Equal(t, m.GeneratedAt, decoded.GeneratedAt)
+			require.Equal(t, m.Comment, decoded.Comment)
+		})
+	}
 }

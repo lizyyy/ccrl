@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-sql-driver/mysql"
@@ -49,6 +50,7 @@ import (
 const defaultStep = 50
 
 var out string
+var since int64
 
 var Command = &cobra.Command{
 	Use:   "archive",
@@ -60,7 +62,7 @@ var Command = &cobra.Command{
 
 		fmt.Println("dumping data with args:", args)
 
-		start(out)
+		start(out, since)
 
 		return nil
 	},
@@ -68,6 +70,7 @@ var Command = &cobra.Command{
 
 func init() {
 	Command.Flags().StringVar(&out, "out", "archive.zip", "zip file output location")
+	Command.Flags().Int64Var(&since, "since", 0, "unix timestamp for incremental export; 0 means full export")
 }
 
 var ctx = context.Background() //nolint:gochecknoglobals
@@ -76,7 +79,28 @@ var maxSubjectID model.SubjectID     //nolint:gochecknoglobals
 var maxCharacterID model.CharacterID //nolint:gochecknoglobals
 var maxPersonID model.PersonID       //nolint:gochecknoglobals
 
-func start(out string) {
+type Meta struct {
+	Mode        string `json:"mode"`
+	Since       int64  `json:"since"`
+	GeneratedAt string `json:"generated_at"`
+	Comment     string `json:"comment"`
+}
+
+func buildMeta(since int64, now time.Time) Meta {
+	m := Meta{
+		Since:       since,
+		GeneratedAt: now.UTC().Format(time.RFC3339),
+	}
+	if since > 0 {
+		m.Mode = "incremental"
+		m.Comment = "Entities filtered by dateline >= since; relation tables are always full exports."
+	} else {
+		m.Mode = "full"
+	}
+	return m
+}
+
+func start(out string, since int64) {
 	var q *query.Query
 	err := fx.New(
 		fx.NopLogger,
@@ -124,9 +148,15 @@ func start(out string) {
 		}
 	}(z)
 
+	metaW, err := z.Create("meta.json")
+	if err != nil {
+		panic(err)
+	}
+	encode(metaW, buildMeta(since, time.Now()))
+
 	for _, s := range []struct {
 		FileName string
-		Fn       func(q *query.Query, w io.Writer)
+		Fn       func(q *query.Query, w io.Writer, since int64)
 	}{
 		{FileName: "subject.jsonlines", Fn: exportSubjects},
 		{FileName: "person.jsonlines", Fn: exportPersons},
@@ -143,7 +173,7 @@ func start(out string) {
 			panic(err)
 		}
 
-		s.Fn(q, w)
+		s.Fn(q, w, since)
 	}
 
 	fmt.Println("finish exporting")
@@ -216,10 +246,14 @@ type Tag struct {
 	Count uint   `json:"count"`
 }
 
-func exportSubjects(q *query.Query, w io.Writer) {
+func exportSubjects(q *query.Query, w io.Writer, since int64) {
 	for i := model.SubjectID(0); i < maxSubjectID; i += defaultStep {
-		subjects, err := q.WithContext(ctx).Subject.Preload(q.Subject.Fields).
-			Where(q.Subject.ID.Gt(i), q.Subject.ID.Lte(i+defaultStep), q.Subject.Ban.Eq(0)).Find()
+		do := q.WithContext(ctx).Subject.Preload(q.Subject.Fields).
+			Where(q.Subject.ID.Gt(i), q.Subject.ID.Lte(i+defaultStep), q.Subject.Ban.Eq(0))
+		if since > 0 {
+			do = do.Where(q.Subject.Dateline.Gte(uint32(since)))
+		}
+		subjects, err := do.Find()
 		if err != nil {
 			panic(err)
 		}
@@ -329,10 +363,14 @@ type Person struct {
 	Collects uint32         `json:"collects"`
 }
 
-func exportPersons(q *query.Query, w io.Writer) {
+func exportPersons(q *query.Query, w io.Writer, since int64) {
 	for i := model.PersonID(0); i < maxPersonID; i += defaultStep {
-		persons, err := q.WithContext(context.Background()).Person.
-			Where(q.Person.ID.Gt(i), q.Person.ID.Lte(i+defaultStep)).Find()
+		do := q.WithContext(context.Background()).Person.
+			Where(q.Person.ID.Gt(i), q.Person.ID.Lte(i+defaultStep))
+		if since > 0 {
+			do = do.Where(q.Person.Dateline.Gte(uint32(since)))
+		}
+		persons, err := do.Find()
 		if err != nil {
 			panic(err)
 		}
@@ -400,10 +438,14 @@ type Character struct {
 	Collects uint32            `json:"collects"`
 }
 
-func exportCharacters(q *query.Query, w io.Writer) {
+func exportCharacters(q *query.Query, w io.Writer, since int64) {
 	for i := model.CharacterID(0); i < maxCharacterID; i += defaultStep {
-		characters, err := q.WithContext(context.Background()).Character.
-			Where(q.Character.ID.Gt(i), q.Character.ID.Lte(i+defaultStep)).Find()
+		do := q.WithContext(context.Background()).Character.
+			Where(q.Character.ID.Gt(i), q.Character.ID.Lte(i+defaultStep))
+		if since > 0 {
+			do = do.Where(q.Character.Dateline.Gte(uint32(since)))
+		}
+		characters, err := do.Find()
 		if err != nil {
 			panic(err)
 		}
@@ -439,14 +481,18 @@ type Episode struct {
 	Type        episode.Type    `json:"type"`
 }
 
-func exportEpisodes(q *query.Query, w io.Writer) {
+func exportEpisodes(q *query.Query, w io.Writer, since int64) {
 	lastEpisode, err := q.WithContext(ctx).Episode.Order(q.Episode.ID.Desc()).Take()
 	if err != nil {
 		panic(err)
 	}
 	for i := model.EpisodeID(0); i < lastEpisode.ID; i += defaultStep {
-		episodes, err := q.WithContext(context.Background()).Episode.
-			Where(q.Episode.ID.Gt(i), q.Episode.ID.Lte(i+defaultStep), q.Episode.Ban.Eq(0)).Find()
+		do := q.WithContext(context.Background()).Episode.
+			Where(q.Episode.ID.Gt(i), q.Episode.ID.Lte(i+defaultStep), q.Episode.Ban.Eq(0))
+		if since > 0 {
+			do = do.Where(q.Episode.Dateline.Gte(uint32(since)))
+		}
+		episodes, err := do.Find()
 		if err != nil {
 			panic(err)
 		}
@@ -475,7 +521,7 @@ type SubjectRelation struct {
 	Order            uint16          `json:"order"`
 }
 
-func exportSubjectRelations(q *query.Query, w io.Writer) {
+func exportSubjectRelations(q *query.Query, w io.Writer, _ int64) {
 	for i := model.SubjectID(0); i < maxSubjectID; i += defaultStep {
 		relations, err := q.WithContext(context.Background()).SubjectRelation.
 			Order(q.SubjectRelation.SubjectID, q.SubjectRelation.SubjectID).
@@ -502,7 +548,7 @@ type SubjectPerson struct {
 	AppearEps string          `json:"appear_eps"`
 }
 
-func exportSubjectPersonRelations(q *query.Query, w io.Writer) {
+func exportSubjectPersonRelations(q *query.Query, w io.Writer, _ int64) {
 	for i := model.SubjectID(0); i < maxSubjectID; i += defaultStep {
 		relations, err := q.WithContext(context.Background()).PersonSubjects.
 			Order(q.PersonSubjects.SubjectID, q.PersonSubjects.PersonID).
@@ -529,7 +575,7 @@ type SubjectCharacter struct {
 	Order       uint16            `json:"order"`
 }
 
-func exportSubjectCharacterRelations(q *query.Query, w io.Writer) {
+func exportSubjectCharacterRelations(q *query.Query, w io.Writer, _ int64) {
 	for i := model.SubjectID(0); i < maxSubjectID; i += defaultStep {
 		relations, err := q.WithContext(context.Background()).CharacterSubjects.
 			Order(q.CharacterSubjects.SubjectID, q.CharacterSubjects.CrtOrder).
@@ -557,7 +603,7 @@ type PersonCharacter struct {
 	Summary     string            `json:"summary"`
 }
 
-func exportPersonCharacterRelations(q *query.Query, w io.Writer) {
+func exportPersonCharacterRelations(q *query.Query, w io.Writer, _ int64) {
 	for i := model.PersonID(0); i < maxPersonID; i += defaultStep {
 		relations, err := q.WithContext(context.Background()).Cast.
 			Order(q.Cast.PersonID, q.Cast.CharacterID).
@@ -587,7 +633,7 @@ type PersonRelation struct {
 	Ended           bool           `json:"ended"`
 }
 
-func exportPersonRelations(q *query.Query, w io.Writer) {
+func exportPersonRelations(q *query.Query, w io.Writer, _ int64) {
 	for i := model.PersonID(0); i < maxPersonID; i += defaultStep {
 		relations, err := q.WithContext(context.Background()).PersonRelation.
 			Order(q.PersonRelation.PersonID, q.PersonRelation.PersonID).
