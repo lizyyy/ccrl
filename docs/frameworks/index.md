@@ -30,7 +30,19 @@ You can find all the `vite-plugin-pwa` virtual modules declarations in the follo
 declare module 'virtual:pwa-register' {
   export interface RegisterSWOptions {
     immediate?: boolean
+    /**
+     * Called when the service worker has taken control and the page would
+     * normally reload.  Provide this callback to fully control the reload
+     * flow (e.g. defer reload until the next SPA navigation).
+     *
+     * When omitted, the plugin calls `window.location.reload()` automatically.
+     */
     onNeedReload?: () => void
+    /**
+     * `prompt` mode only — called when a new service worker has installed
+     * and is waiting to activate.  Use it to show an "update available"
+     * prompt to the user.
+     */
     onNeedRefresh?: () => void
     onOfflineReady?: () => void
     /**
@@ -78,6 +90,17 @@ You need to show a ready to work offline message to the user with an OK button i
 
 When the user clicks the `OK` button, just hide the prompt shown on `onOfflineReady` method.
 
+By default the plugin calls `window.location.reload()` when the updated service worker activates. If you need to defer the reload, pass `onNeedReload` — the plugin will call it instead:
+
+```ts
+const updateSW = registerSW({
+  onNeedReload() {
+    // You control when to reload.
+  },
+  onOfflineReady() {},
+})
+```
+
 ### Prompt For Update
 
 When using `registerType: 'prompt'`, you **must** import the virtual module:
@@ -96,6 +119,19 @@ You will need to:
 - show a ready to work offline message to the user with an OK button inside `onOfflineReady` method.
 
 When the user clicks the "refresh" button when `onNeedRefresh` called, then call `updateSW()` function; the page will reload and the up-to-date content will be served.
+
+By default the plugin calls `window.location.reload()` after the new service worker takes control. If you need to defer the reload, pass `onNeedReload`:
+
+```ts
+const updateSW = registerSW({
+  onNeedRefresh() {},
+  onOfflineReady() {},
+  onNeedReload() {
+    // Called instead of window.location.reload().
+    // You control when to reload.
+  },
+})
+```
 
 In any case, when the user clicks the `Cancel` or `OK` buttons in case `onNeedRefresh` or `onOfflineReady` respectively, close the corresponding showed prompt.
 

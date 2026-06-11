@@ -4,9 +4,9 @@ title: Automatic reload | Guide
 
 # Automatic reload
 
-With this behavior, once the browser detects a new version of your application, then, it will update the caches and will reload any browser windows/tabs with the application opened automatically to take the control.
+With this behavior, once the browser detects a new version of your application, the new service worker installs, activates, and takes control automatically — no user interaction is required.
 
-If you need full control over *when* the app reloads (for example, to defer the reload until the next SPA navigation), provide an `onNeedReload` callback when registering the service worker.
+By default the plugin calls `window.location.reload()` as soon as the updated service worker activates. If you need full control over *when* the page reloads (for example, to defer reload until the next SPA navigation or to save form data first), provide an `onNeedReload` callback — the plugin will call it **instead of** reloading, and you decide when to navigate or reload.
 
 The disadvantage of using this behavior is that the user can lose data in any browser windows/tabs in which the application is open and is filling in a form.
 
@@ -52,10 +52,9 @@ You must include the following code on your `main.ts` or `main.js` file:
 import { registerSW } from 'virtual:pwa-register'
 
 const updateSW = registerSW({
-  onOfflineReady() {},
-  onNeedReload() {
-    // called when the updated service worker takes control.
-    // default behavior (when omitted) is: window.location.reload()
+  onOfflineReady() {
+    // Called on first install (not an update).
+    // Show a "ready to work offline" message if desired.
   },
 })
 ```
@@ -63,6 +62,45 @@ const updateSW = registerSW({
 You will need to show a ready to work offline dialog to the user with an `OK` button inside `onOfflineReady` callback.
 
 When the user clicks the `OK` button, just hide the prompt shown on `onOfflineReady` method.
+
+### Controlling the reload with `onNeedReload`
+
+When a new service worker activates in `autoUpdate` mode, the plugin calls `window.location.reload()` by default. If you need to defer or customize the reload, provide `onNeedReload` — the plugin will call it **instead of** reloading automatically:
+
+| `onNeedReload` provided? | What happens |
+|---|---|
+| **No** (default) | `window.location.reload()` is called as soon as the updated SW activates. |
+| **Yes** | Your `onNeedReload` callback is called. You decide when to reload. |
+
+::: warning
+If you provide `onNeedReload` but never trigger a reload or navigation, the user will stay on stale assets until they manually refresh the page.
+:::
+
+#### TypeScript Example
+
+```ts
+import { registerSW } from 'virtual:pwa-register'
+
+let pendingReload = false
+
+const updateSW = registerSW({
+  onNeedReload() {
+    // The updated SW has activated. Instead of reloading immediately,
+    // defer until the next route change to avoid interrupting the user.
+    pendingReload = true
+  },
+  onOfflineReady() {
+    console.log('App ready to work offline')
+  },
+})
+
+// Example: reload on SPA route change
+router.afterEach(() => {
+  if (pendingReload) {
+    window.location.reload()
+  }
+})
+```
 
 ### SSR/SSG
 
