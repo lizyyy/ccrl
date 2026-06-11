@@ -1358,12 +1358,33 @@ sections do not have.
 
 ``socket``
 
-  The FastCGI socket for this program, either TCP or UNIX domain
-  socket. For TCP sockets, use this format: ``tcp://localhost:9002``.
-  For UNIX domain sockets, use ``unix:///absolute/path/to/file.sock``.
+  The FastCGI socket for this program, either TCP or UNIX domain socket.
+  All child processes in the group share a single socket; the socket is
+  created by the parent before the first child is spawned and passed to
+  each child on file descriptor ``0``.
+
+  **TCP sockets** use the format ``tcp://HOST:PORT``, where ``HOST`` is a
+  hostname or IP address and ``PORT`` is a decimal port number.  Examples:
+
+  .. code-block:: ini
+
+     socket=tcp://localhost:9002
+     socket=tcp://127.0.0.1:9002
+     socket=tcp://0.0.0.0:8080
+
+  **UNIX domain sockets** use the format ``unix://ABSOLUTE_PATH``.  The
+  path after ``unix://`` must be absolute (start with ``/``), which means
+  a valid value always has three slashes after ``unix:``.  Examples:
+
+  .. code-block:: ini
+
+     socket=unix:///var/run/supervisor/myapp.sock
+     socket=unix:///tmp/%(program_name)s.sock
+
   String expressions are evaluated against a dictionary containing the
-  keys "program_name" and "here" (the directory of the supervisord
-  config file).
+  keys ``program_name`` and ``here`` (the directory of the supervisord
+  config file).  ``%(process_num)s`` is **not** available because the
+  socket is shared across all processes in the group.
 
   *Default*: No default.
 
@@ -1373,7 +1394,8 @@ sections do not have.
 
 ``socket_backlog``
 
-  Sets socket listen(2) backlog.
+  Sets socket listen(2) backlog.  Must be an integer between 1 and
+  65535.
 
   *Default*: socket.SOMAXCONN
 
@@ -1383,11 +1405,19 @@ sections do not have.
 
 ``socket_owner``
 
-  For UNIX domain sockets, this parameter can be used to specify the user
-  and group for the FastCGI socket. May be a UNIX username (e.g. chrism)
-  or a UNIX username and group separated by a colon (e.g. chrism:wheel).
+  Specify the user and group ownership of the socket file.  May be a
+  UNIX username (e.g. ``chrism``) or a UNIX username and group separated
+  by a colon (e.g. ``chrism:wheel``).
 
-  *Default*: Uses the user and group set for the fcgi-program
+  .. note::
+
+     This option applies **only** to UNIX domain sockets.  Setting it on
+     a ``tcp://`` socket is a configuration error and will prevent
+     supervisord from starting.
+
+  *Default*: Uses the user and group set for the fcgi-program.  If no
+  ``user`` is set on the fcgi-program and the supervisor process runs as
+  root, the socket ownership is not changed.
 
   *Required*:  No.
 
@@ -1395,8 +1425,14 @@ sections do not have.
 
 ``socket_mode``
 
-  For UNIX domain sockets, this parameter can be used to specify the
-  permission mode.
+  Set the UNIX permission mode of the socket file, as an octal value
+  (e.g. ``0700``, ``0770``, ``0777``).
+
+  .. note::
+
+     This option applies **only** to UNIX domain sockets.  Setting it on
+     a ``tcp://`` socket is a configuration error and will prevent
+     supervisord from starting.
 
   *Default*: 0700
 
@@ -1404,11 +1440,79 @@ sections do not have.
 
   *Introduced*: 3.0
 
+``process_name`` and ``numprocs``
+
+  These options are inherited from ``[program:x]`` but have an important
+  interaction for ``fcgi-program`` sections.  When ``numprocs`` is
+  greater than 1, ``process_name`` **must** contain ``%(process_num)s``
+  (or a variant such as ``%(process_num)02d``) so that each child process
+  receives a unique name.  Supervisor will refuse to start if this
+  condition is not met.
+
+  .. code-block:: ini
+
+     ; Valid: numprocs > 1 with %(process_num) in process_name
+     numprocs=4
+     process_name=%(program_name)s_%(process_num)02d
+
+     ; Valid: numprocs = 1 (default), process_name may omit %(process_num)
+     numprocs=1
+     process_name=%(program_name)s
+
 Consult :ref:`programx_section` for other allowable keys, delta the
 above constraints and additions.
 
+.. _fcgi_common_errors:
+
+Common ``[fcgi-program:x]`` Configuration Errors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The following mistakes are caught by Supervisor at startup and will
+produce a ``ValueError``.
+
+**Missing ``socket``.**
+  Every ``[fcgi-program:x]`` section requires a ``socket`` line.
+
+**Unrecognized protocol.**
+  The ``socket`` value must start with ``tcp://`` or ``unix://``.  Any
+  other scheme (e.g. ``http://``, ``junk://``) is rejected.
+
+**Relative UNIX socket path.**
+  ``unix://relative/path/to.sock`` is invalid; the path must be absolute
+  (e.g. ``unix:///absolute/path/to.sock``).
+
+**Malformed TCP socket.**
+  The TCP format must be ``tcp://HOST:PORT`` with a decimal port number.
+  Values like ``tcp://missingport`` or ``tcp://host:`` are rejected.
+
+**Using** ``%(process_num)s`` **in** ``socket``\ **.**
+  The ``socket`` value only supports ``%(program_name)s`` and ``%(here)s``
+  as expansion variables.  ``%(process_num)s`` is not available because
+  the socket is shared by all processes in the group.
+
+**Setting** ``socket_owner`` **or** ``socket_mode`` **on a TCP socket.**
+  These options only apply to UNIX domain sockets.  Setting either on a
+  ``tcp://`` socket is a configuration error.
+
+**Invalid** ``socket_owner``\ **.**
+  The user (or user:group) specified in ``socket_owner`` must exist on
+  the system.
+
+**Invalid** ``socket_mode``\ **.**
+  The value must be a valid octal number (e.g. ``0700``).  Non-octal
+  strings like ``junk`` are rejected.
+
+**Invalid** ``socket_backlog``\ **.**
+  Must be an integer in the range 1 to 65535.
+
+**Missing** ``%(process_num)`` **in** ``process_name`` **when** ``numprocs > 1``\ **.**
+  When running multiple child processes, ``process_name`` must include
+  ``%(process_num)`` so each process gets a unique name.
+
 ``[fcgi-program:x]`` Section Example
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+UNIX domain socket with multiple processes:
 
 .. code-block:: ini
 
@@ -1443,6 +1547,17 @@ above constraints and additions.
    stderr_events_enabled=false
    environment=A="1",B="2"
    serverurl=AUTO
+
+TCP socket with a single process:
+
+.. code-block:: ini
+
+   [fcgi-program:myapp]
+   command=/usr/bin/myapp.fcgi
+   socket=tcp://localhost:9002
+   process_name=%(program_name)s
+   numprocs=1
+   user=www-data
 
 ``[eventlistener:x]`` Section Settings
 --------------------------------------
