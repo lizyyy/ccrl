@@ -129,8 +129,8 @@ The build process may be configured through the following environment variables:
 | `RUBY_BUILD_ARIA2_OPTS`         | Additional options to pass to `aria2c` for downloading.                                          |
 | `RUBY_BUILD_CURL_OPTS`          | Additional options to pass to `curl` for downloading.                                            |
 | `RUBY_BUILD_WGET_OPTS`          | Additional options to pass to `wget` for downloading.                                            |
-| `RUBY_BUILD_MIRROR_URL`         | Custom mirror URL root.                                                                          |
-| `RUBY_BUILD_MIRROR_PACKAGE_URL` | Custom complete mirror URL (e.g. http://mirror.example.com/package-1.0.0.tar.gz).                |
+| `RUBY_BUILD_MIRROR_URL`         | Mirror URL root; downloads are tried at `<mirror>/<sha256>`. See [Package Mirrors](#package-mirrors). |
+| `RUBY_BUILD_MIRROR_PACKAGE_URL` | Complete mirror URL; used only when `RUBY_BUILD_MIRROR_URL` is not set. See [Package Mirrors](#package-mirrors). |
 | `RUBY_BUILD_SKIP_MIRROR`        | Bypass the download mirror and fetch all package files from their original URLs.                 |
 | `RUBY_BUILD_TARBALL_OVERRIDE`   | Override the URL to fetch the ruby tarball from, optionally followed by `#checksum`.             |
 | `RUBY_BUILD_DEFINITIONS`        | Colon-separated list of paths to search for build definition files.                              |
@@ -173,29 +173,45 @@ See the next section for more information on how to author checksums.
 
 #### Package Mirrors
 
-You may specify a custom mirror by setting `RUBY_BUILD_MIRROR_URL`. When set,
-ruby-build will first attempt to download packages from the mirror before falling
-back to the original URL.
+ruby-build supports two mirror variables. They differ in how the download URL is
+constructed:
+
+**`RUBY_BUILD_MIRROR_URL`** — a URL root. ruby-build appends the package's
+SHA-256 checksum to form the download URL:
 
 ```sh
-# example:
 export RUBY_BUILD_MIRROR_URL="https://my-mirror.example.com"
-install_package "ruby-2.6.5" "https://ruby-lang.org/ruby-2.6.5.tgz#<SHA2>"
-# Will first try: https://my-mirror.example.com/<SHA2>
+# For a package whose checksum is ba988b1bb425…, ruby-build will try:
+#   https://my-mirror.example.com/ba988b1bb425…
 ```
 
-ruby-build will first try to fetch this package from `$RUBY_BUILD_MIRROR_URL/<SHA2>`
-(note: this is the complete URL), where `<SHA2>` is the checksum for the file. It
-will fall back to downloading the package from the original location if:
-- the package was not found on the mirror;
-- the mirror is down;
-- the download is corrupt, i.e. the file's checksum doesn't match;
-- no tool is available to calculate the checksum; or
-- `RUBY_BUILD_SKIP_MIRROR` is enabled.
+**`RUBY_BUILD_MIRROR_PACKAGE_URL`** — a complete, ready-to-use URL. Use this
+when your mirror keeps original filenames instead of checksum-based paths:
 
-If a mirror site doesn't conform to the above URL format, you can specify the
-complete URL by setting `RUBY_BUILD_MIRROR_PACKAGE_URL`. It behaves the same as
-`RUBY_BUILD_MIRROR_URL` except being a complete URL.
+```sh
+export RUBY_BUILD_MIRROR_PACKAGE_URL="https://my-mirror.example.com/ruby-3.4.1.tar.gz"
+# ruby-build will try this URL exactly as given.
+```
+
+`RUBY_BUILD_MIRROR_URL` takes priority. `RUBY_BUILD_MIRROR_PACKAGE_URL` is only
+consulted when `RUBY_BUILD_MIRROR_URL` is empty or unset.
+
+##### Fallback to the original URL
+
+When a mirror URL is in effect, ruby-build issues an HTTP HEAD request to the
+mirror first. If the HEAD succeeds, it downloads from the mirror and verifies
+the checksum. ruby-build falls back to the original URL if:
+- the HEAD request fails (mirror is down or file not found); or
+- the download from the mirror fails; or
+- the downloaded file's checksum does not match.
+
+##### When mirrors are bypassed entirely
+
+Mirrors are never attempted (ruby-build downloads from the original URL
+directly) when any of the following is true:
+- `RUBY_BUILD_SKIP_MIRROR` is set to a non-empty value;
+- the system has no SHA-256 tool (`shasum`, `openssl`, or `sha256sum`); or
+- the package URL in the build definition has no `#checksum` fragment.
 
 #### Keeping the build directory after installation
 
