@@ -942,6 +942,66 @@ func TestStatusAlertClearedBeforeSend(t *testing.T) {
 	})
 }
 
+func TestRestorePendingStatusAlertsRecoveryCancelsPendingAfterRestart(t *testing.T) {
+	hub, user := beszelTests.GetHubWithUser(t)
+	defer hub.Cleanup()
+
+	userSettings, err := hub.FindFirstRecordByFilter("user_settings", "user={:user}", map[string]any{"user": user.Id})
+	require.NoError(t, err)
+	userSettings.Set("settings", `{"emails":["test@example.com"],"webhooks":[]}`)
+	require.NoError(t, hub.Save(userSettings))
+
+	// System is already down before the hub restarts.
+	systems, err := beszelTests.CreateSystems(hub, 1, user.Id, "down")
+	require.NoError(t, err)
+	system := systems[0]
+
+	_, err = beszelTests.CreateRecord(hub, "alerts", map[string]any{
+		"name":      "Status",
+		"system":    system.Id,
+		"user":      user.Id,
+		"min":       1,
+		"triggered": false,
+	})
+	require.NoError(t, err)
+
+	initialEmailCount := hub.TestMailer.TotalSend()
+
+	// Simulate hub restart: a fresh AlertManager with no in-memory state.
+	am := alerts.NewTestAlertManagerWithoutWorker(hub)
+
+	// Restore pending alerts as the hub would on startup.
+	require.NoError(t, am.RestorePendingStatusAlerts())
+	assert.Equal(t, 1, am.GetPendingAlertsCount(), "restored pending alert should be queued for the still-down system")
+
+	// System recovers BEFORE the restored delay expires.
+	system.Set("status", "up")
+	require.NoError(t, hub.SaveNoValidate(system))
+	require.NoError(t, am.HandleStatusAlerts("up", system))
+
+	assert.Zero(t, am.GetPendingAlertsCount(), "recovery should cancel the restored pending alert")
+	assert.Equal(t, initialEmailCount, hub.TestMailer.TotalSend(), "no down or up notification should be sent when recovery beats the restored delay")
+
+	// Expire and process to confirm nothing leaks.
+	am.ForceExpirePendingAlerts()
+	processed, err := am.ProcessPendingAlerts()
+	require.NoError(t, err)
+	assert.Empty(t, processed, "no alerts should remain processable after recovery cancelled the pending alert")
+	assert.Equal(t, initialEmailCount, hub.TestMailer.TotalSend(), "email count should remain unchanged after force-processing")
+
+	// Alert record must stay untriggered.
+	alertRecords, err := hub.FindAllRecords("alerts")
+	require.NoError(t, err)
+	for _, rec := range alertRecords {
+		assert.False(t, rec.GetBool("triggered"), "alert should remain untriggered when recovery cancelled the restored pending alert")
+	}
+
+	// No alert history should exist.
+	historyCount, err := hub.CountRecords("alerts_history")
+	require.NoError(t, err)
+	assert.Zero(t, historyCount, "no alert history should be created when the pending alert was cancelled before firing")
+}
+
 func TestCancelPendingStatusAlertsClearsAllAlertsForSystem(t *testing.T) {
 	hub, user := beszelTests.GetHubWithUser(t)
 	defer hub.Cleanup()
