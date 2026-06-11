@@ -1531,7 +1531,10 @@ above constraints and additions.
 
 Adding ``rpcinterface:x`` settings in the configuration file is only
 useful for people who wish to extend supervisor with additional custom
-behavior.
+behavior.  For a detailed guide on writing RPC interface plugins --
+including the factory signature, how configuration options are passed
+as keyword arguments, method dispatch rules, and a complete working
+example -- see :doc:`xmlrpc`.
 
 In the sample config file (see :ref:`create_config`), there is a section
 which is named ``[rpcinterface:supervisor]``.  By default it looks like the
@@ -1544,8 +1547,10 @@ following.
 
 The ``[rpcinterface:supervisor]`` section *must* remain in the
 configuration for the standard setup of supervisor to work properly.
-If you don't want supervisor to do anything it doesn't already do out
-of the box, this is all you need to know about this type of section.
+The ``supervisorctl`` command-line client calls
+``supervisor.getVersion()`` during startup; without this section the
+call fails with an ``UNKNOWN_METHOD`` fault and ``supervisorctl``
+refuses to operate (see :ref:`rpcinterface_supervisor_required`).
 
 However, if you wish to add rpc interface namespaces in order to
 customize supervisor, you may add additional ``[rpcinterface:foo]``
