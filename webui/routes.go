@@ -198,6 +198,7 @@ func (app *App) registerRoutes(pool *state.AgentPool, webapp *fiber.App) {
 	webapp.Get("/api/skills/search", app.SearchSkills)
 	webapp.Post("/api/skills", app.CreateSkill)
 	webapp.Get("/api/skills/export/*", app.ExportSkill)
+	webapp.Post("/api/skills/import/preview", app.PreviewSkillImport)
 	webapp.Post("/api/skills/import", app.ImportSkill)
 	webapp.Get("/api/skills/:name", app.GetSkill)
 	webapp.Put("/api/skills/:name", app.UpdateSkill)

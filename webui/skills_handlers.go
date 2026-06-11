@@ -1,6 +1,9 @@
 package webui
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"io"
 	"net/http"
@@ -410,6 +413,188 @@ func (a *App) ImportSkill(c *fiber.Ctx) error {
 		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "failed to read imported skill"})
 	}
 	return c.Status(http.StatusCreated).JSON(skillToResponse(*skill))
+}
+
+type previewResourceEntry struct {
+	Path string `json:"path"`
+	Size int64  `json:"size"`
+	Type string `json:"type"`
+}
+
+type previewConflict struct {
+	Exists  bool   `json:"exists"`
+	Message string `json:"message,omitempty"`
+}
+
+type previewResourceSummary struct {
+	Scripts    []previewResourceEntry `json:"scripts"`
+	References []previewResourceEntry `json:"references"`
+	Assets     []previewResourceEntry `json:"assets"`
+}
+
+type previewResponse struct {
+	Name          string                 `json:"name"`
+	Description   string                 `json:"description"`
+	License       string                 `json:"license,omitempty"`
+	Compatibility string                 `json:"compatibility,omitempty"`
+	Metadata      map[string]string      `json:"metadata,omitempty"`
+	AllowedTools  string                 `json:"allowed-tools,omitempty"`
+	Resources     previewResourceSummary `json:"resources"`
+	Conflict      previewConflict        `json:"conflict"`
+}
+
+func (a *App) PreviewSkillImport(c *fiber.Ctx) error {
+	svc := a.skillsSvc()
+	if svc == nil {
+		return skillsUnavailable(c)
+	}
+	mgr, err := svc.GetManager()
+	if err != nil || mgr == nil {
+		return skillsNoDir(c)
+	}
+	fsManager, ok := mgr.(*skilldomain.FileSystemManager)
+	if !ok {
+		return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "unsupported manager type"})
+	}
+
+	file, err := c.FormFile("file")
+	if err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "file is required"})
+	}
+	const maxArchiveSize = 50 * 1024 * 1024
+	if file.Size > maxArchiveSize {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "archive too large"})
+	}
+	if file.Size <= 0 {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid file size"})
+	}
+	src, err := file.Open()
+	if err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "failed to open uploaded file"})
+	}
+	defer src.Close()
+	archiveData := make([]byte, int(file.Size))
+	n, err := io.ReadFull(src, archiveData)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "failed to read file"})
+	}
+	archiveData = archiveData[:n]
+
+	// Open gzip — rejects corrupt/non-gzip data
+	gzr, err := gzip.NewReader(bytes.NewReader(archiveData))
+	if err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": fmt.Sprintf("invalid gzip archive: %v", err)})
+	}
+	defer gzr.Close()
+
+	tarReader := tar.NewReader(gzr)
+
+	var skillName string
+	var skillMdContent string
+	var hasSkillMd bool
+	scripts := []previewResourceEntry{}
+	references := []previewResourceEntry{}
+	assets := []previewResourceEntry{}
+
+	// Single pass: validate structure and collect metadata + resources
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": fmt.Sprintf("failed to read tar header: %v", err)})
+		}
+
+		// Path traversal check
+		if strings.Contains(header.Name, "..") {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": fmt.Sprintf("invalid path in archive: %s", header.Name)})
+		}
+
+		parts := strings.Split(header.Name, "/")
+
+		// Extract skill name from first entry
+		if skillName == "" && len(parts) > 0 {
+			skillName = parts[0]
+			if err := skilldomain.ValidateSkillName(skillName); err != nil {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": fmt.Sprintf("invalid skill name in archive: %v", err)})
+			}
+		}
+
+		// Skip root directory entry
+		if len(parts) < 2 {
+			continue
+		}
+		relPath := strings.Join(parts[1:], "/")
+
+		// Read SKILL.md content into memory
+		if header.Typeflag == tar.TypeReg && relPath == "SKILL.md" {
+			data, err := io.ReadAll(tarReader)
+			if err != nil {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "failed to read SKILL.md from archive"})
+			}
+			skillMdContent = string(data)
+			hasSkillMd = true
+			continue
+		}
+
+		// Collect resource entries for regular files
+		if header.Typeflag == tar.TypeReg && relPath != "" {
+			resType := string(skilldomain.GetResourceType(relPath))
+			entry := previewResourceEntry{
+				Path: relPath,
+				Size: header.Size,
+				Type: resType,
+			}
+			switch skilldomain.GetResourceType(relPath) {
+			case skilldomain.ResourceTypeScript:
+				scripts = append(scripts, entry)
+			case skilldomain.ResourceTypeReference:
+				references = append(references, entry)
+			default:
+				assets = append(assets, entry)
+			}
+		}
+	}
+
+	if skillName == "" {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "archive does not contain a skill directory"})
+	}
+	if !hasSkillMd {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "archive does not contain SKILL.md file"})
+	}
+
+	// Parse and validate frontmatter
+	metadata, _, err := skilldomain.ParseFrontmatter(skillMdContent)
+	if err != nil {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": fmt.Sprintf("failed to parse SKILL.md: %v", err)})
+	}
+	if metadata.Name != skillName {
+		return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": fmt.Sprintf("skill name in frontmatter (%s) does not match directory name (%s)", metadata.Name, skillName)})
+	}
+
+	// Check conflict with existing skills
+	conflict := previewConflict{}
+	skillsDir := fsManager.GetSkillsDir()
+	if _, err := os.Stat(filepath.Join(skillsDir, skillName)); err == nil {
+		conflict.Exists = true
+		conflict.Message = fmt.Sprintf("skill '%s' already exists", skillName)
+	}
+
+	return c.JSON(previewResponse{
+		Name:          metadata.Name,
+		Description:   metadata.Description,
+		License:       metadata.License,
+		Compatibility: metadata.Compatibility,
+		Metadata:      metadata.Metadata,
+		AllowedTools:  metadata.AllowedTools,
+		Resources: previewResourceSummary{
+			Scripts:    scripts,
+			References: references,
+			Assets:     assets,
+		},
+		Conflict: conflict,
+	})
 }
 
 func (a *App) ListSkillResources(c *fiber.Ctx) error {
