@@ -381,8 +381,13 @@ follows.
 
 ``nocleanup``
 
-  Prevent supervisord from clearing any existing ``AUTO``
+  Prevent :program:`supervisord` from clearing any existing ``AUTO``
   child log files at startup time.  Useful for debugging.
+
+  When ``false`` (the default), :program:`supervisord` scans
+  ``childlogdir`` at startup and deletes all ``AUTO`` log files
+  (and their rotated backups) that match the current ``identifier``.
+  Set to ``true`` to keep those files for post-mortem inspection.
 
   *Default*:  false
 
@@ -395,6 +400,12 @@ follows.
   The directory used for ``AUTO`` child log files.  This option can
   include the value ``%(here)s``, which expands to the directory in
   which the :program:`supervisord` configuration file was found.
+
+  ``AUTO`` log files in this directory are named following the pattern
+  ``{process_name}-{channel}---{identifier}-{random}.log`` (e.g.
+  ``myapp-stdout---supervisor-abc123de.log``).  When ``nocleanup``
+  is ``false`` (the default), files matching this pattern are deleted
+  from ``childlogdir`` each time :program:`supervisord` starts.
 
   *Default*: value of Python's :func:`tempfile.gettempdir`
 
@@ -924,6 +935,13 @@ where specified.
      (``stdout_logfile``) when rotation (``stdout_logfile_maxbytes``)
      is enabled.  This will result in the file being corrupted.
 
+     When ``numprocs`` > 1, use ``%(process_num)s`` or another unique
+     expansion in the path (e.g.
+     ``/var/log/myapp-%(process_num)s.log``) so that each process
+     writes to its own file.  ``AUTO`` mode does not have this problem
+     because each process automatically receives a unique temporary
+     file.
+
   .. note::
 
     If ``stdout_logfile`` is set to a special file like ``/dev/stdout``
@@ -1008,6 +1026,10 @@ where specified.
      It is not possible for two processes to share a single log file
      (``stderr_logfile``) when rotation (``stderr_logfile_maxbytes``)
      is enabled.  This will result in the file being corrupted.
+
+     When ``numprocs`` > 1, use ``%(process_num)s`` or another unique
+     expansion in the path so that each process writes to its own
+     file.  See the note under ``stdout_logfile`` for details.
 
   .. note::
 
