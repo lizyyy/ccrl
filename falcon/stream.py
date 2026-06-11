@@ -84,8 +84,26 @@ class BoundedStream(io.IOBase):
         if size is None or size == -1 or size > self._bytes_remaining:
             size = self._bytes_remaining
 
-        self._bytes_remaining -= size
-        return target(size)
+        result = target(size)
+
+        # NOTE: Update _bytes_remaining based on the *actual* number of
+        # bytes read rather than the requested size, and clamp to zero.
+        # This is important because:
+        #   - readlines(hint) may read *more* bytes than hint (it reads
+        #     complete lines until accumulated bytes >= hint)
+        #   - readline(limit) or read(size) may return *fewer* bytes
+        #     than requested (short line, or underlying stream at EOF)
+        # Without clamping, _bytes_remaining could go negative, causing
+        # subsequent reads to coerce size to a negative value and read
+        # all remaining data from the underlying stream.
+        if isinstance(result, list):
+            self._bytes_remaining = max(
+                0, self._bytes_remaining - sum(len(line) for line in result)
+            )
+        else:
+            self._bytes_remaining = max(0, self._bytes_remaining - len(result))
+
+        return result
 
     def readable(self) -> bool:
         """Return ``True`` always."""
