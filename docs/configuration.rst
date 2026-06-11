@@ -843,29 +843,89 @@ where specified.
 
 ``stopasgroup``
 
-  If true, the flag causes supervisor to send the stop signal to the
-  whole process group and implies ``killasgroup`` is true.  This is useful
-  for programs, such as Flask in debug mode, that do not propagate
-  stop signals to their children, leaving them orphaned.
+  Controls whether the *initial stop signal* (configured by
+  ``stopsignal``, typically ``SIGTERM``) is sent to the entire UNIX
+  process group rather than just the main process.
 
-  *Default*: false
+  Supervisor stops a process in two phases:
+
+  1. Send the stop signal and wait up to ``stopwaitsecs`` seconds.
+  2. If the process is still alive, send a final ``SIGKILL``.
+
+  ``stopasgroup`` governs **phase 1 only**; ``killasgroup`` governs
+  **phase 2**.  This is useful for programs (e.g. Flask in debug mode,
+  shell wrappers, or any process that spawns children) that do not
+  propagate the stop signal to their children, which would otherwise be
+  left orphaned.
+
+  *Default*: ``false``
 
   *Required*:  No.
 
   *Introduced*: 3.0b1
 
+  .. note::
+
+     Setting ``stopasgroup=true`` implies ``killasgroup=true``; the
+     combination ``stopasgroup=true, killasgroup=false`` is illegal
+     and will cause a configuration error, because it would make no
+     sense to stop the whole group gracefully but then leave children
+     alive when resorting to ``SIGKILL``.
+
 ``killasgroup``
 
-  If true, when resorting to send SIGKILL to the program to terminate
-  it send it to its whole process group instead, taking care of its
-  children as well, useful e.g with Python programs using
-  :mod:`multiprocessing`.
+  Controls whether the *final* ``SIGKILL`` (sent after ``stopwaitsecs``
+  elapses, or when an immediate kill is required) targets the entire
+  UNIX process group rather than just the main process.
 
-  *Default*: false
+  Defaults to the value of ``stopasgroup``.  You may set
+  ``killasgroup=true`` independently when you want the stop signal to
+  reach only the main process (``stopasgroup=false``), but still want
+  ``SIGKILL`` to clean up the entire group — this is useful with
+  Python programs using :mod:`multiprocessing` where the parent handles
+  the stop signal but worker children do not.
+
+  *Default*: value of ``stopasgroup`` (which defaults to ``false``)
 
   *Required*:  No.
 
   *Introduced*: 3.0a11
+
+  **Summary of valid combinations:**
+
+  ==================  ==================  =========================================
+  ``stopasgroup``     ``killasgroup``     Effect
+  ==================  ==================  =========================================
+  ``false``           ``false``           Stop signal and SIGKILL go to main process
+                                          only. (default)
+  ``true``            ``true``            Both go to the entire process group.
+  ``false``           ``true``            Stop signal goes to main process; SIGKILL
+                                          goes to the entire group.
+  ``true``            ``false``           **Illegal** — raises a configuration error.
+  ==================  ==================  =========================================
+
+  **Example — wrapper process that spawns children:**
+
+  A shell script or wrapper that forks workers (e.g. Gunicorn, Celery,
+  or a custom launcher) needs both signals to reach the group:
+
+  .. code-block:: ini
+
+     [program:myapp]
+     command=/path/to/wrapper.sh
+     stopasgroup=true            ; implies killasgroup=true
+     stopwaitsecs=5
+
+  If the wrapper itself handles ``SIGTERM`` but its worker children do
+  not, use only ``killasgroup``:
+
+  .. code-block:: ini
+
+     [program:myapp]
+     command=/path/to/wrapper.sh
+     stopasgroup=false
+     killasgroup=true            ; SIGKILL cleans up lingering workers
+     stopwaitsecs=10
 
 ``user``
 
