@@ -150,3 +150,64 @@ async fn actual_type() {
     let type_name: Vec<&String> = registry.schemas.keys().collect();
     assert_eq!(&type_name, &["MyObj"]);
 }
+
+#[tokio::test]
+async fn content_type_and_actual_type() {
+    #[derive(Debug, Object)]
+    struct MyObj {
+        value: i32,
+    }
+
+    // The variant stores raw `Binary`, but documents itself with a custom
+    // `content_type` *and* an `actual_type`. The documented schema must follow
+    // `actual_type` (Json<MyObj>), while the content type follows the explicit
+    // override - and the live response must agree with both.
+    #[derive(Debug, ResponseContent)]
+    enum MyRespContent {
+        #[oai(content_type = "application/json2", actual_type = "Json<MyObj>")]
+        A(Binary<Vec<u8>>),
+    }
+
+    #[derive(Debug, ApiResponse)]
+    enum MyResponse {
+        /// Ok
+        #[oai(status = 200)]
+        Ok(MyRespContent),
+    }
+
+    struct Api;
+
+    #[OpenApi]
+    impl Api {
+        #[oai(path = "/", method = "get")]
+        async fn test(&self) -> MyResponse {
+            MyResponse::Ok(MyRespContent::A(Binary(b"{ \"value\": 100 }".to_vec())))
+        }
+    }
+
+    let meta: MetaApi = Api::meta().remove(0);
+    let operator = &meta.paths[0].operations[0];
+    let response = &operator.responses.responses[0];
+    assert_eq!(response.status, Some(200));
+
+    let media = &response.content[0];
+    // Content type comes from the explicit `content_type` override.
+    assert_eq!(media.content_type, "application/json2");
+    // Schema comes from `actual_type`, NOT the stored `Binary` field. Before the
+    // fix the `content_type` branch forced this to `Binary`'s schema, leaving the
+    // document inconsistent with the registered/real type.
+    assert_eq!(media.schema, <Json<MyObj>>::schema_ref());
+
+    // The real type's schema must be registered (and referenced), not dropped.
+    let mut registry = Registry::new();
+    Api::register(&mut registry);
+    let type_name: Vec<&String> = registry.schemas.keys().collect();
+    assert_eq!(&type_name, &["MyObj"]);
+
+    // The actual HTTP response must match the documented content type and body.
+    let ep = OpenApiService::new(Api, "test", "1.0");
+    let cli = TestClient::new(ep);
+    let resp = cli.get("/").send().await;
+    resp.assert_content_type("application/json2");
+    resp.assert_json(&serde_json::json!({ "value": 100 })).await;
+}

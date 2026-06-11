@@ -60,23 +60,19 @@ pub(crate) fn generate(args: DeriveInput) -> GeneratorResult<TokenStream> {
                 // Item(payload)
                 let item_ty = &variant.fields.fields[0];
 
-                let (content_type, schema_ref) = if let Some(content_type) = &variant.content_type {
+                // The type that describes this content in the OpenAPI document.
+                // `actual_type` always wins over the stored field type, even when
+                // `content_type` is also specified, so the documented schema stays
+                // in sync with the schema that gets registered below.
+                let doc_ty = variant.actual_type.as_ref().unwrap_or(item_ty);
+
+                let content_type = if let Some(content_type) = &variant.content_type {
                     let content_type = content_type.as_str();
-                    (
-                        quote!(#content_type),
-                        quote!(<#item_ty as #crate_name::payload::Payload>::schema_ref()),
-                    )
-                } else if let Some(actual_type) = &variant.actual_type {
-                    (
-                        quote!(<#actual_type as #crate_name::payload::Payload>::CONTENT_TYPE),
-                        quote!(<#actual_type as #crate_name::payload::Payload>::schema_ref()),
-                    )
+                    quote!(#content_type)
                 } else {
-                    (
-                        quote!(<#item_ty as #crate_name::payload::Payload>::CONTENT_TYPE),
-                        quote!(<#item_ty as #crate_name::payload::Payload>::schema_ref()),
-                    )
+                    quote!(<#doc_ty as #crate_name::payload::Payload>::CONTENT_TYPE)
                 };
+                let schema_ref = quote!(<#doc_ty as #crate_name::payload::Payload>::schema_ref());
 
                 let update_content_type = if let Some(content_type) = &variant.content_type {
                     let content_type = content_type.as_str();
@@ -106,11 +102,7 @@ pub(crate) fn generate(args: DeriveInput) -> GeneratorResult<TokenStream> {
                         schema: #schema_ref,
                     }
                 });
-                if let Some(actual_type) = &variant.actual_type {
-                    schemas.push(actual_type);
-                } else {
-                    schemas.push(item_ty);
-                };
+                schemas.push(doc_ty);
             }
             _ => {
                 return Err(
