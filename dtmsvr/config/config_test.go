@@ -15,6 +15,67 @@ func TestLoadFromEnv(t *testing.T) {
 	os.Setenv("T_DRIVER", "d1")
 	loadFromEnv("T", &ms)
 	assert.Equal(t, "d1", ms.Driver)
+	os.Unsetenv("T_DRIVER")
+}
+
+type envTestConf struct {
+	Name  string `yaml:"Name" default:"defaultName"`
+	Count int64  `yaml:"Count" default:"42"`
+}
+
+func TestLoadFromEnv_StringUnset(t *testing.T) {
+	os.Unsetenv("P_NAME")
+	c := envTestConf{}
+	loadFromEnv("P", &c)
+	assert.Equal(t, "defaultName", c.Name)
+}
+
+func TestLoadFromEnv_StringEmpty(t *testing.T) {
+	os.Setenv("P_NAME", "")
+	defer os.Unsetenv("P_NAME")
+	c := envTestConf{}
+	loadFromEnv("P", &c)
+	assert.Equal(t, "", c.Name)
+}
+
+func TestLoadFromEnv_StringOverride(t *testing.T) {
+	os.Setenv("P_NAME", "custom")
+	defer os.Unsetenv("P_NAME")
+	c := envTestConf{}
+	loadFromEnv("P", &c)
+	assert.Equal(t, "custom", c.Name)
+}
+
+func TestLoadFromEnv_Int64Unset(t *testing.T) {
+	os.Unsetenv("P_COUNT")
+	c := envTestConf{}
+	loadFromEnv("P", &c)
+	assert.Equal(t, int64(42), c.Count)
+}
+
+func TestLoadFromEnv_Int64Empty(t *testing.T) {
+	os.Setenv("P_COUNT", "")
+	defer os.Unsetenv("P_COUNT")
+	c := envTestConf{}
+	loadFromEnv("P", &c)
+	assert.Equal(t, int64(42), c.Count)
+}
+
+func TestLoadFromEnv_Int64Override(t *testing.T) {
+	os.Setenv("P_COUNT", "99")
+	defer os.Unsetenv("P_COUNT")
+	c := envTestConf{}
+	loadFromEnv("P", &c)
+	assert.Equal(t, int64(99), c.Count)
+}
+
+func TestLoadFromEnv_Int64Invalid(t *testing.T) {
+	os.Setenv("P_COUNT", "abc")
+	defer os.Unsetenv("P_COUNT")
+	assert.Panics(t, func() {
+		c := envTestConf{}
+		loadFromEnv("P", &c)
+	})
 }
 
 func TestLoadConfig(t *testing.T) {

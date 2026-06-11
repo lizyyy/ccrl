@@ -28,14 +28,14 @@ func loadFromEnvInner(prefix string, conf reflect.Value, defaultValue string) {
 			loadFromEnvInner(prefix+"_"+tag.Get("yaml"), conf.Field(i), tag.Get("default"))
 		}
 	case reflect.String:
-		str := os.Getenv(toUnderscoreUpper(prefix))
-		if str == "" {
+		str, ok := os.LookupEnv(toUnderscoreUpper(prefix))
+		if !ok {
 			str = defaultValue
 		}
 		conf.Set(reflect.ValueOf(str))
 	case reflect.Int64:
-		str := os.Getenv(toUnderscoreUpper(prefix))
-		if str == "" {
+		str, ok := os.LookupEnv(toUnderscoreUpper(prefix))
+		if !ok || str == "" {
 			str = defaultValue
 		}
 		if str == "" {
