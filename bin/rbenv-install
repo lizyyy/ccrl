@@ -9,8 +9,13 @@
 #
 #   -l, --list           List latest stable versions for each Ruby
 #   -L, --list-all       List all local versions, including outdated ones
-#   -f, --force          Allow overwriting an existing installed version
-#   -s, --skip-existing  Avoid overwriting an existing installed version
+#   -f, --force          Install even if the version already exists
+#   -s, --skip-existing  Skip installation if the version already exists
+#
+#   If the version already exists and neither -f nor -s is given, rbenv
+#   install will prompt for confirmation. In non-interactive environments
+#   (e.g. CI), where stdin is not a terminal, it will exit with an error.
+#   Use -s for idempotent installs or -f to force a reinstall.
 #
 #   ruby-build options:
 #

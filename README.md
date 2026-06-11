@@ -63,6 +63,39 @@ Basically, what ruby-build does when installing a Ruby version is this:
 
 Depending on the context, ruby-build does a little bit more than the above: for example, it will try to link Ruby to the appropriate OpenSSL version, even if that means downloading and compiling OpenSSL itself; it will discover and link to Homebrew-installed instances of some libraries like libyaml and readline, etc.
 
+### Reinstalling existing versions
+
+When the target version is already installed (i.e. `~/.rbenv/versions/<version>/bin` exists), `rbenv install` behaves differently depending on flags and context:
+
+| Scenario | Behavior |
+| --- | --- |
+| No flag, interactive terminal | Prompts `continue with installation? (y/N)` |
+| No flag, non-interactive (CI) | Prints error and exits 1 |
+| `--skip-existing` (`-s`) | Exits 0 silently — version is left as-is |
+| `--force` (`-f`) | Overwrites the existing version without prompting |
+
+In **CI pipelines** and other non-interactive environments (where stdin is not a TTY), `rbenv install` will refuse to overwrite an existing version unless you pass a flag:
+
+```sh
+# CI-safe: install only if not already present
+rbenv install -s 3.4.9
+
+# CI-safe: always rebuild from source, even if already installed
+rbenv install -f 3.4.9
+```
+
+Without `-s` or `-f`, CI runs will fail with:
+
+```
+rbenv: <prefix> already exists
+rbenv: must use `--force' or `--skip-existing' in non-interactive mode
+```
+
+> [!TIP]
+> Use `--skip-existing` for idempotent setup scripts where you just need a Ruby present. Use `--force` when you need a clean rebuild — for example, after changing compile flags or OpenSSL versions.
+
+If both `--force` and `--skip-existing` are given, `--force` takes precedence and the version is reinstalled.
+
 ### Ruby versions
 
 When listing "latest" Ruby versions, such as in `ruby-build --list` output, ruby-build only knows of Ruby versions that are bundled with this project. That means that when a new Ruby version comes out, ruby-build will not know about it immediately— you will have to upgrade ruby-build before you can use it to install the new Ruby version. This is because ruby-build bundles [definition files](#custom-build-definitions) for each individual Ruby version.
