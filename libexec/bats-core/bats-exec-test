@@ -200,7 +200,23 @@ bats_exit_trap() {
     fi
     # Only copy if BATS_OUT exists (it may not exist if test produced no output)
     if [[ -f "$BATS_OUT" ]]; then
-      cp "$BATS_OUT" "$BATS_GATHER_TEST_OUTPUTS_IN/$BATS_SUITE_TEST_NUMBER$try_suffix-${BATS_TEST_DESCRIPTION//\//%2F}.log"
+      local gather_basename="$BATS_SUITE_TEST_NUMBER$try_suffix-${BATS_TEST_DESCRIPTION//\//%2F}"
+      cp "$BATS_OUT" "$BATS_GATHER_TEST_OUTPUTS_IN/$gather_basename.log"
+      # Sidecar metadata to ease triaging flaky tests: records the status, test
+      # number, source file and try number in a machine-readable way, regardless
+      # of how the .log filename had to be escaped. ($state is not set on the
+      # retry path, so derive the status from $should_retry/$status instead.)
+      local gather_status=failed
+      if [[ -z "$should_retry" && "$status" -eq 0 ]]; then
+        gather_status=passed
+      fi
+      {
+        printf 'status=%s\n' "$gather_status"
+        printf 'test_number=%s\n' "$BATS_SUITE_TEST_NUMBER"
+        printf 'try_number=%s\n' "$BATS_TEST_TRY_NUMBER"
+        printf 'filename=%s\n' "$BATS_TEST_FILENAME"
+        printf 'test_name=%s\n' "$BATS_TEST_DESCRIPTION"
+      } >"$BATS_GATHER_TEST_OUTPUTS_IN/$gather_basename.meta"
     fi
   fi
   rm -f "$BATS_OUT"
