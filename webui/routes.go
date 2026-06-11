@@ -86,6 +86,9 @@ func (app *App) registerRoutes(pool *state.AgentPool, webapp *fiber.App) {
 	webapp.Get("/api/agent/:name/config", app.GetAgentConfig(pool))
 	webapp.Put("/api/agent/:name/config", app.UpdateAgentConfig(pool))
 
+	// Connector status endpoint (read-only, no external calls, secrets redacted)
+	webapp.Get("/api/agent/:name/connectors/status", app.GetConnectorStatus(pool))
+
 	// Metadata endpoint for agent configuration fields
 	webapp.Get("/api/agent/config/metadata", app.GetAgentConfigMeta(app.config.CustomActionsDir))
 
