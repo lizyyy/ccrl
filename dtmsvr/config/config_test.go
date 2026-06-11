@@ -17,6 +17,84 @@ func TestLoadFromEnv(t *testing.T) {
 	assert.Equal(t, "d1", ms.Driver)
 }
 
+func TestLoadFromEnvStringUnset(t *testing.T) {
+	// When env var is NOT set, the default tag value should be used
+	os.Unsetenv("T_DRIVER")
+	ms := MicroService{}
+	loadFromEnv("T", &ms)
+	assert.Equal(t, "default", ms.Driver) // MicroService.Driver has default:"default"
+
+	// When env var is NOT set and there is no default tag, the field stays empty
+	os.Unsetenv("T_TARGET")
+	ms2 := MicroService{}
+	loadFromEnv("T", &ms2)
+	assert.Equal(t, "", ms2.Target) // MicroService.Target has no default tag
+}
+
+func TestLoadFromEnvStringEmpty(t *testing.T) {
+	// KEY BUG FIX: explicitly setting an env var to "" should clear the field,
+	// NOT fall back to the default value
+	os.Setenv("T_DRIVER", "")
+	t.Cleanup(func() { os.Unsetenv("T_DRIVER") })
+	ms := MicroService{}
+	loadFromEnv("T", &ms)
+	assert.Equal(t, "", ms.Driver, "empty env var should override default to empty string")
+}
+
+func TestLoadFromEnvStringSet(t *testing.T) {
+	os.Setenv("T_DRIVER", "mydriver")
+	t.Cleanup(func() { os.Unsetenv("T_DRIVER") })
+	ms := MicroService{}
+	loadFromEnv("T", &ms)
+	assert.Equal(t, "mydriver", ms.Driver)
+}
+
+func TestLoadFromEnvInt64Unset(t *testing.T) {
+	// When env var is NOT set, the default tag value should be used
+	os.Unsetenv("T_ROTATION_ENABLE")
+	log := Log{}
+	loadFromEnv("T", &log)
+	assert.Equal(t, int64(0), log.RotationEnable) // Log.RotationEnable has default:"0"
+}
+
+func TestLoadFromEnvInt64Empty(t *testing.T) {
+	// Setting env var to "" for an int64 field should NOT panic
+	// and should result in 0 (the zero value)
+	os.Setenv("T_ROTATION_ENABLE", "")
+	t.Cleanup(func() { os.Unsetenv("T_ROTATION_ENABLE") })
+	log := Log{}
+	loadFromEnv("T", &log)
+	assert.Equal(t, int64(0), log.RotationEnable, "empty env var for int64 should yield 0")
+}
+
+func TestLoadFromEnvInt64Set(t *testing.T) {
+	os.Setenv("T_ROTATION_ENABLE", "42")
+	t.Cleanup(func() { os.Unsetenv("T_ROTATION_ENABLE") })
+	log := Log{}
+	loadFromEnv("T", &log)
+	assert.Equal(t, int64(42), log.RotationEnable)
+}
+
+func TestLoadFromEnvInt64Invalid(t *testing.T) {
+	// Non-numeric value should NOT panic; should fall back to the default
+	os.Setenv("T_ROTATION_ENABLE", "not_a_number")
+	t.Cleanup(func() { os.Unsetenv("T_ROTATION_ENABLE") })
+	log := Log{}
+	loadFromEnv("T", &log)
+	assert.Equal(t, int64(0), log.RotationEnable,
+		"invalid int64 env value should fall back to default (0)")
+}
+
+func TestLoadFromEnvInt64InvalidNonZeroDefault(t *testing.T) {
+	// For a field with a non-zero default, invalid env should fall back to that default
+	os.Setenv("T_MAX_OPEN_CONNS", "garbage")
+	t.Cleanup(func() { os.Unsetenv("T_MAX_OPEN_CONNS") })
+	store := Store{}
+	loadFromEnv("T", &store)
+	assert.Equal(t, int64(500), store.MaxOpenConns,
+		"invalid int64 env value should fall back to struct tag default (500)")
+}
+
 func TestLoadConfig(t *testing.T) {
 	MustLoadConfig("../../conf.sample.yml")
 

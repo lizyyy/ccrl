@@ -6,9 +6,11 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/dtm-labs/dtm/client/dtmcli/dtmimp"
+	"github.com/dtm-labs/logger"
 )
 
 func loadFromEnv(prefix string, conf interface{}) {
@@ -28,20 +30,27 @@ func loadFromEnvInner(prefix string, conf reflect.Value, defaultValue string) {
 			loadFromEnvInner(prefix+"_"+tag.Get("yaml"), conf.Field(i), tag.Get("default"))
 		}
 	case reflect.String:
-		str := os.Getenv(toUnderscoreUpper(prefix))
-		if str == "" {
+		envKey := toUnderscoreUpper(prefix)
+		str, ok := os.LookupEnv(envKey)
+		if !ok {
 			str = defaultValue
 		}
 		conf.Set(reflect.ValueOf(str))
 	case reflect.Int64:
-		str := os.Getenv(toUnderscoreUpper(prefix))
-		if str == "" {
+		envKey := toUnderscoreUpper(prefix)
+		str, ok := os.LookupEnv(envKey)
+		if !ok {
 			str = defaultValue
 		}
 		if str == "" {
 			str = "0"
 		}
-		conf.Set(reflect.ValueOf(int64(dtmimp.MustAtoi(str))))
+		v, err := strconv.ParseInt(str, 10, 64)
+		if err != nil {
+			logger.Errorf("invalid int64 value '%s' for env %s, falling back to default '%s'", str, envKey, defaultValue)
+			v, _ = strconv.ParseInt(defaultValue, 10, 64)
+		}
+		conf.Set(reflect.ValueOf(v))
 	default:
 		panic(fmt.Errorf("unsupported type: %s", conf.Type().Name()))
 	}
