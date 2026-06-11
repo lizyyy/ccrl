@@ -128,7 +128,7 @@ pub(crate) fn generate(args: DeriveInput) -> GeneratorResult<TokenStream> {
                 }
 
                 fn register(registry: &mut #crate_name::registry::Registry) {
-                    #(<#schemas as #crate_name::payload::Payload>::register(registry);)*
+                    #(<#schemas as #crate_name::ResponseContent>::register(registry);)*
                 }
             }
 
