@@ -299,10 +299,12 @@ where
             let session_id = session_id();
             let mut server = data.0.make_server(request);
             let initialize_request = batch_request.0.into_iter().next().unwrap();
-            let resp = server
-                .handle_request(initialize_request)
-                .await
-                .expect("BUG: initialize response");
+            let Some(resp) = server.handle_request(initialize_request).await else {
+                // An `initialize` request must carry an `id`. A
+                // notification-style initialize (without `id`) is a
+                // notification and cannot be used to establish a session.
+                return StatusCode::BAD_REQUEST.into_response();
+            };
             let mut sessions = data.0.sessions.lock().unwrap();
             sessions.insert(
                 session_id.clone(),

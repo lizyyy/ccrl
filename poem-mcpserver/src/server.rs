@@ -412,7 +412,18 @@ where
     }
 
     /// Handles a request and returns a response.
+    ///
+    /// A JSON-RPC *notification* is a request without an `id`. Per the
+    /// JSON-RPC 2.0 specification the server MUST NOT reply to a notification,
+    /// so any request that arrives without an `id` produces no response, even
+    /// for methods that would otherwise return a result (e.g. `ping` or
+    /// `tools/list`). This is what keeps notifications mixed into a batch from
+    /// emitting spurious `{"id": null, ...}` entries in the batch response.
     pub async fn handle_request(&mut self, request: Request) -> Option<Response<Value>> {
+        if request.id.is_none() {
+            return None;
+        }
+
         match request.body {
             Requests::Ping => Some(self.handle_ping(request.id)),
             Requests::Initialize { params } => Some(self.handle_initialize(params, request.id)),
@@ -437,5 +448,134 @@ where
                 Some(self.handle_resources_read(params, request.id).await)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::McpServer;
+    use crate::protocol::rpc::{BatchRequest, Request, RequestId};
+
+    fn request_from(value: Value) -> Request {
+        let batch: BatchRequest = serde_json::from_value(value).expect("failed to parse request");
+        batch
+            .into_iter()
+            .next()
+            .expect("expected exactly one request")
+    }
+
+    #[tokio::test]
+    async fn notification_without_id_produces_no_response() {
+        let mut server = McpServer::new();
+
+        // Even methods that normally return a result must stay silent when
+        // they arrive without an `id`, i.e. as a JSON-RPC notification.
+        for value in [
+            json!({ "jsonrpc": "2.0", "method": "ping" }),
+            json!({ "jsonrpc": "2.0", "method": "tools/list" }),
+            json!({
+                "jsonrpc": "2.0",
+                "method": "tools/call",
+                "params": { "name": "anything", "arguments": {} }
+            }),
+        ] {
+            let request = request_from(value);
+            assert!(
+                server.handle_request(request).await.is_none(),
+                "a request without an id must not produce a response"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn request_with_id_produces_response() {
+        let mut server = McpServer::new();
+
+        let request = request_from(json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "ping"
+        }));
+        let response = server
+            .handle_request(request)
+            .await
+            .expect("ping with an id must produce a response");
+        assert!(matches!(&response.id, Some(RequestId::Int(1))));
+        assert!(response.error.is_none());
+        assert!(response.result.is_some());
+
+        let request = request_from(json!({
+            "jsonrpc": "2.0",
+            "id": "list",
+            "method": "tools/list"
+        }));
+        let response = server
+            .handle_request(request)
+            .await
+            .expect("tools/list with an id must produce a response");
+        match &response.id {
+            Some(RequestId::String(id)) => assert_eq!(id, "list"),
+            other => panic!("unexpected response id: {other:?}"),
+        }
+        assert!(response.result.is_some());
+    }
+
+    #[tokio::test]
+    async fn batch_with_mixed_notifications_only_responds_to_requests() {
+        let mut server = McpServer::new();
+
+        // A batch mixing notifications (no `id`) with regular requests
+        // (with `id`) must only yield responses for the latter.
+        let batch: BatchRequest = serde_json::from_value(json!([
+            { "jsonrpc": "2.0", "id": 1, "method": "ping" },
+            { "jsonrpc": "2.0", "method": "ping" },
+            { "jsonrpc": "2.0", "method": "notifications/initialized" },
+            { "jsonrpc": "2.0", "id": 2, "method": "tools/list" },
+            { "jsonrpc": "2.0", "method": "tools/list" }
+        ]))
+        .expect("failed to parse batch request");
+
+        let mut responses = Vec::new();
+        for request in batch {
+            if let Some(response) = server.handle_request(request).await {
+                responses.push(response);
+            }
+        }
+
+        assert_eq!(
+            responses.len(),
+            2,
+            "only requests carrying an id should produce responses"
+        );
+
+        let mut ids: Vec<i64> = responses
+            .iter()
+            .map(|response| match &response.id {
+                Some(RequestId::Int(id)) => *id,
+                other => panic!("unexpected response id: {other:?}"),
+            })
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec![1, 2]);
+    }
+
+    #[tokio::test]
+    async fn lifecycle_notifications_produce_no_response() {
+        let mut server = McpServer::new();
+
+        let initialized = request_from(json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }));
+        assert!(server.handle_request(initialized).await.is_none());
+
+        let cancelled = request_from(json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": { "requestId": 7, "reason": "stop" }
+        }));
+        assert!(server.handle_request(cancelled).await.is_none());
     }
 }
