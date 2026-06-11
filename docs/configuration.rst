@@ -1301,54 +1301,29 @@ been under them will now be moved into the ``foo`` group.
 -------------------------------------
 
 Supervisor can manage groups of `FastCGI <http://www.fastcgi.com>`_
-processes that all listen on the same socket.  Until now, deployment
-flexibility for FastCGI was limited.  To get full process management,
-you could use mod_fastcgi under Apache but then you were stuck with
-Apache's inefficient concurrency model of one process or thread per
-connection.  In addition to requiring more CPU and memory resources,
-the process/thread per connection model can be quickly saturated by a
-slow resource, preventing other resources from being served.  In order
-to take advantage of newer event-driven web servers such as lighttpd
-or nginx which don't include a built-in process manager, you had to
-use scripts like cgi-fcgi or spawn-fcgi.  These can be used in
-conjunction with a process manager such as supervisord or daemontools
-but require each FastCGI child process to bind to its own socket.
-The disadvantages of this are: unnecessarily complicated web server
-configuration, ungraceful restarts, and reduced fault tolerance.  With
-fewer sockets to configure, web server configurations are much smaller
-if groups of FastCGI processes can share sockets.  Shared sockets
-allow for graceful restarts because the socket remains bound by the
-parent process while any of the child processes are being restarted.
-Finally, shared sockets are more fault tolerant because if a given
-process fails, other processes can continue to serve inbound
-connections.
-
-With integrated FastCGI spawning support, Supervisor gives you the
-best of both worlds.  You get full-featured process management with
-groups of FastCGI processes sharing sockets without being tied to a
-particular web server.  It's a clean separation of concerns, allowing
-the web server and the process manager to each do what they do best.
+processes that all listen on the same socket.  This avoids requiring
+each child to bind its own socket, which leads to simpler web server
+configurations, graceful restarts (the socket stays bound while
+children restart), and better fault tolerance (other processes
+continue serving if one fails).
 
 .. note::
 
-   The socket manager in Supervisor was originally developed to support
-   FastCGI processes but it is not limited to FastCGI.  Other protocols may
-   be used as well with no special configuration.  Any program that can
+   The socket manager is not limited to FastCGI.  Any program that can
    access an open socket from a file descriptor (e.g. with
    `socket.fromfd <http://docs.python.org/library/socket.html#socket.fromfd>`_
-   in Python) can use the socket manager.  Supervisor will automatically
-   create the socket, bind, and listen before forking the first child in a
-   group.  The socket will be passed to each child on file descriptor
-   number ``0`` (zero).  When the last child in the group exits,
-   Supervisor will close the socket.
+   in Python) can use it.  Supervisor creates, binds, and listens on
+   the socket before forking the first child in a group.  The socket
+   is passed to each child on file descriptor ``0`` (zero).  When the
+   last child in the group exits, Supervisor closes the socket.
 
 .. note::
 
    Prior to Supervisor 3.4.0, FastCGI programs (``[fcgi-program:x]``)
    could not be referenced in groups (``[group:x]``).
 
-All the options available to ``[program:x]`` sections are
-also respected by ``fcgi-program`` sections.
+All the options available to ``[program:x]`` sections are also
+respected by ``fcgi-program`` sections.
 
 ``[fcgi-program:x]`` Section Values
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1358,65 +1333,131 @@ sections do not have.
 
 ``socket``
 
-  The FastCGI socket for this program, either TCP or UNIX domain
-  socket. For TCP sockets, use this format: ``tcp://localhost:9002``.
-  For UNIX domain sockets, use ``unix:///absolute/path/to/file.sock``.
-  String expressions are evaluated against a dictionary containing the
-  keys "program_name" and "here" (the directory of the supervisord
-  config file).
+  The socket that this group of processes will listen on.  Two
+  protocols are supported:
+
+  .. list-table::
+     :header-rows: 1
+     :widths: 15 35 50
+
+     * - Protocol
+       - Format
+       - Example
+
+     * - UNIX domain socket
+       - ``unix:///absolute/path/to/file.sock``
+       - ``unix:///var/run/supervisor/%(program_name)s.sock``
+
+     * - TCP socket
+       - ``tcp://host:port``
+       - ``tcp://localhost:9002``
+
+  **UNIX domain socket rules:**
+
+  - The path **must** be absolute (e.g. ``unix:///tmp/foo.sock``).
+    Relative paths like ``unix://relative/path`` are rejected.
+  - The path is passed through ``os.path.normpath`` after expansion.
+  - Available string expansion keys: ``%(program_name)s`` and
+    ``%(here)s`` (the directory of the supervisord config file).
+    Other keys such as ``%(process_num)s`` are **not** available
+    because the socket is shared by all processes in the group.
+
+  **TCP socket rules:**
+
+  - The host portion must not contain whitespace or colons.
+  - The port must be a positive integer.
+  - Formats like ``tcp://missingport`` (no colon/port) are rejected.
 
   *Default*: No default.
 
-  *Required*:  Yes.
+  *Required*: Yes.
 
   *Introduced*: 3.0
 
 ``socket_backlog``
 
-  Sets socket listen(2) backlog.
+  Sets the ``listen(2)`` backlog for the socket.  Applies to both
+  UNIX domain and TCP sockets.  Must be an integer between 1 and
+  65535.
 
-  *Default*: socket.SOMAXCONN
+  *Default*: ``socket.SOMAXCONN``
 
-  *Required*:  No.
+  *Required*: No.
 
   *Introduced*: 3.4.0
 
 ``socket_owner``
 
-  For UNIX domain sockets, this parameter can be used to specify the user
-  and group for the FastCGI socket. May be a UNIX username (e.g. chrism)
-  or a UNIX username and group separated by a colon (e.g. chrism:wheel).
+  **UNIX domain sockets only.**  Specifies the user (and optionally
+  group) that will own the socket file.  Accepts a UNIX username
+  (e.g. ``chrism``) or a ``user:group`` pair (e.g.
+  ``chrism:wheel``).
 
-  *Default*: Uses the user and group set for the fcgi-program
+  When not set, the default depends on the ``user`` option of the
+  ``[fcgi-program:x]`` section:
 
-  *Required*:  No.
+  - If ``user`` is set and differs from the user running
+    ``supervisord``, the socket is owned by that ``user`` and its
+    primary group.
+  - Otherwise the socket is owned by the user running ``supervisord``.
+
+  Setting ``socket_owner`` on a TCP socket raises a configuration
+  error.
+
+  *Default*: see above
+
+  *Required*: No.
 
   *Introduced*: 3.0
 
 ``socket_mode``
 
-  For UNIX domain sockets, this parameter can be used to specify the
-  permission mode.
+  **UNIX domain sockets only.**  Specifies the permission mode bits
+  for the socket file, in octal notation (e.g. ``0700``, ``0666``).
 
-  *Default*: 0700
+  Setting ``socket_mode`` on a TCP socket raises a configuration
+  error.
 
-  *Required*:  No.
+  *Default*: ``0700``
+
+  *Required*: No.
 
   *Introduced*: 3.0
 
 Consult :ref:`programx_section` for other allowable keys, delta the
 above constraints and additions.
 
-``[fcgi-program:x]`` Section Example
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``numprocs`` and ``process_name``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``fcgi-program`` sections respect the same ``numprocs`` and
+``process_name`` options as regular ``[program:x]`` sections, with
+one important constraint:
+
+  When ``numprocs`` is greater than 1, ``process_name`` **must**
+  contain the ``%(process_num)s`` expression so that each process in
+  the group receives a unique name.
+
+Available expansion keys in ``process_name`` include
+``%(program_name)s``, ``%(process_num)s``, ``%(numprocs)s``,
+``%(here)s``, ``%(host_node_name)s``, and ``%(group_name)s``.
+
+Recall that the ``socket`` option does **not** have access to
+``%(process_num)s`` because the socket is shared by all processes
+in the group.
+
+``[fcgi-program:x]`` Section Examples
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**UNIX domain socket with multiple processes:**
 
 .. code-block:: ini
 
-   [fcgi-program:fcgiprogramname]
-   command=/usr/bin/example.fcgi
+   [fcgi-program:myapp]
+   command=/usr/bin/myapp.fcgi
    socket=unix:///var/run/supervisor/%(program_name)s.sock
-   socket_owner=chrism
-   socket_mode=0700
+   socket_owner=www-data:www-data
+   socket_mode=0660
    process_name=%(program_name)s_%(process_num)02d
    numprocs=5
    directory=/tmp
@@ -1428,21 +1469,86 @@ above constraints and additions.
    startretries=3
    exitcodes=0
    stopsignal=QUIT
-   stopasgroup=false
-   killasgroup=false
-   stopwaitsecs=10
-   user=chrism
+   user=www-data
    redirect_stderr=true
-   stdout_logfile=/a/path
+   stdout_logfile=/var/log/myapp.log
    stdout_logfile_maxbytes=1MB
    stdout_logfile_backups=10
-   stdout_events_enabled=false
-   stderr_logfile=/a/path
-   stderr_logfile_maxbytes=1MB
-   stderr_logfile_backups=10
-   stderr_events_enabled=false
-   environment=A="1",B="2"
-   serverurl=AUTO
+
+**TCP socket (single process):**
+
+.. code-block:: ini
+
+   [fcgi-program:fcgitcp]
+   command=/usr/bin/example.fcgi
+   socket=tcp://localhost:9002
+   process_name=%(program_name)s
+   numprocs=1
+
+**TCP socket with multiple processes:**
+
+.. code-block:: ini
+
+   [fcgi-program:fcgitcp-multi]
+   command=/usr/bin/example.fcgi
+   socket=tcp://localhost:9003
+   process_name=%(program_name)s_%(process_num)02d
+   numprocs=4
+
+Common Configuration Errors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The following mistakes are the most frequent causes of configuration
+errors in ``[fcgi-program:x]`` sections:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Mistake
+     - Result
+
+   * - Omitting the ``socket`` line entirely.
+     - ``ValueError``: ``[fcgi-program:x] section requires a "socket" line``
+
+   * - Using a relative path for a UNIX socket
+       (e.g. ``socket=unix://relative/path``).
+     - ``ValueError``: ``Unix socket path ... is not an absolute path``
+
+   * - Using an unknown protocol
+       (e.g. ``socket=junk://blah``).
+     - ``ValueError``: ``Bad socket format ...``
+
+   * - Malformed TCP socket
+       (e.g. ``socket=tcp://missingport``).
+     - ``ValueError``: ``Bad socket format ...`` (the host:port regex
+       does not match)
+
+   * - Setting ``socket_owner`` or ``socket_mode`` on a TCP socket.
+     - ``ValueError``: ``socket_owner and socket_mode params should
+       only be used with a Unix domain socket``
+
+   * - Using ``%(process_num)s`` in the ``socket`` value.
+     - ``ValueError`` at expansion time: ``process_num`` is not in
+       the socket expansion dictionary.  The socket is shared by
+       all processes in the group; only ``%(program_name)s`` and
+       ``%(here)s`` are available.
+
+   * - Setting ``numprocs`` > 1 without including
+       ``%(process_num)s`` in ``process_name``.
+     - ``ValueError``: ``process_name`` must contain
+       ``%(process_num)s`` when ``numprocs`` is greater than 1.
+
+   * - Providing a non-existent username for ``socket_owner``.
+     - ``ValueError``: ``Invalid socket_owner value ...``
+
+   * - Providing a non-octal value for ``socket_mode``
+       (e.g. ``socket_mode=junk``).
+     - ``ValueError``: ``Invalid socket_mode value ...``
+
+   * - Providing a negative or out-of-range ``socket_backlog``
+       (valid range: 1--65535).
+     - ``ValueError``: ``Invalid socket_backlog value ...``
 
 ``[eventlistener:x]`` Section Settings
 --------------------------------------
