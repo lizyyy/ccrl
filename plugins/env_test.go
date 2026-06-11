@@ -174,6 +174,127 @@ export default {
 };
 `
 
+const pluginContentTx = `
+const Init = (plugin) => {
+	plugin.resources
+		.Find('api')
+		.Group('plugin')
+		.Add(txCommitRollback, { get: '/tx-commit-rollback', public: true });
+};
+
+const txCommitRollback = (ctx) => {
+	// ── 1. Calling Commit / Rollback on the parent DB must error ──
+	const parentDB = $db();
+
+	let commitErr = null;
+	try {
+		parentDB.Commit();
+	} catch (e) {
+		commitErr = e.message;
+	}
+	if (commitErr === null) {
+		throw new Error('expected Commit on parent DB to return an error, got nil');
+	}
+
+	let rollbackErr = null;
+	try {
+		parentDB.Rollback();
+	} catch (e) {
+		rollbackErr = e.message;
+	}
+	if (rollbackErr === null) {
+		throw new Error('expected Rollback on parent DB to return an error, got nil');
+	}
+
+	// ── 2. Commit: data must be visible from a fresh parent query ──
+	const txCommit = $db().Tx(ctx);
+	txCommit.Exec(ctx, 'INSERT INTO roles (name) VALUES (?)', ['commit_role']);
+	txCommit.Commit();
+
+	const afterCommit = $db().Builder('role').Where({ name: 'commit_role' }).First(ctx);
+	if (afterCommit === null || afterCommit.Get('name') !== 'commit_role') {
+		throw new Error('committed row not visible from parent DB');
+	}
+
+	// ── 3. Rollback: data must NOT be visible from a fresh parent query ──
+	const txRollback = $db().Tx(ctx);
+	txRollback.Exec(ctx, 'INSERT INTO roles (name) VALUES (?)', ['rollback_role']);
+	txRollback.Rollback();
+
+	let foundAfterRollback = null;
+	try {
+		foundAfterRollback = $db().Builder('role').Where({ name: 'rollback_role' }).Only(ctx);
+	} catch (_) {
+		// Only() throws when no row is found – expected
+	}
+	if (foundAfterRollback !== null) {
+		throw new Error('rolled-back row is still visible from parent DB');
+	}
+
+	// ── 4. Double commit must error (tx already finalised) ──
+	const txDouble = $db().Tx(ctx);
+	txDouble.Exec(ctx, 'INSERT INTO roles (name) VALUES (?)', ['double_commit']);
+	txDouble.Commit();
+
+	let doubleCommitErr = null;
+	try {
+		txDouble.Commit();
+	} catch (e) {
+		doubleCommitErr = e.message;
+	}
+	if (doubleCommitErr === null) {
+		throw new Error('expected second Commit on the same tx to return an error, got nil');
+	}
+
+	// ── 5. Double rollback must error (tx already finalised) ──
+	const txDoubleRb = $db().Tx(ctx);
+	txDoubleRb.Exec(ctx, 'INSERT INTO roles (name) VALUES (?)', ['double_rb']);
+	txDoubleRb.Rollback();
+
+	let doubleRbErr = null;
+	try {
+		txDoubleRb.Rollback();
+	} catch (e) {
+		doubleRbErr = e.message;
+	}
+	if (doubleRbErr === null) {
+		throw new Error('expected second Rollback on the same tx to return an error, got nil');
+	}
+
+	return {
+		commit_on_parent_err: commitErr,
+		rollback_on_parent_err: rollbackErr,
+		commit_ok: true,
+		rollback_ok: true,
+		double_commit_err: doubleCommitErr !== null,
+		double_rollback_err: doubleRbErr !== null,
+	};
+};
+
+export default { Init, txCommitRollback };
+`
+
+func TestPluginTransactionCommitAndRollback(t *testing.T) {
+	app, plugin, _ := createPlugin(t, pluginContentTx, nil)
+	assert.NoError(t, plugin.Init())
+
+	server := restfulresolver.NewRestfulResolver(&restfulresolver.ResolverConfig{
+		ResourceManager: app.Resources(),
+		Logger:          logger.CreateMockLogger(true),
+	}).Server()
+
+	req := httptest.NewRequest("GET", "/api/plugin/tx-commit-rollback", nil)
+	resp := utils.Must(server.Test(req))
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+
+	body := utils.Must(utils.ReadCloserToString(resp.Body))
+	assert.Equal(t, 200, resp.StatusCode, "response body: %s", body)
+	assert.Contains(t, body, `"commit_ok":true`)
+	assert.Contains(t, body, `"rollback_ok":true`)
+	assert.Contains(t, body, `"double_commit_err":true`)
+	assert.Contains(t, body, `"double_rollback_err":true`)
+}
+
 func TestPluginEnv(t *testing.T) {
 	app, plugin, _ := createPlugin(t, pluginContentEnv, nil)
 	assert.NoError(t, plugin.Init())

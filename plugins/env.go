@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"database/sql"
+	"fmt"
 
 	"github.com/fastschema/fastschema/db"
 	"github.com/fastschema/fastschema/entity"
@@ -123,11 +124,21 @@ func (d *DB) Tx(ctx context.Context) (*DB, error) {
 }
 
 func (d *DB) Commit() error {
-	return d.getDB().Commit()
+	client := d.getDB()
+	if !client.IsTx() {
+		return fmt.Errorf("commit called on a non-transaction database client; call $db().Tx(ctx) first to obtain a transaction")
+	}
+
+	return client.Commit()
 }
 
 func (d *DB) Rollback() error {
-	return d.getDB().Rollback()
+	client := d.getDB()
+	if !client.IsTx() {
+		return fmt.Errorf("rollback called on a non-transaction database client; call $db().Tx(ctx) first to obtain a transaction")
+	}
+
+	return client.Rollback()
 }
 
 type Resource struct {
