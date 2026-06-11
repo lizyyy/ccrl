@@ -176,6 +176,18 @@ func (a *App) GetAgentConfig(pool *state.AgentPool) func(c *fiber.Ctx) error {
 	}
 }
 
+// GetConnectorStatus returns the status of each connector configured for an agent.
+// Sensitive fields (tokens, passwords) are masked; no external service is contacted.
+func (a *App) GetConnectorStatus(pool *state.AgentPool) func(c *fiber.Ctx) error {
+	return func(c *fiber.Ctx) error {
+		cfg := pool.GetConfig(c.Params("name"))
+		if cfg == nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Agent not found"})
+		}
+		return c.JSON(services.ConnectorStatus(cfg))
+	}
+}
+
 // UpdateAgentConfig handles updating an agent's configuration
 func (a *App) UpdateAgentConfig(pool *state.AgentPool) func(c *fiber.Ctx) error {
 	return func(c *fiber.Ctx) error {
