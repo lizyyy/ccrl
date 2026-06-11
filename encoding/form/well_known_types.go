@@ -90,5 +90,5 @@ func marshalBytes(m protoreflect.Message) (string, error) {
 	fdBytes := fds.ByNumber(bytesValueFieldNumber)
 	bytesVal := m.Get(fdBytes)
 	val := bytesVal.Bytes()
-	return base64.StdEncoding.EncodeToString(val), nil
+	return base64.URLEncoding.EncodeToString(val), nil
 }

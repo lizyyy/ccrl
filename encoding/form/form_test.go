@@ -2,6 +2,7 @@ package form
 
 import (
 	"encoding/base64"
+	"net/url"
 	"reflect"
 	"testing"
 	"time"
@@ -259,6 +260,77 @@ func TestDecodeBytesValuePb(t *testing.T) {
 	}
 	if url != string(in2.Bytes.Value) {
 		t.Errorf("except %s, got %s", val, in2.Bytes.Value)
+	}
+}
+
+// TestBytesRoundTripBinaryData ensures that raw bytes and BytesValue fields
+// survive an encode→decode round-trip with binary data whose base64
+// representation contains URL-safe characters (- and _) that differ from
+// the standard base64 alphabet (+ and /).
+func TestBytesRoundTripBinaryData(t *testing.T) {
+	// 0xfb 0xff 0xfe produces "+//+" in StdEncoding and "-_--" in URLEncoding.
+	binaryToken := []byte{0xfb, 0xff, 0xfe, 0x00, 0xab, 0xcd, 0xef, 0x12, 0x34, 0x56, 0x78, 0x9a}
+
+	in := &complex.Complex{
+		Byte:  binaryToken,
+		Bytes: &wrapperspb.BytesValue{Value: binaryToken},
+	}
+
+	content, err := encoding.GetCodec(Name).Marshal(in)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	out := &complex.Complex{}
+	if err := encoding.GetCodec(Name).Unmarshal(content, out); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	if !reflect.DeepEqual(binaryToken, out.Byte) {
+		t.Errorf("raw bytes round-trip failed: want %v, got %v", binaryToken, out.Byte)
+	}
+	if !reflect.DeepEqual(binaryToken, out.GetBytes().GetValue()) {
+		t.Errorf("BytesValue round-trip failed: want %v, got %v", binaryToken, out.GetBytes().GetValue())
+	}
+}
+
+// TestBytesDecodeStdEncodingFallback verifies that bytes and BytesValue
+// fields encoded with standard base64 (e.g. from older clients) can still
+// be decoded successfully.
+func TestBytesDecodeStdEncodingFallback(t *testing.T) {
+	binaryToken := []byte{0xfb, 0xff, 0xfe, 0x00, 0xab, 0xcd}
+	stdEncoded := base64.StdEncoding.EncodeToString(binaryToken)
+
+	query := "byte=" + url.QueryEscape(stdEncoded) + "&bytes=" + url.QueryEscape(stdEncoded)
+	out := &complex.Complex{}
+	if err := encoding.GetCodec(Name).Unmarshal([]byte(query), out); err != nil {
+		t.Fatalf("unmarshal std-encoded bytes: %v", err)
+	}
+	if !reflect.DeepEqual(binaryToken, out.Byte) {
+		t.Errorf("raw bytes: want %v, got %v", binaryToken, out.Byte)
+	}
+	if !reflect.DeepEqual(binaryToken, out.GetBytes().GetValue()) {
+		t.Errorf("BytesValue: want %v, got %v", binaryToken, out.GetBytes().GetValue())
+	}
+}
+
+// TestBytesDecodeURLEncoding verifies that bytes and BytesValue fields
+// encoded with URL-safe base64 decode correctly.
+func TestBytesDecodeURLEncoding(t *testing.T) {
+	binaryToken := []byte{0xfb, 0xff, 0xfe, 0x00, 0xab, 0xcd}
+	urlEncoded := base64.URLEncoding.EncodeToString(binaryToken)
+
+	// URLEncoding uses '-' and '_' which are already URL-safe, no escaping needed.
+	query := "byte=" + urlEncoded + "&bytes=" + urlEncoded
+	out := &complex.Complex{}
+	if err := encoding.GetCodec(Name).Unmarshal([]byte(query), out); err != nil {
+		t.Fatalf("unmarshal url-encoded bytes: %v", err)
+	}
+	if !reflect.DeepEqual(binaryToken, out.Byte) {
+		t.Errorf("raw bytes: want %v, got %v", binaryToken, out.Byte)
+	}
+	if !reflect.DeepEqual(binaryToken, out.GetBytes().GetValue()) {
+		t.Errorf("BytesValue: want %v, got %v", binaryToken, out.GetBytes().GetValue())
 	}
 }
 

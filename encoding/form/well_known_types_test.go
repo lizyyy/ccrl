@@ -76,11 +76,11 @@ func TestMarshalBytes(t *testing.T) {
 	}{
 		{
 			input:  wrapperspb.Bytes([]byte("abc123!?$*&()'-=@~")).ProtoReflect(),
-			expect: base64.StdEncoding.EncodeToString([]byte("abc123!?$*&()'-=@~")),
+			expect: base64.URLEncoding.EncodeToString([]byte("abc123!?$*&()'-=@~")),
 		},
 		{
 			input:  wrapperspb.Bytes([]byte("kratos")).ProtoReflect(),
-			expect: base64.StdEncoding.EncodeToString([]byte("kratos")),
+			expect: base64.URLEncoding.EncodeToString([]byte("kratos")),
 		},
 	}
 	for _, v := range tests {
