@@ -247,21 +247,43 @@ public class PluginUtil {
     }
 
     public static String getCoreJarFileName(String path, String prefix, String pluginLoadMode) throws Exception {
-        String coreJarFileName = null;
+        boolean isLocalTest = pluginLoadMode.equalsIgnoreCase(EPluginLoadMode.LOCALTEST.name());
+        String lowerPrefix = prefix.toLowerCase();
+
         File pluginDir = new File(path);
-        if (pluginDir.exists() && pluginDir.isDirectory()){
-            File[] jarFiles = pluginDir.listFiles((dir, name) ->
-                    name.toLowerCase().startsWith(prefix) && name.toLowerCase().endsWith(".jar"));
-
-            if (jarFiles != null && jarFiles.length > 0){
-                coreJarFileName = jarFiles[0].getName();
+        if (!pluginDir.exists() || !pluginDir.isDirectory()) {
+            if (isLocalTest) {
+                LOG.warn("LOCALTEST: plugin dir does not exist, returning null. path={}, prefix={}", path, prefix);
+                return null;
             }
+            throw new Exception(String.format(
+                    "Plugin dir does not exist: path=%s, prefix=%s", path, prefix));
         }
 
-        if (StringUtils.isEmpty(coreJarFileName) && !pluginLoadMode.equalsIgnoreCase(EPluginLoadMode.LOCALTEST.name())){
-            throw new Exception("Can not find core jar file in path:" + path);
+        File[] jarFiles = pluginDir.listFiles((dir, name) ->
+                name.toLowerCase().startsWith(lowerPrefix) && name.toLowerCase().endsWith(".jar"));
+
+        if (jarFiles == null || jarFiles.length == 0) {
+            if (isLocalTest) {
+                LOG.warn("LOCALTEST: no jar matched, returning null. path={}, prefix={}", path, prefix);
+                return null;
+            }
+            throw new Exception(String.format(
+                    "No jar file found matching prefix '%s' in path '%s'", prefix, path));
         }
 
-        return coreJarFileName;
+        // Sort by name for deterministic selection regardless of filesystem order
+        java.util.Arrays.sort(jarFiles, (a, b) -> a.getName().compareTo(b.getName()));
+
+        if (jarFiles.length > 1) {
+            String[] allNames = new String[jarFiles.length];
+            for (int i = 0; i < jarFiles.length; i++) {
+                allNames[i] = jarFiles[i].getName();
+            }
+            LOG.warn("Multiple jars matched prefix '{}' in path '{}', picking first alphabetically: {}. All candidates: {}",
+                    prefix, path, allNames[0], java.util.Arrays.toString(allNames));
+        }
+
+        return jarFiles[0].getName();
     }
 }
