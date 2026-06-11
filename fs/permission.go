@@ -43,6 +43,11 @@ func (p *Permission) Compile() (err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	// Skip recompilation if already compiled
+	if p.RuleProgram != nil {
+		return nil
+	}
+
 	if p.RuleProgram, err = expr.Compile[*Permission, bool](p.Value); err != nil {
 		return err
 	}
@@ -60,7 +65,12 @@ func (p *Permission) Check(c context.Context, config expr.Config) error {
 	}
 
 	if p.RuleProgram == nil {
-		return errors.InternalServerError("permission rule is not compiled for permission: %v", p)
+		if err := p.Compile(); err != nil {
+			return fmt.Errorf("error compiling permission rule: %w", err)
+		}
+		if p.RuleProgram == nil {
+			return errors.InternalServerError("permission rule is not compiled for permission: %v", p)
+		}
 	}
 
 	result, err := p.RuleProgram.Run(c, p, config)

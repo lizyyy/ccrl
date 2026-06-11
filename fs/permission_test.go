@@ -3,6 +3,7 @@ package fs_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -365,9 +366,15 @@ func TestCheck(t *testing.T) {
 		assert.Error(t, err)
 	}
 
-	// Permission is not compiled
+	// Permission is lazily compiled on Check (valid expression)
 	{
 		err := (&fs.Permission{Value: "true"}).Check(ctx, expr.Config{})
+		assert.NoError(t, err)
+	}
+
+	// Permission lazy compile fails for invalid expression
+	{
+		err := (&fs.Permission{Value: "1 > "}).Check(ctx, expr.Config{})
 		assert.Error(t, err)
 	}
 
@@ -403,4 +410,116 @@ func TestCheck(t *testing.T) {
 		p := &fs.Permission{Value: program, RuleProgram: compiled}
 		assert.NoError(t, p.Check(ctx, expr.Config{}))
 	}
+}
+
+func TestCheckConcurrentLazyCompile(t *testing.T) {
+	ctx := context.Background()
+
+	// Multiple goroutines concurrently Check the same uncompiled permission.
+	// The expression should be compiled exactly once (or safely re-compiled),
+	// and all checks should succeed without data races.
+	p := &fs.Permission{Value: "1 > 0"}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 50)
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			errs[idx] = p.Check(ctx, expr.Config{})
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		assert.NoError(t, err, "goroutine %d should not have errored", i)
+	}
+
+	// After concurrent checks, RuleProgram should be compiled
+	assert.NotNil(t, p.RuleProgram)
+}
+
+func TestCheckRepeatOnSamePermission(t *testing.T) {
+	ctx := context.Background()
+
+	// Check the same uncompiled permission multiple times sequentially.
+	// The first call triggers lazy compilation; subsequent calls reuse it.
+	p := &fs.Permission{Value: "1 > 0"}
+
+	for i := 0; i < 10; i++ {
+		err := p.Check(ctx, expr.Config{})
+		assert.NoError(t, err, "check #%d should succeed", i)
+	}
+
+	// RuleProgram should be compiled and reused
+	assert.NotNil(t, p.RuleProgram)
+}
+
+func TestCheckConcurrentDifferentPermissions(t *testing.T) {
+	ctx := context.Background()
+
+	// Concurrently check many different uncompiled permissions.
+	// Each should be independently compiled and evaluated.
+	perms := make([]*fs.Permission, 20)
+	for i := 0; i < 20; i++ {
+		perms[i] = &fs.Permission{Value: "1 > 0"}
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 20)
+	for i, p := range perms {
+		wg.Add(1)
+		go func(idx int, perm *fs.Permission) {
+			defer wg.Done()
+			errs[idx] = perm.Check(ctx, expr.Config{})
+		}(i, p)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		assert.NoError(t, err, "permission %d should not have errored", i)
+	}
+}
+
+func TestCheckConcurrentInvalidExpression(t *testing.T) {
+	ctx := context.Background()
+
+	// Multiple goroutines concurrently Check the same uncompiled permission
+	// with an invalid expression. All should get an error, and no goroutine
+	// should panic or cause a data race.
+	p := &fs.Permission{Value: "1 > "}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 50)
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			errs[idx] = p.Check(ctx, expr.Config{})
+		}(i)
+	}
+	wg.Wait()
+
+	for i, err := range errs {
+		assert.Error(t, err, "goroutine %d should have errored", i)
+	}
+}
+
+func TestCheckPrecompiledStillWorks(t *testing.T) {
+	ctx := context.Background()
+
+	// Verify that pre-compiled permissions still work as before
+	// (the lazy compilation path is not taken when RuleProgram is set).
+	program := "1 > 0"
+	compiled := utils.Must(expr.Compile[*fs.Permission, bool](program))
+	p := &fs.Permission{Value: program, RuleProgram: compiled}
+
+	// Check multiple times to ensure pre-compiled path is stable
+	for i := 0; i < 10; i++ {
+		err := p.Check(ctx, expr.Config{})
+		assert.NoError(t, err, "pre-compiled check #%d should succeed", i)
+	}
+
+	// RuleProgram should still be the same compiled program
+	assert.Equal(t, compiled, p.RuleProgram)
 }
