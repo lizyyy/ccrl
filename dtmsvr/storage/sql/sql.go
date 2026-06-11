@@ -153,6 +153,20 @@ func (s *Store) ChangeGlobalStatus(global *storage.TransGlobalStore, newStatus s
 	}
 }
 
+// CompareAndChangeStatus atomically changes the status of a global transaction only if the
+// current status in the database matches oldStatus. Unlike ChangeGlobalStatus it returns an
+// error (storage.ErrNotFound) on CAS mismatch instead of panicking, so the caller can react
+// to concurrent state transitions (e.g. a timeout cron racing with a late submit).
+func (s *Store) CompareAndChangeStatus(global *storage.TransGlobalStore, oldStatus string, newStatus string, updates []string, finished bool) error {
+	global.Status = newStatus
+	dbr := dbGet().Must().Model(global).Where("status=? and gid=?", oldStatus, global.Gid).Select(updates).Updates(global)
+	if dbr.RowsAffected == 0 {
+		global.Status = oldStatus
+		return storage.ErrNotFound
+	}
+	return dbr.Error
+}
+
 // TouchCronTime updates cronTime
 func (s *Store) TouchCronTime(global *storage.TransGlobalStore, nextCronInterval int64, nextCronTime *time.Time) {
 	global.UpdateTime = dtmutil.GetNextTime(0)

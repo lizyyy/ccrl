@@ -28,6 +28,19 @@ func (t *transTccProcessor) ProcessOnce(ctx context.Context, branches []TransBra
 	if t.Status == dtmcli.StatusPrepared && t.isTimeout() {
 		t.changeStatus(dtmcli.StatusAborting, withRollbackReason(fmt.Sprintf("Timeout after %d seconds", t.TimeoutToFail)))
 	}
+
+	// Defensive re-fetch: between svcSubmit's CAS (prepared → submitted) and this
+	// point, a concurrent timeout cron may have transitioned the transaction to
+	// "aborting" or "failed".  Re-reading from storage closes that race window:
+	// if the transaction is no longer "submitted" we must not run confirms.
+	if t.Status == dtmcli.StatusSubmitted {
+		dbt := GetStore().FindTransGlobalStore(t.Gid)
+		if dbt != nil && dbt.Status != dtmcli.StatusSubmitted {
+			logger.Infof("TCC transaction %s status changed to %s during submit processing, aborting confirm phase", t.Gid, dbt.Status)
+			t.Status = dbt.Status
+		}
+	}
+
 	op := dtmimp.If(t.Status == dtmcli.StatusSubmitted, dtmimp.OpConfirm, dtmimp.OpCancel).(string)
 	for current := len(branches) - 1; current >= 0; current-- {
 		if branches[current].Op == op && branches[current].Status == dtmcli.StatusPrepared {

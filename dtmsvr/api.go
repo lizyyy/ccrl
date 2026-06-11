@@ -30,11 +30,26 @@ func svcSubmit(t *TransGlobal) interface{} {
 
 	if err == storage.ErrUniqueConflict {
 		dbt := GetTransGlobal(t.Gid)
+		// Guard: once the transaction has moved past "prepared" (e.g. a timeout cron
+		// already transitioned it to "aborting"/"failed"), a late submit must NOT
+		// overwrite that state.  Only "prepared" → "submitted" and idempotent
+		// re-submits of an already "submitted" transaction are allowed.
+		if dbt.Status != dtmcli.StatusPrepared && dbt.Status != dtmcli.StatusSubmitted {
+			return fmt.Errorf("current status '%s', cannot submit. %w", dbt.Status, dtmcli.ErrFailure)
+		}
 		if dbt.Status == dtmcli.StatusPrepared {
-			dbt.changeStatus(t.Status)
+			// Atomically CAS prepared → submitted.  If a concurrent timeout cron
+			// has moved the transaction to aborting between our GetTransGlobal
+			// read and this call, the CAS will fail and we return an error
+			// instead of overwriting the aborting state.
+			now := time.Now()
+			dbt.UpdateTime = &now
+			casErr := GetStore().CompareAndChangeStatus(&dbt.TransGlobalStore, dtmcli.StatusPrepared, t.Status,
+				[]string{"status", "update_time"}, false)
+			if casErr != nil {
+				return fmt.Errorf("transaction status changed before submit (current is no longer 'prepared'), cannot submit. %w", dtmcli.ErrFailure)
+			}
 			branches = GetStore().FindBranches(t.Gid)
-		} else if dbt.Status != dtmcli.StatusSubmitted {
-			return fmt.Errorf("current status '%s', cannot sumbmit. %w", dbt.Status, dtmcli.ErrFailure)
 		}
 	} else if err != nil {
 		return err

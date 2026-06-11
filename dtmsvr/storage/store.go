@@ -28,6 +28,11 @@ type Store interface {
 	LockGlobalSaveBranches(gid string, status string, branches []TransBranchStore, branchStart int)
 	MaySaveNewTrans(global *TransGlobalStore, branches []TransBranchStore) error
 	ChangeGlobalStatus(global *TransGlobalStore, newStatus string, updates []string, finished bool)
+	// CompareAndChangeStatus atomically changes the status of a global transaction only if the
+	// current status in storage matches oldStatus. Returns ErrNotFound when the current status
+	// does not match, allowing the caller to detect concurrent state transitions (e.g. a timeout
+	// cron moving the transaction to "aborting" while a late submit is in flight).
+	CompareAndChangeStatus(global *TransGlobalStore, oldStatus string, newStatus string, updates []string, finished bool) error
 	TouchCronTime(global *TransGlobalStore, nextCronInterval int64, nextCronTime *time.Time)
 	LockOneGlobalTrans(expireIn time.Duration) *TransGlobalStore
 	ResetCronTime(after time.Duration, limit int64) (succeedCount int64, hasRemaining bool, err error)

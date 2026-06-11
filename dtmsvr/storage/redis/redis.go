@@ -273,6 +273,40 @@ end
 	dtmimp.E2P(err)
 }
 
+// CompareAndChangeStatus atomically changes the status of a global transaction only if the
+// current status in Redis matches oldStatus. Unlike ChangeGlobalStatus it returns an error
+// (storage.ErrNotFound) on CAS mismatch instead of panicking, so the caller can react to
+// concurrent state transitions (e.g. a timeout cron racing with a late submit).
+func (s *Store) CompareAndChangeStatus(global *storage.TransGlobalStore, oldStatus string, newStatus string, updates []string, finished bool) error {
+	global.Status = newStatus
+	args := newArgList().
+		AppendGid(global.Gid).
+		AppendObject(global).
+		AppendRaw(oldStatus).
+		AppendRaw(finished).
+		AppendRaw(global.Gid).
+		AppendRaw(newStatus).
+		AppendObject(conf.Store.FinishedDataExpire)
+	_, err := callLua(args, `-- CompareAndChangeStatus
+local old = redis.call('GET', KEYS[4])
+if old ~= ARGV[4] then
+  return 'NOT_FOUND'
+end
+redis.call('SET', KEYS[1],  ARGV[3], 'EX', ARGV[2])
+redis.call('SET', KEYS[4],  ARGV[7], 'EX', ARGV[2])
+if ARGV[5] == '1' then
+	redis.call('ZREM', KEYS[3], ARGV[6])
+	redis.call('EXPIRE', KEYS[1], ARGV[8])
+	redis.call('EXPIRE', KEYS[2], ARGV[8])
+	redis.call('EXPIRE', KEYS[4], ARGV[8])
+end
+`)
+	if err != nil {
+		global.Status = oldStatus
+	}
+	return err
+}
+
 // LockOneGlobalTrans finds GlobalTrans
 func (s *Store) LockOneGlobalTrans(expireIn time.Duration) *storage.TransGlobalStore {
 	expired := time.Now().Add(expireIn).Unix()

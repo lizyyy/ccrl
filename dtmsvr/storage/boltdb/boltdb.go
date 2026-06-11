@@ -408,6 +408,29 @@ func (s *Store) ChangeGlobalStatus(global *storage.TransGlobalStore, newStatus s
 	dtmimp.E2P(err)
 }
 
+// CompareAndChangeStatus atomically changes the status of a global transaction only if the
+// current status in the database matches oldStatus. Unlike ChangeGlobalStatus it returns an
+// error (storage.ErrNotFound) on CAS mismatch instead of panicking, so the caller can react
+// to concurrent state transitions (e.g. a timeout cron racing with a late submit).
+func (s *Store) CompareAndChangeStatus(global *storage.TransGlobalStore, oldStatus string, newStatus string, updates []string, finished bool) error {
+	global.Status = newStatus
+	err := s.boltDb.Update(func(t *bolt.Tx) error {
+		g := tGetGlobal(t, global.Gid)
+		if g == nil || g.Status != oldStatus {
+			return storage.ErrNotFound
+		}
+		if finished {
+			tDelIndex(t, g.NextCronTime.Unix(), g.Gid)
+		}
+		tPutGlobal(t, global)
+		return nil
+	})
+	if err != nil {
+		global.Status = oldStatus
+	}
+	return err
+}
+
 // TouchCronTime updates cronTime
 func (s *Store) TouchCronTime(global *storage.TransGlobalStore, nextCronInterval int64, nextCronTime *time.Time) {
 	oldUnix := global.NextCronTime.Unix()
