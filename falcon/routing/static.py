@@ -228,7 +228,7 @@ class StaticRoute:
         assert not kw
         if req.method == 'OPTIONS':
             # it's likely a CORS request. Set the allow header to the appropriate value.
-            resp.set_header('Allow', 'GET')
+            resp.set_header('Allow', 'GET, OPTIONS')
             resp.set_header('Content-Length', '0')
             return
 

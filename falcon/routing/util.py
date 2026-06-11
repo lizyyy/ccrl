@@ -116,10 +116,12 @@ def set_default_responders(
     ]
 
     if 'OPTIONS' not in method_map:
-        # OPTIONS itself is intentionally excluded from the Allow header
+        # NOTE(vytas): Include OPTIONS in the Allow header for consistency
+        # with the 405 Method Not Allowed responder: both should advertise
+        # the same set of allowed methods.
+        allowed_methods.append('OPTIONS')
         opt_responder = responders.create_default_options(allowed_methods, asgi=asgi)
         method_map['OPTIONS'] = opt_responder  # type: ignore[assignment]
-        allowed_methods.append('OPTIONS')
 
     if 'WEBSOCKET' not in method_map:
         # Explicitly assign 405 Method Not Allowed to avoid

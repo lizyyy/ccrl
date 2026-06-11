@@ -191,10 +191,9 @@ class FaultyDecoratedResource:
 
 @pytest.fixture
 def catch_wsgiref_query_warning(asgi):
-    if asgi:
-        ctx = nullcontext()
-    else:
-        ctx = pytest.warns(WSGIWarning, match="Unknown REQUEST_METHOD: 'QUERY'")
+    # NOTE(vytas): QUERY is in COMBINED_METHODS (via HTTP_WG_DRAFT_METHODS),
+    # so the testing client now suppresses WSGIWarning for it dynamically.
+    ctx = nullcontext()
     with ctx:
         yield
 
@@ -291,7 +290,7 @@ class TestHttpMethodRouting:
         assert response.status == falcon.HTTP_200
 
         headers = response.headers
-        assert headers['allow'] == 'GET, HEAD, PUT, REPORT'
+        assert headers['allow'] == 'GET, HEAD, PUT, REPORT, OPTIONS'
 
     def test_on_options(self, client):
         response = client.simulate_request(path='/misc', method='OPTIONS')

@@ -50,7 +50,7 @@ from falcon._typing import HeaderIter
 from falcon._typing import HeaderMapping
 from falcon.asgi_spec import AsgiEvent
 from falcon.asgi_spec import ScopeType
-from falcon.constants import COMBINED_METHODS
+from falcon import constants as _constants
 from falcon.constants import MEDIA_JSON
 from falcon.constants import MEDIA_MSGPACK
 from falcon.errors import CompatibilityError
@@ -69,13 +69,9 @@ if TYPE_CHECKING:
     import falcon
     from falcon import asgi
 
-warnings.filterwarnings(
-    'error',
-    ('Unknown REQUEST_METHOD: ' + "'({})'".format('|'.join(COMBINED_METHODS))),
-    wsgiref.validate.WSGIWarning,
-    '',
-    0,
-)
+# NOTE(vytas): Dynamically suppress WSGIWarning for unknown methods at request
+#   time rather than at import time, so that custom methods added to
+#   COMBINED_METHODS after import are also recognized.
 
 _T = TypeVar('_T', bound=Callable[..., Any])
 
@@ -682,7 +678,19 @@ def simulate_request(
     srmock = StartResponseMock()
     validator = wsgiref.validate.validator(app)
 
-    iterable = validator(env, srmock)
+    # NOTE(vytas): Suppress WSGIWarning for unknown methods dynamically,
+    # reading COMBINED_METHODS at call time so that custom methods appended
+    # after module import are also recognized.
+    if method in _constants.COMBINED_METHODS:
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                'ignore',
+                message=r'Unknown REQUEST_METHOD:',
+                category=wsgiref.validate.WSGIWarning,
+            )
+            iterable = validator(env, srmock)
+    else:
+        iterable = validator(env, srmock)
 
     data = helpers.closed_wsgi_iterable(iterable)
     assert srmock.status is not None and srmock.headers is not None
