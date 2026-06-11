@@ -32,25 +32,71 @@ import androidx.annotation.NonNull;
 import org.altbeacon.beacon.logging.LogManager;
 
 /**
- * Converts internal intents to notifier callbacks
+ * Same-process leg of the internal callback chain, used with {@code ScanJob}
+ * and {@code IntentScanStrategy}.
  *
- * This is used with ScanJob and supports delivering intents even under Android O background
- * restrictions preventing starting a new IntentService.
+ * <h3>Callback chain position</h3>
+ * <pre>
+ *   ScanJobScheduler / IntentScanStrategyCoordinator
+ *       │  (local broadcast or direct call)
+ *       ▼
+ *   BeaconLocalBroadcastProcessor.onReceive()
+ *       │
+ *       ▼
+ *   IntentHandler.convertIntentsToCallbacks()
+ *       │
+ *       ├──▶ RangeNotifier / MonitorNotifier callbacks
+ *       └──▶ RegionViewModel LiveData postValue()
+ * </pre>
  *
- * It is not used with the BeaconService, if running in a separate process, as local broadcast
- * intents cannot be deliverd across different processes which the BeaconService supports.
+ * <h3>When this class is used</h3>
+ * When the scanner runs in the <b>same process</b> as the app and scanning is
+ * performed through {@code ScanJob} (Android O+ default) or
+ * {@code IntentScanStrategy}.  Unlike {@link BeaconIntentProcessor}, local
+ * broadcasts work under Android O+ background restrictions.
  *
- * @see BeaconIntentProcessor for the equivalent use with BeaconService in a separate process.
- **
- * Internal library class.  Do not use directly from outside the library
+ * <p>This class is <b>not</b> used when the scanner runs in a separate process,
+ * because {@code LocalBroadcastManager} cannot deliver across process boundaries.
+ * See {@link BeaconIntentProcessor} for the separate-process path.
  *
+ * <h3>Notification action constants</h3>
+ * <ul>
+ *   <li>{@link #RANGE_NOTIFICATION} ({@value #RANGE_NOTIFICATION}) – broadcast action
+ *       carrying a {@code "rangingData"} bundle extra.</li>
+ *   <li>{@link #MONITOR_NOTIFICATION} ({@value #MONITOR_NOTIFICATION}) – broadcast action
+ *       carrying a {@code "monitoringData"} bundle extra.</li>
+ * </ul>
+ *
+ * <h3>Reference counting</h3>
+ * {@link #register()} / {@link #unregister()} maintain a {@code registerCallCount}.
+ * {@link #onReceive} only forwards to {@link IntentHandler} when
+ * {@code registerCallCount > 0}, preventing callbacks from being delivered after
+ * all consumers have unregistered.
+ *
+ * <p>Internal library class.  Do not use directly from outside the library.
+ *
+ * @see IntentHandler
+ * @see BeaconIntentProcessor
  * @hide
  */
 public class BeaconLocalBroadcastProcessor {
     private static final String TAG = "BeaconLocalBroadcastProcessor";
     private static BeaconLocalBroadcastProcessor mInstance = null;
 
+    /**
+     * Broadcast action for ranging results.
+     * Intent extras: {@code "rangingData"} → {@link android.os.Bundle} from
+     * {@link org.altbeacon.beacon.service.RangingData#toBundle()} (keys:
+     * {@code "region"}, {@code "beacons"}).
+     */
     public static final String RANGE_NOTIFICATION = "org.altbeacon.beacon.range_notification";
+
+    /**
+     * Broadcast action for monitoring results.
+     * Intent extras: {@code "monitoringData"} → {@link android.os.Bundle} from
+     * {@link org.altbeacon.beacon.service.MonitoringData#toBundle()} (keys:
+     * {@code "region"}, {@code "inside"}).
+     */
     public static final String MONITOR_NOTIFICATION = "org.altbeacon.beacon.monitor_notification";
 
     public static synchronized BeaconLocalBroadcastProcessor getInstance(Context context) {

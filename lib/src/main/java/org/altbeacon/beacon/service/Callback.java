@@ -36,6 +36,49 @@ import org.altbeacon.beacon.logging.LogManager;
 import java.io.IOException;
 import java.io.Serializable;
 
+/**
+ * Entry point of the internal ranging/monitoring callback chain.
+ *
+ * <h3>Callback chain overview (maintainer note)</h3>
+ * <pre>
+ *   ScanHelper.processRangeData() / MonitoringStatus.updateNewlyInsideInRegionsContaining()
+ *       │
+ *       ▼
+ *   Callback.call(context, dataName, data)
+ *       │
+ *       ├─ scanner in separate process ──▶ startService(Intent) ──▶ BeaconIntentProcessor
+ *       │                                                                │
+ *       │                                                                ▼
+ *       │                                                        IntentHandler
+ *       │                                                      .convertIntentsToCallbacks()
+ *       │
+ *       └─ scanner in same process ──▶ IntentHandler.convertIntentsToCallbacks()  (direct)
+ * </pre>
+ *
+ * <h3>Bundle key contract</h3>
+ * The {@code dataName} parameter is used as the intent extra key and must be one of:
+ * <ul>
+ *   <li>{@code "rangingData"}  – value is a {@link Bundle} produced by
+ *       {@link RangingData#toBundle()}, containing keys {@code "region"}
+ *       ({@link org.altbeacon.beacon.Region}) and {@code "beacons"}
+ *       ({@code ArrayList<Beacon>}).</li>
+ *   <li>{@code "monitoringData"} – value is a {@link Bundle} produced by
+ *       {@link MonitoringData#toBundle()}, containing keys {@code "region"}
+ *       ({@link org.altbeacon.beacon.Region}) and {@code "inside"} ({@code boolean}).</li>
+ * </ul>
+ *
+ * <h3>Separate-process state synchronisation</h3>
+ * When the scanner runs in a different process ({@link BeaconManager#isScannerInDifferentProcess()}
+ * returns {@code true}), the intent is delivered to {@link BeaconIntentProcessor} via
+ * {@link Context#startService(Intent)}. The target component is hard-coded to
+ * {@code org.altbeacon.beacon.BeaconIntentProcessor}.  On the receiving side,
+ * {@link IntentHandler} calls {@link MonitoringStatus#updateLocalState} to keep the
+ * UI-process monitoring state in sync with the scanner process.
+ *
+ * <p>Internal library class. Do not use directly from outside the library.
+ *
+ * @hide
+ */
 public class Callback implements Serializable {
     private static final String TAG = "Callback";
 
@@ -44,12 +87,23 @@ public class Callback implements Serializable {
     }
 
     /**
-     * Tries making the callback, first via messenger, then via intent
+     * Dispatches a ranging or monitoring result to the appropriate callback path.
      *
-     * @param context
-     * @param dataName
-     * @param data
-     * @return false if it callback cannot be made
+     * <p>If the scanner is running in a <b>separate process</b>, an explicit-component
+     * {@link Intent} is sent to {@link BeaconIntentProcessor} via
+     * {@link Context#startService(Intent)}.  Otherwise, {@link IntentHandler} is invoked
+     * directly in the current process, which is the common path when using
+     * {@code ScanJob} / {@code IntentScanStrategy}.
+     *
+     * @param context   application context used to resolve the target service component
+     *                  and to obtain the {@link BeaconManager} singleton
+     * @param dataName  intent extra key – must be {@code "rangingData"} or
+     *                  {@code "monitoringData"}
+     * @param data      bundle produced by {@link RangingData#toBundle()} or
+     *                  {@link MonitoringData#toBundle()}
+     * @return {@code true} if the cross-process service was started successfully;
+     *         always {@code false} for the same-process path (callbacks are delivered
+     *         synchronously)
      */
     public boolean call(Context context, String dataName, Bundle data) {
         boolean success = false;
