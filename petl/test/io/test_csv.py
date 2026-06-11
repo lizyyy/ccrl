@@ -309,3 +309,106 @@ def test_fromcsv_header():
     debug(actual)
     ieq(expect, actual)
     ieq(expect, actual)  # verify can iterate twice
+
+
+def test_fromcsv_memory_source():
+    from petl.io.sources import MemorySource
+
+    data = b'foo,bar\na,1\nb,2\nc,2\n'
+    source = MemorySource(data)
+
+    expect = (('foo', 'bar'),
+              ('a', '1'),
+              ('b', '2'),
+              ('c', '2'))
+    actual = fromcsv(source, encoding='ascii')
+    ieq(expect, actual)
+    ieq(expect, actual)  # verify can iterate twice
+
+
+def test_tocsv_memory_source():
+    from petl.io.sources import MemorySource
+
+    table = (('foo', 'bar'),
+             ('a', 1),
+             ('b', 2),
+             ('c', 2))
+    sink = MemorySource()
+    tocsv(table, sink, encoding='ascii', lineterminator='\n')
+
+    data = [b'foo,bar',
+            b'a,1',
+            b'b,2',
+            b'c,2']
+    expect = b'\n'.join(data) + b'\n'
+    eq_(expect, sink.getvalue())
+
+
+def test_appendcsv_memory_source():
+    from petl.io.sources import MemorySource
+
+    # write initial data
+    table1 = (('foo', 'bar'),
+              ('a', 1),
+              ('b', 2))
+    sink = MemorySource()
+    tocsv(table1, sink, encoding='ascii', lineterminator='\n')
+
+    # append more data
+    table2 = (('foo', 'bar'),
+              ('c', 3),
+              ('d', 4))
+    appendcsv(table2, sink, encoding='ascii', lineterminator='\n')
+
+    data = [b'foo,bar',
+            b'a,1',
+            b'b,2',
+            b'c,3',
+            b'd,4']
+    expect = b'\n'.join(data) + b'\n'
+    eq_(expect, sink.getvalue())
+
+
+def test_tocsv_encoding_latin1():
+
+    table = ((u'foo', u'bar'),
+             (u'\xe9', u'1'),     # e-acute
+             (u'\xf1', u'2'),     # n-tilde
+             (u'\xfc', u'3'))     # u-umlaut
+
+    f = NamedTemporaryFile(delete=False)
+    f.close()
+    tocsv(table, f.name, encoding='latin-1', lineterminator='\n')
+
+    # read back and verify
+    actual = fromcsv(f.name, encoding='latin-1')
+    ieq(table, actual)
+
+
+def test_fromtsv_tocsv_dialect():
+    # write a CSV and a TSV from the same table, verify delimiters differ
+
+    table = (('foo', 'bar'),
+             ('a', 1),
+             ('b', 2))
+
+    f_csv = NamedTemporaryFile(delete=False)
+    f_csv.close()
+    f_tsv = NamedTemporaryFile(delete=False)
+    f_tsv.close()
+
+    tocsv(table, f_csv.name, encoding='ascii', lineterminator='\n')
+    totsv(table, f_tsv.name, encoding='ascii', lineterminator='\n')
+
+    with open(f_csv.name, 'rb') as o:
+        csv_data = o.read()
+    with open(f_tsv.name, 'rb') as o:
+        tsv_data = o.read()
+
+    # CSV uses comma, TSV uses tab
+    eq_(b'foo,bar\na,1\nb,2\n', csv_data)
+    eq_(b'foo\tbar\na\t1\nb\t2\n', tsv_data)
+
+    # read back with the matching function
+    ieq(table, fromcsv(f_csv.name, encoding='ascii').convertnumbers())
+    ieq(table, fromtsv(f_tsv.name, encoding='ascii').convertnumbers())

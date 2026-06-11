@@ -5,7 +5,7 @@ from __future__ import absolute_import, print_function, division
 from tempfile import NamedTemporaryFile
 
 
-from petl.test.helpers import ieq
+from petl.test.helpers import ieq, eq_
 import petl as etl
 
 
@@ -253,3 +253,48 @@ def test_teehtml_unicode():
          .fromxml(f1.name, './/tr', ('th', 'td'), encoding='utf-8')
          .convertnumbers()))
     ieq(etl.wrap(t1).selectgt('bar', 1), etl.frompickle(f2.name))
+
+
+def test_teecsv_memory_source():
+    from petl.io.sources import MemorySource
+
+    t1 = (('foo', 'bar'),
+          ('a', 2),
+          ('b', 1),
+          ('c', 3))
+
+    sink = MemorySource()
+
+    result = (etl
+              .wrap(t1)
+              .teecsv(sink, encoding='ascii')
+              .selectgt('bar', 1)
+              .list())
+
+    # tee wrote all rows to the sink — read back via a new MemorySource
+    source = MemorySource(sink.getvalue())
+    ieq(t1, etl.fromcsv(source, encoding='ascii').convertnumbers())
+    # pipeline produced filtered rows
+    eq_(list(etl.wrap(t1).selectgt('bar', 1)), result)
+
+
+def test_teecsv_encoding_latin1():
+
+    t1 = ((u'name', u'id'),
+          (u'\xe9milie', u'1'),    # e-acute
+          (u'Fran\xe7ois', u'2'),  # c-cedilla
+          (u'\xfcber', u'3'))        # u-umlaut
+
+    f1 = NamedTemporaryFile(delete=False)
+    f2 = NamedTemporaryFile(delete=False)
+
+    (etl
+     .wrap(t1)
+     .teecsv(f1.name, encoding='latin-1')
+     .selectgt('id', u'1')
+     .tocsv(f2.name, encoding='latin-1'))
+
+    ieq(t1,
+        etl.fromcsv(f1.name, encoding='latin-1'))
+    ieq(etl.wrap(t1).selectgt('id', u'1'),
+        etl.fromcsv(f2.name, encoding='latin-1'))

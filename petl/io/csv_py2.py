@@ -12,6 +12,25 @@ from petl.util.base import Table, data
 from petl.io.base import getcodec
 
 
+def _make_csv_accessor(buf, encoding, errors, is_write, **csvargs):
+    """Return a csv.reader or csv.writer (or Unicode variant) for the given
+    buffer and encoding.
+
+    For ASCII encoding, uses the standard csv module directly.
+    For non-ASCII encoding, uses UnicodeReader/UnicodeWriter wrappers.
+    """
+    codec = getcodec(encoding)
+    if codec.name == 'ascii':
+        if is_write:
+            return csv.writer(buf, **csvargs)
+        return csv.reader(buf, **csvargs)
+    else:
+        if is_write:
+            return UnicodeWriter(buf, encoding=encoding, errors=errors,
+                                 **csvargs)
+        return UnicodeReader(buf, encoding=encoding, errors=errors, **csvargs)
+
+
 def fromcsv_impl(source, **kwargs):
     return CSVView(source, **kwargs)
 
@@ -29,24 +48,19 @@ class CSVView(Table):
         if self.header is not None:
             yield tuple(self.header)
 
-        # determine encoding
+        # determine encoding to pick the right open mode
         codec = getcodec(self.encoding)
-
-        # ascii
         if codec.name == 'ascii':
-            # bypass encoding
-            with self.source.open('rU') as csvfile:
-                reader = csv.reader(csvfile, **self.csvargs)
-                for row in reader:
-                    yield tuple(row)
-
-        # non-ascii
+            # universal newlines mode for ascii
+            mode = 'rU'
         else:
-            with self.source.open('rb') as buf:
-                reader = UnicodeReader(buf, encoding=self.encoding,
-                                       errors=self.errors, **self.csvargs)
-                for row in reader:
-                    yield tuple(row)
+            mode = 'rb'
+
+        with self.source.open(mode) as buf:
+            reader = _make_csv_accessor(buf, self.encoding, self.errors,
+                                        is_write=False, **self.csvargs)
+            for row in reader:
+                yield tuple(row)
 
 
 def tocsv_impl(table, source, **kwargs):
@@ -60,20 +74,8 @@ def appendcsv_impl(table, source, **kwargs):
 def _writecsv(table, source, mode, write_header, encoding, errors, **csvargs):
     rows = table if write_header else data(table)
     with source.open(mode) as buf:
-
-        # determine encoding
-        codec = getcodec(encoding)
-
-        # ascii
-        if codec.name == 'ascii':
-            # bypass encoding
-            writer = csv.writer(buf, **csvargs)
-
-        # non-ascii
-        else:
-            writer = UnicodeWriter(buf, encoding=encoding, errors=errors,
-                                   **csvargs)
-
+        writer = _make_csv_accessor(buf, encoding, errors, is_write=True,
+                                    **csvargs)
         for row in rows:
             writer.writerow(row)
 
@@ -94,20 +96,8 @@ class TeeCSVView(Table):
 
     def __iter__(self):
         with self.source.open('wb') as buf:
-
-            # determine encoding
-            codec = getcodec(self.encoding)
-
-            # ascii
-            if codec.name == 'ascii':
-                # bypass encoding
-                writer = csv.writer(buf, **self.csvargs)
-
-            # non-ascii
-            else:
-                writer = UnicodeWriter(buf, encoding=self.encoding,
-                                       errors=self.errors,
-                                       **self.csvargs)
+            writer = _make_csv_accessor(buf, self.encoding, self.errors,
+                                        is_write=True, **self.csvargs)
 
             it = iter(self.table)
 
