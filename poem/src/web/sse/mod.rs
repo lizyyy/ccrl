@@ -36,21 +36,55 @@ mod tests {
         let data = resp.into_body().into_string().await.unwrap();
         assert_eq!(
             data,
-            r#"data: 1
-
-data: 2
-
-id: a
-event: tt
-data: 3
-
-id: b
-data: 4
-
-data: 5
-
-"#
+            concat!(
+                "data: 1\n\n",
+                "data: 2\n\n",
+                "id: a\nevent: tt\ndata: 3\n\n",
+                "id: b\ndata: 4\n\n",
+                "data: 5\n\n",
+            ),
         );
+    }
+
+    #[tokio::test]
+    async fn sse_multiline_data() {
+        // Data with embedded empty lines and a trailing newline must be
+        // preserved exactly so that the browser-side EventSource (or any
+        // spec-compliant decoder such as sse-codec) reassembles the
+        // original payload.
+        //
+        // The client joins all `data:` field values with '\n' and strips
+        // exactly one trailing '\n' before dispatching, so:
+        //   "hello"     → 1 field   → buffer "hello\n"    → strip → "hello"
+        //   "hello\n"   → 2 fields  → buffer "hello\n\n"  → strip → "hello\n"
+        //   "a\n\nb"    → 3 fields  → buffer "a\n\nb\n"   → strip → "a\n\nb"
+        let cases: &[(&str, &str)] = &[
+            // Simple single-line data.
+            ("hello", "data: hello\n\n"),
+            // Trailing newline must not be swallowed (was the original bug).
+            ("hello\n", "data: hello\ndata: \n\n"),
+            // Embedded empty line.
+            ("a\n\nb", "data: a\ndata: \ndata: b\n\n"),
+            // Two trailing newlines → two embedded blank lines preserved.
+            (
+                "line1\nline2\n\n",
+                "data: line1\ndata: line2\ndata: \ndata: \n\n",
+            ),
+            // Only a newline.
+            ("\n", "data: \ndata: \n\n"),
+            // Empty data: still emits one (empty) `data:` field.
+            ("", "data: \n\n"),
+        ];
+
+        for &(input, expected) in cases {
+            let event = Event::message(input);
+            assert_eq!(
+                event.to_string(),
+                expected,
+                "mismatch for data = {:?}",
+                input,
+            );
+        }
     }
 
     #[tokio::test]

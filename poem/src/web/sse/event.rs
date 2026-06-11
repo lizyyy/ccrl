@@ -35,7 +35,18 @@ impl Display for Event {
                 if !event.is_empty() && event != "message" {
                     writeln!(f, "event: {}", event)?;
                 }
-                for line in data.lines() {
+                // Use `split('\n')` instead of `lines()` so that embedded
+                // empty lines *and* a single trailing newline are preserved
+                // in the wire format.  `lines()` swallows them, which means
+                // the browser (or any spec-compliant decoder such as
+                // sse-codec) receives fewer lines than were sent.
+                //
+                // Per the SSE spec each `data:` field appends its value
+                // plus a U+000A to the client's data buffer; on dispatch
+                // one trailing LF is stripped.  `split('\n')` produces
+                // exactly the segments that, once joined and stripped by
+                // the client, reconstruct the original payload.
+                for line in data.split('\n') {
                     writeln!(f, "data: {line}")?;
                 }
                 writeln!(f)?;
