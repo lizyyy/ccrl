@@ -543,6 +543,12 @@ class Response:
 
         is_secure = self.options.secure_cookies_by_default if secure is None else secure
 
+        # NOTE(vytas): Partitioned cookies MUST have the Secure attribute set,
+        #   per the CHIPS specification. Browsers will reject Set-Cookie
+        #   headers that include Partitioned without Secure.
+        if partitioned:
+            is_secure = True
+
         if is_secure:
             self._cookies[name]['secure'] = True
 
@@ -572,6 +578,7 @@ class Response:
         path: str | None = None,
         same_site: str = 'Lax',
         samesite: str | None = None,
+        partitioned: bool = False,
     ) -> None:
         """Unset a cookie in the response.
 
@@ -588,7 +595,9 @@ class Response:
         Warning:
             In order to successfully remove a cookie, both the
             path and the domain must match the values that were
-            used when the cookie was created.
+            used when the cookie was created. For cookies set with
+            the ``Partitioned`` attribute, ``partitioned`` must also
+            be set to ``True`` here.
 
         Args:
             name (str): Cookie name
@@ -630,6 +639,14 @@ class Response:
                     .. deprecated:: 4.1
                        Please use the ``same_site`` parameter instead.
 
+            partitioned (bool): When ``True``, the ``Partitioned`` and
+                    ``Secure`` attributes will be set on the expired cookie.
+                    This must match the value used when the cookie was
+                    originally set, otherwise the user agent will not be
+                    able to match and delete the partitioned cookie.
+
+                    .. versionadded:: 4.1
+
         .. _Same-Site warnings:
             https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie/SameSite#Fixing_common_warnings
         """  # noqa: E501
@@ -667,6 +684,14 @@ class Response:
 
         if path:
             self._cookies[name]['path'] = path
+
+        if partitioned:
+            # NOTE(vytas): Partitioned cookies must have the Secure attribute
+            #   set, per the CHIPS specification. The Secure flag must also be
+            #   present here so that the browser can match and delete the
+            #   partitioned cookie.
+            self._cookies[name]['secure'] = True
+            self._cookies[name]['partitioned'] = True
 
     @overload
     def get_header(self, name: str, default: str) -> str: ...

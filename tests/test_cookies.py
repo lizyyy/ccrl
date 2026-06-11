@@ -70,6 +70,21 @@ class CookieResourcePartitioned:
         resp.set_cookie('bar', 'baz', secure=True, partitioned=False)
         resp.set_cookie('baz', 'foo', secure=True)
 
+    def on_post(self, req, resp):
+        # Partitioned with secure=False should force Secure
+        resp.set_cookie('forced_secure', 'val', secure=False, partitioned=True)
+        # Partitioned with secure=None and secure_cookies_by_default=False
+        resp.options.secure_cookies_by_default = False
+        resp.set_cookie('forced_default', 'val', partitioned=True)
+        # Reset for other tests
+        resp.options.secure_cookies_by_default = True
+
+    def on_put(self, req, resp):
+        # Partitioned with same_site='None' (common CHIPS pattern)
+        resp.set_cookie(
+            'chips', 'val', same_site='None', partitioned=True
+        )
+
 
 class CookieUnset:
     def on_get(self, req, resp):
@@ -94,6 +109,20 @@ class CookieUnsetSameSite:
         resp.unset_cookie('barz', same_site='None')
 
 
+class CookieUnsetPartitioned:
+    def on_get(self, req, resp):
+        # Unset a partitioned cookie (must match Partitioned attribute)
+        resp.unset_cookie('foo', partitioned=True)
+        # Unset a partitioned cookie with domain and path
+        resp.unset_cookie(
+            'bar', partitioned=True, path='/bar', domain='www.example.com'
+        )
+        # Unset a partitioned cookie with same_site='None'
+        resp.unset_cookie('baz', partitioned=True, same_site='None')
+        # Unset a non-partitioned cookie (backwards compat)
+        resp.unset_cookie('qux')
+
+
 @pytest.fixture
 def client(asgi, util):
     app = util.create_app(asgi)
@@ -103,6 +132,7 @@ def client(asgi, util):
     app.add_route('/partitioned', CookieResourcePartitioned())
     app.add_route('/unset-cookie', CookieUnset())
     app.add_route('/unset-cookie-same-site', CookieUnsetSameSite())
+    app.add_route('/unset-cookie-partitioned', CookieUnsetPartitioned())
 
     return testing.TestClient(app)
 
@@ -568,3 +598,115 @@ def test_unset_cookie_deprecation_warning():
     # Verify the deprecated parameter value was used
     morsel3 = resp._cookies['test3']
     assert morsel3['samesite'] == 'None'
+
+
+def test_partitioned_forces_secure(client):
+    # partitioned=True with secure=False must still produce Secure,
+    # otherwise browsers will reject the Set-Cookie header.
+    result = client.simulate_post('/partitioned')
+
+    cookie = result.cookies['forced_secure']
+    assert cookie.partitioned
+    assert cookie.secure, (
+        'Partitioned cookies MUST have the Secure attribute set'
+    )
+
+    # Also covers secure_cookies_by_default=False
+    cookie = result.cookies['forced_default']
+    assert cookie.partitioned
+    assert cookie.secure, (
+        'Partitioned cookies MUST have the Secure attribute set '
+        'even when secure_cookies_by_default is False'
+    )
+
+
+def test_partitioned_chips_pattern(client):
+    # The standard CHIPS pattern: partitioned + SameSite=None + Secure
+    result = client.simulate_put('/partitioned')
+
+    cookie = result.cookies['chips']
+    assert cookie.partitioned
+    assert cookie.secure
+    assert cookie.same_site == 'None'
+    assert cookie.http_only
+
+
+def test_partitioned_forces_secure_unit():
+    # Unit-test style: verify the Morsel output directly.
+    resp = falcon.Response()
+
+    # partitioned=True, secure=False → Secure must be forced
+    resp.set_cookie('a', 'val', secure=False, partitioned=True)
+    morsel = resp._cookies['a']
+    assert morsel['secure'], 'Secure must be forced when partitioned=True'
+    assert morsel['partitioned']
+    assert 'Secure' in morsel.OutputString()
+    assert 'Partitioned' in morsel.OutputString()
+
+    # partitioned=True, secure_cookies_by_default=False, secure=None → Secure forced
+    resp2 = falcon.Response()
+    resp2.options.secure_cookies_by_default = False
+    resp2.set_cookie('b', 'val', partitioned=True)
+    morsel2 = resp2._cookies['b']
+    assert morsel2['secure'], (
+        'Secure must be forced when partitioned=True '
+        'and secure_cookies_by_default=False'
+    )
+    assert morsel2['partitioned']
+
+
+def test_unset_partitioned_cookie(client):
+    result = client.simulate_get('/unset-cookie-partitioned')
+    assert len(result.cookies) == 4
+
+    # foo: partitioned, default same_site=Lax
+    cookie = result.cookies['foo']
+    assert cookie.value == ''
+    assert cookie.partitioned
+    assert cookie.secure
+    assert cookie.same_site == 'Lax'
+    assert cookie.expires < _utcnow()
+
+    # bar: partitioned with domain and path
+    cookie = result.cookies['bar']
+    assert cookie.value == ''
+    assert cookie.partitioned
+    assert cookie.secure
+    assert cookie.path == '/bar'
+    assert cookie.domain == 'www.example.com'
+    assert cookie.same_site == 'Lax'
+
+    # baz: partitioned with same_site=None
+    cookie = result.cookies['baz']
+    assert cookie.value == ''
+    assert cookie.partitioned
+    assert cookie.secure
+    assert cookie.same_site == 'None'
+
+    # qux: non-partitioned (backwards compat)
+    cookie = result.cookies['qux']
+    assert cookie.value == ''
+    assert not cookie.partitioned
+    assert cookie.same_site == 'Lax'
+
+
+def test_unset_partitioned_cookie_unit():
+    resp = falcon.Response()
+
+    # Unset a partitioned cookie
+    resp.unset_cookie('foo', partitioned=True)
+    morsel = resp._cookies['foo']
+    assert morsel['partitioned'], 'Partitioned must be set on unset'
+    assert morsel['secure'], 'Secure must be set on unset partitioned cookie'
+    assert morsel['expires'] == -1
+
+    output = morsel.OutputString()
+    assert 'Partitioned' in output
+    assert 'Secure' in output
+
+    # Unset a non-partitioned cookie (backwards compat)
+    resp.unset_cookie('bar')
+    morsel2 = resp._cookies['bar']
+    assert not morsel2['partitioned'], 'Partitioned must NOT be set'
+    # secure is not set by unset_cookie for non-partitioned cookies
+    assert not morsel2['secure'], 'Secure should not be forced for non-partitioned'
