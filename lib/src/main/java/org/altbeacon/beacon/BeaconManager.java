@@ -87,8 +87,37 @@ import java.util.concurrent.CopyOnWriteArraySet;
 /**
  * A class used to set up interaction with beacons and start/stop beacon ranging/monitoring.
  *
+ * <h3>Region identity and start/stop operations</h3>
+ *
+ * <p>{@code BeaconManager} maintains internal sets and maps of regions keyed by
+ * {@link Region#equals(Object) Region equality}, which is determined <b>solely</b> by
+ * {@link Region#getUniqueId() uniqueId}. This has important implications:</p>
+ *
+ * <ul>
+ *   <li><b>Starting ranging</b> with a region whose {@code uniqueId} matches an
+ *       already-ranged region <b>replaces</b> the previous region definition
+ *       (identifiers, MAC, parser are all updated).</li>
+ *   <li><b>Stopping ranging</b> removes the region whose {@code uniqueId} matches.
+ *       The identifiers, MAC address and {@link org.altbeacon.beacon.BeaconParser BeaconParser}
+ *       on the region passed to the stop call are <b>not</b> consulted for the
+ *       lookup. Only {@code uniqueId} matters.</li>
+ * </ul>
+ *
+ * <h4>Common pitfall</h4>
+ * <pre>{@code
+ * // Start ranging with id1 = "my-region"
+ * beaconManager.startRangingBeacons(new Region("my-region", id1, null, null));
+ *
+ * // WRONG — different uniqueId, stop will silently fail:
+ * beaconManager.stopRangingBeacons(new Region("other-id", id1, null, null));
+ *
+ * // CORRECT — same uniqueId:
+ * beaconManager.stopRangingBeacons(new Region("my-region", id1, null, null));
+ * }</pre>
+ *
  * @author David G. Young
  * @author Andrew Reitz <andrew@andrewreitz.com>
+ * @see Region
  */
 public class BeaconManager {
     @NonNull
@@ -1136,6 +1165,11 @@ public class BeaconManager {
      * beacons in the Region are visible.  Note that the Region's unique identifier must be retained to
      * later call the stopRangingBeaconsInRegion method.
      *
+     * <p><b>Important:</b> If a region with the same {@link Region#getUniqueId() uniqueId}
+     * is already being ranged, this call <b>replaces</b> it. The new region's
+     * identifiers, MAC address and {@link org.altbeacon.beacon.BeaconParser BeaconParser}
+     * take effect immediately. Identity is determined solely by {@code uniqueId}.</p>
+     *
      * @param region
      * @see BeaconManager#setRangeNotifier(RangeNotifier)
      * @see BeaconManager#stopRangingBeaconsInRegion(Region region)
@@ -1169,17 +1203,24 @@ public class BeaconManager {
     }
 
     /**
-     * Tells the <code>BeaconService</code> tteo start looking for beacons that match the passed
+     * Tells the <code>BeaconService</code> to start looking for beacons that match the passed
      * <code>Region</code> object, and providing updates on the estimated mDistance every seconds while
      * beacons in the Region are visible.  Note that the Region's unique identifier must be retained to
      * later call the stopRangingBeaconsInRegion method.
      *
-     * This is an auto-binding variant of the call that relies on a single beacon consumer.  Do not
-     * combine calls to this method with manual calls to bind() and unbind().
+     * <p>This is an auto-binding variant of the call that relies on a single beacon consumer.  Do not
+     * combine calls to this method with manual calls to bind() and unbind().</p>
+     *
+     * <p><b>Important:</b> If a region with the same {@link Region#getUniqueId() uniqueId}
+     * is already being ranged, this call <b>replaces</b> it. Identity is determined
+     * solely by {@code uniqueId}. If the region carries a
+     * {@link org.altbeacon.beacon.BeaconParser BeaconParser} with a non-null
+     * {@code identifier} that is not yet registered, the library will automatically
+     * add it to the global parser list.</p>
      *
      * @param region
      * @see BeaconManager#setRangeNotifier(RangeNotifier)
-     * @see BeaconManager#stopRangingBeaconsInRegion(Region region)
+     * @see BeaconManager#stopRangingBeacons(Region region)
      * @see RangeNotifier
      * @see Region
      *
@@ -1221,7 +1262,13 @@ public class BeaconManager {
      * Tells the <code>BeaconService</code> to stop looking for beacons that match the passed
      * <code>Region</code> object and providing mDistance information for them.
      *
-     * @param region
+     * <p>The region is looked up by {@link Region#getUniqueId() uniqueId} alone.
+     * The identifiers, Bluetooth MAC address and
+     * {@link org.altbeacon.beacon.BeaconParser BeaconParser} on the passed region
+     * are <b>not</b> consulted for the lookup. If no region with a matching
+     * {@code uniqueId} is currently being ranged, this call has no effect.</p>
+     *
+     * @param region the region to stop ranging; only its {@code uniqueId} is used for the lookup
      * @see #setMonitorNotifier(MonitorNotifier notifier)
      * @see #startMonitoring(Region region)
      * @see MonitorNotifier
@@ -1249,11 +1296,17 @@ public class BeaconManager {
      * Tells the library to stop looking for beacons that match the passed
      * <code>Region</code> object and providing distance information for them.
      *
-     * @param region
-     * @see #startRangingBeacons(Region region)
+     * <p>The region is looked up by {@link Region#getUniqueId() uniqueId} alone.
+     * Identifiers, Bluetooth MAC address and
+     * {@link org.altbeacon.beacon.BeaconParser BeaconParser} on the passed region
+     * are <b>not</b> consulted for the lookup. If no region with a matching
+     * {@code uniqueId} is currently being ranged, this call has no effect.</p>
      *
-     * This is an auto-bind variant of this method.  Do not combine use of this method with manual
-     * calls to bind() and unbind()
+     * <p>This is an auto-bind variant of this method.  Do not combine use of this method with manual
+     * calls to bind() and unbind()</p>
+     *
+     * @param region the region to stop ranging; only its {@code uniqueId} is used for the lookup
+     * @see #startRangingBeacons(Region region)
      */
     @TargetApi(18)
     public void stopRangingBeacons(@NonNull Region region) {
