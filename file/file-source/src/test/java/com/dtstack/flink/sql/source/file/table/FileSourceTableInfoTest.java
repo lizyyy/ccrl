@@ -65,4 +65,39 @@ public class FileSourceTableInfoTest {
         );
     }
 
+    @Test
+    public void testIgnoreParseErrorsDefaultsToTrue() throws Exception {
+        FileSourceTableInfo tableInfo = (FileSourceTableInfo) parser.getTableInfo(
+            "Test",
+            "id int, name string",
+            props
+        );
+        Assert.assertTrue("Default ignoreParseErrors should be true",
+            tableInfo.isIgnoreParseErrors());
+    }
+
+    @Test
+    public void testIgnoreParseErrorsSetToFalse() throws Exception {
+        props.put("ignoreparseerrors", "false");
+        FileSourceTableInfo tableInfo = (FileSourceTableInfo) parser.getTableInfo(
+            "Test",
+            "id int, name string",
+            props
+        );
+        Assert.assertFalse("ignoreParseErrors should be false when set",
+            tableInfo.isIgnoreParseErrors());
+    }
+
+    @Test
+    public void testIgnoreParseErrorsSetToTrue() throws Exception {
+        props.put("ignoreparseerrors", "true");
+        FileSourceTableInfo tableInfo = (FileSourceTableInfo) parser.getTableInfo(
+            "Test",
+            "id int, name string",
+            props
+        );
+        Assert.assertTrue("ignoreParseErrors should be true when set",
+            tableInfo.isIgnoreParseErrors());
+    }
+
 }

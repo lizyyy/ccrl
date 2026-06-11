@@ -60,6 +60,12 @@ public class FileSourceTableInfo extends AbstractSourceTableInfo {
 
     private int fromLine;
 
+    /**
+     * Whether to skip bad rows and continue processing (true) or fail immediately on the first bad row (false).
+     * Default is true to maintain backward compatibility.
+     */
+    private boolean ignoreParseErrors = true;
+
     /*-------------------------------------------------------------*/
 
     public String getFileName() {
@@ -108,6 +114,14 @@ public class FileSourceTableInfo extends AbstractSourceTableInfo {
 
     public void setFromLine(int fromLine) {
         this.fromLine = fromLine;
+    }
+
+    public boolean isIgnoreParseErrors() {
+        return ignoreParseErrors;
+    }
+
+    public void setIgnoreParseErrors(boolean ignoreParseErrors) {
+        this.ignoreParseErrors = ignoreParseErrors;
     }
 
     @SuppressWarnings("unchecked")

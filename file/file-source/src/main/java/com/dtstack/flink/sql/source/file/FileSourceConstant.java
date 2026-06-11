@@ -50,6 +50,10 @@ public class FileSourceConstant {
 
     public static final String FROM_LINE_KEY = "fromLine";
 
+    public static final String IGNORE_PARSE_ERRORS_KEY = "ignoreParseErrors";
+
+    public static final Boolean DEFAULT_IGNORE_PARSE_ERRORS = true;
+
     public static final Character DEFAULT_DELIMITER = ',';
 
     public static final String DEFAULT_FILE_FORMAT = "csv";

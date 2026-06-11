@@ -83,6 +83,8 @@ public class FileSource extends AbstractRichFunction implements IStreamSourceGen
 
     private int fromLine;
 
+    private boolean ignoreParseErrors = true;
+
     protected transient Counter errorCounter;
 
     /**
@@ -131,6 +133,9 @@ public class FileSource extends AbstractRichFunction implements IStreamSourceGen
 
         fromLine = tableInfo.getFromLine();
         LOG.info("Read from line: " + fromLine);
+
+        ignoreParseErrors = tableInfo.isIgnoreParseErrors();
+        LOG.info("Ignore parse errors: " + ignoreParseErrors);
     }
 
     /**
@@ -230,6 +235,11 @@ public class FileSource extends AbstractRichFunction implements IStreamSourceGen
                         LOG.error("Cause: " + ExceptionTrace.traceOriginalCause(e));
                     }
                     errorCounter.inc();
+                    if (!ignoreParseErrors) {
+                        throw new IOException(
+                            String.format("Failed to deserialize line (line %d): %s",
+                                          currentLine.get(), line), e);
+                    }
                 }
             }
         } finally {
