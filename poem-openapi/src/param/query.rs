@@ -82,7 +82,10 @@ impl<'a, T: ParseFromParameter> ApiExtractor<'a> for Query<T> {
                     .into()
                 })
         } else {
-            let values = values.next().unwrap().split(',').map(|v| v.trim());
+            let values = match values.next() {
+                Some(value) => Either::Left(value.split(',').map(|v| v.trim())),
+                None => Either::Right(std::iter::empty()),
+            };
             ParseFromParameter::parse_from_parameters(values)
                 .map(Self)
                 .map_err(|err| {
