@@ -158,7 +158,7 @@ class JSONHandler(BaseHandler):
     def __init__(
         self,
         dumps: Callable[[Any], str | bytes] | None = None,
-        loads: Callable[[str], Any] | None = None,
+        loads: Callable[[str | bytes], Any] | None = None,
     ) -> None:
         self._dumps = dumps or partial(json.dumps, ensure_ascii=False)
         self._loads = loads or json.loads
@@ -174,11 +174,27 @@ class JSONHandler(BaseHandler):
             self.serialize = self._serialize_b  # type: ignore[method-assign]
             self.serialize_async = self._serialize_async_b  # type: ignore[method-assign]
 
+        # PERF(vytas): Detect up front whether the configured loads() accepts
+        #   str input (as the stdlib's json.loads() and most third-party
+        #   libraries do) or only bytes (e.g., msgspec.json.decode). We probe
+        #   once with a valid JSON document and remember the result so that
+        #   _deserialize() can hand the request body to the library in the form
+        #   it expects, instead of always decoding to str.
+        self._loads_decode = True
+        try:
+            self._loads('null')
+        except Exception:
+            self._loads_decode = False
+
         # PERF(vytas): Try to detect nonstandard deserialization exception
         #   classes (that do not subclass ValueError) up front, and add them to
-        #   the tuple of known deserialization errors.
+        #   the tuple of known deserialization errors. We feed the probe using
+        #   the same str/bytes flavor the library accepts, so that we trigger a
+        #   genuine parsing error rather than a TypeError from the wrong input
+        #   type (which would otherwise pollute the detected error classes).
+        probe = 'frozenset({1})' if self._loads_decode else b'frozenset({1})'
         try:
-            self._loads('frozenset({1})')
+            self._loads(probe)
         except Exception as ex:
             error_cls = type(ex)
             if not issubclass(error_cls, ValueError):
@@ -194,7 +210,9 @@ class JSONHandler(BaseHandler):
         if not data:
             raise errors.MediaNotFoundError('JSON')
         try:
-            return self._loads(data.decode())
+            if self._loads_decode:
+                return self._loads(data.decode())
+            return self._loads(data)
         except self._deserialization_errors as ex:
             raise errors.MediaMalformedError('JSON') from ex
 
