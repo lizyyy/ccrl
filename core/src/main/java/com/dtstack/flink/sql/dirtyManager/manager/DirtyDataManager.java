@@ -60,8 +60,6 @@ public class DirtyDataManager implements Serializable {
     private AbstractDirtyDataConsumer consumer;
     private transient ThreadPoolExecutor dirtyDataConsumer;
 
-    private static final DirtyDataManager INSTANCE = new DirtyDataManager();
-
     /**
      * 统计manager收集到的脏数据条数
      */
@@ -84,20 +82,36 @@ public class DirtyDataManager implements Serializable {
     }
 
     /**
-     * 通过参数生成manager实例，并同时将consumer实例化
+     * 通过参数生成manager实例，并同时将consumer实例化。
+     * 每次调用都会创建新的实例，保证不同作业之间状态隔离。
      */
     public static DirtyDataManager newInstance(Map<String, Object> properties) {
         try {
-            INSTANCE.setBlockingInterval(Long.parseLong(
+            DirtyDataManager manager = new DirtyDataManager();
+            manager.setBlockingInterval(Long.parseLong(
                     String.valueOf(properties.getOrDefault(DIRTY_BLOCK_STR, DEFAULT_BLOCKING_INTERVAL))));
-            INSTANCE.setErrorLimitRate(Double.parseDouble(
+            manager.setErrorLimitRate(Double.parseDouble(
                     String.valueOf(properties.getOrDefault(DIRTY_LIMIT_RATE_STR, DEFAULT_ERROR_LIMIT_RATE))));
 
-            INSTANCE.setConsumer(properties);
-            return INSTANCE;
+            manager.setConsumer(properties);
+            return manager;
         } catch (Exception e) {
             throw new RuntimeException("create dirtyManager error!", e);
         }
+    }
+
+    /**
+     * 通过已有的consumer创建manager实例，用于测试场景，避免动态加载插件。
+     */
+    static DirtyDataManager newInstance(AbstractDirtyDataConsumer consumer, Map<String, Object> properties) {
+        DirtyDataManager manager = new DirtyDataManager();
+        manager.setBlockingInterval(Long.parseLong(
+                String.valueOf(properties.getOrDefault(DIRTY_BLOCK_STR, DEFAULT_BLOCKING_INTERVAL))));
+        manager.setErrorLimitRate(Double.parseDouble(
+                String.valueOf(properties.getOrDefault(DIRTY_LIMIT_RATE_STR, DEFAULT_ERROR_LIMIT_RATE))));
+        manager.consumer = consumer;
+        consumer.setQueue(new LinkedBlockingQueue<>());
+        return manager;
     }
 
     private void setConsumer(Map<String, Object> properties) throws Exception {
@@ -147,6 +161,7 @@ public class DirtyDataManager implements Serializable {
 
         if (dirtyDataConsumer != null) {
             dirtyDataConsumer.shutdownNow();
+            dirtyDataConsumer = null;
         }
     }
 
