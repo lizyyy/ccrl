@@ -24,6 +24,7 @@ import com.dtstack.flink.sql.core.rdb.util.JdbcConnectionUtil;
 import com.dtstack.flink.sql.enums.EUpdateMode;
 import com.dtstack.flink.sql.exception.ExceptionTrace;
 import com.dtstack.flink.sql.factory.DTThreadFactory;
+import com.dtstack.flink.sql.metric.MetricConstant;
 import com.dtstack.flink.sql.sink.rdb.JDBCOptions;
 import com.dtstack.flink.sql.sink.rdb.dialect.JDBCDialect;
 import com.dtstack.flink.sql.sink.rdb.writer.AbstractUpsertWriter;
@@ -31,6 +32,7 @@ import com.dtstack.flink.sql.sink.rdb.writer.AppendOnlyWriter;
 import com.dtstack.flink.sql.sink.rdb.writer.JDBCWriter;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.flink.api.java.tuple.Tuple2;
+import org.apache.flink.metrics.Counter;
 import org.apache.flink.types.Row;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -80,6 +82,9 @@ public class JDBCUpsertOutputFormat extends AbstractJDBCOutputFormat<Tuple2<Bool
     private transient int batchCount = 0;
     private transient volatile boolean closed = false;
     private static volatile boolean resourceCheck = true;
+
+    private transient Counter reconnectSuccessCounter;
+    private transient Counter reconnectFailedCounter;
 
     private transient ScheduledExecutorService scheduler;
     private transient ScheduledFuture scheduledFuture;
@@ -142,6 +147,10 @@ public class JDBCUpsertOutputFormat extends AbstractJDBCOutputFormat<Tuple2<Bool
                 password
             );
             initMetric();
+            reconnectSuccessCounter = getRuntimeContext().getMetricGroup()
+                .counter(MetricConstant.DT_NUM_RECONNECT_SUCCESS);
+            reconnectFailedCounter = getRuntimeContext().getMetricGroup()
+                .counter(MetricConstant.DT_NUM_RECONNECT_FAILED);
             if(jdbcWriter == null){
                 if (StringUtils.equalsIgnoreCase(updateMode, EUpdateMode.APPEND.name()) || keyFields == null || keyFields.length == 0) {
                     String insertSql = dialect.getInsertIntoStatement(schema, tableName, fieldNames, partitionFields);
@@ -193,7 +202,7 @@ public class JDBCUpsertOutputFormat extends AbstractJDBCOutputFormat<Tuple2<Bool
     private void checkConnectionOpen() {
         try {
             if (!connection.isValid(10)) {
-                LOG.info("db connection reconnect..");
+                LOG.warn("db connection is invalid, attempting to reconnect...");
                 connection = JdbcConnectionUtil.getConnectionWithRetry(
                     driverName,
                     dbURL,
@@ -201,9 +210,12 @@ public class JDBCUpsertOutputFormat extends AbstractJDBCOutputFormat<Tuple2<Bool
                     password
                 );
                 jdbcWriter.prepareStatement(connection);
+                reconnectSuccessCounter.inc();
+                LOG.info("db connection reconnect successful");
             }
         } catch (SQLException e) {
-            LOG.error("check connection open failed..", e);
+            reconnectFailedCounter.inc();
+            LOG.error("db connection reconnect failed", e);
         }
     }
 

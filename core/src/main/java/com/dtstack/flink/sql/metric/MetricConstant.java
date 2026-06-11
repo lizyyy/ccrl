@@ -58,4 +58,8 @@ public class MetricConstant {
     public static final String DT_TOPIC_GROUP = "topic";
 
     public static final String DT_PARTITION_GROUP = "partition";
+
+    public static final String DT_NUM_RECONNECT_SUCCESS = "dtNumReconnectSuccess";
+
+    public static final String DT_NUM_RECONNECT_FAILED = "dtNumReconnectFailed";
 }
