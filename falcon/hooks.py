@@ -32,7 +32,7 @@ from typing import (
 )
 import warnings
 
-from falcon.constants import COMBINED_METHODS
+from falcon import constants
 from falcon.constants import TRUE_STRINGS
 from falcon.util.misc import get_argnames
 from falcon.util.sync import _wrap_non_coroutine_unsafe
@@ -52,10 +52,30 @@ if TYPE_CHECKING:
 _R = TypeVar('_R', bound=Union['Responder', 'Resource'])
 
 
-_DECORABLE_METHOD_NAME = re.compile(
-    r'^on_({})(_\w+)?$'.format('|'.join(method.lower() for method in COMBINED_METHODS))
-)
+_DECORABLE_METHOD_NAME = re.compile(r'^on_([a-z]+)(_\w+)?$')
 _DECORABLE_ON_REQUEST_METHOD_NAME = re.compile(r'^on_request(_\w+)?$')
+
+
+def _is_decorable_responder_name(name: str) -> bool:
+    """Determine whether ``name`` is a decorable responder method name.
+
+    A name is considered decorable when it follows the ``on_{method}``
+    convention (optionally followed by a ``_{suffix}``) *and* ``{method}``
+    corresponds to a currently supported HTTP method.
+
+    The set of supported methods is resolved from
+    :attr:`falcon.constants.COMBINED_METHODS` at call time (rather than being
+    baked into a regular expression at import time). This keeps class-level
+    hook decoration in sync with the routing layer for custom HTTP methods
+    registered at runtime, e.g. via the ``FALCON_CUSTOM_HTTP_METHODS``
+    environment variable or by appending to ``COMBINED_METHODS``.
+    (See also: :func:`falcon.routing.util.map_http_methods`.)
+    """
+    match = _DECORABLE_METHOD_NAME.match(name)
+    if match is None:
+        return False
+
+    return match.group(1).upper() in constants.COMBINED_METHODS
 
 _ON_REQUEST_SKIPPED_WARNING = (
     'Skipping decoration of default responder {responder_name!r} on resource '
@@ -136,7 +156,7 @@ def before(
             for responder_name, responder in getmembers(
                 responder_or_resource, callable
             ):
-                if _DECORABLE_METHOD_NAME.match(responder_name):
+                if _is_decorable_responder_name(responder_name):
                     responder = cast('Responder', responder)
                     do_before_all = _wrap_with_before(responder, action, args, kwargs)
 
@@ -201,7 +221,7 @@ def after(
             for responder_name, responder in getmembers(
                 responder_or_resource, callable
             ):
-                if _DECORABLE_METHOD_NAME.match(responder_name):
+                if _is_decorable_responder_name(responder_name):
                     responder = cast('Responder', responder)
                     do_after_all = _wrap_with_after(responder, action, args, kwargs)
 

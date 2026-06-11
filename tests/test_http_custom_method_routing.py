@@ -126,3 +126,112 @@ def test_bar(custom_http_client, resource_things):
     assert 'BAR' in falcon.constants.COMBINED_METHODS
     assert response.status == falcon.HTTP_405
     assert response.status_code == 405
+
+
+class GetFooResource:
+    """Implements one standard (GET) and one custom (FOO) responder."""
+
+    def on_get(self, req, resp):
+        resp.status = falcon.HTTP_200
+
+    def on_foo(self, req, resp):
+        resp.status = falcon.HTTP_204
+
+
+def test_custom_method_allow_consistency(custom_http_client):
+    """A custom method is reflected consistently across the routing chain.
+
+    The same custom method must show up in (a) actual request dispatch,
+    (b) the default OPTIONS ``Allow`` header, and (c) the ``Allow`` header of
+    a 405 response, so that what the server advertises matches what it
+    actually accepts.
+    """
+    custom_http_client.app.add_route('/gf', GetFooResource())
+    is_wsgi = not custom_http_client.app._ASGI
+
+    def simulate(method):
+        # Non-standard methods trigger a wsgiref WSGIWarning under WSGI only.
+        if is_wsgi:
+            with pytest.warns(wsgiref.validate.WSGIWarning):
+                return custom_http_client.simulate_request(path='/gf', method=method)
+        return custom_http_client.simulate_request(path='/gf', method=method)
+
+    # (a) The custom method is actually routed to its responder.
+    assert simulate('FOO').status_code == 204
+
+    # (b) The default OPTIONS responder advertises the custom method.
+    #     OPTIONS itself is intentionally excluded from its own Allow header.
+    resp_options = custom_http_client.simulate_request(path='/gf', method='OPTIONS')
+    allow_options = {m.strip() for m in resp_options.headers['Allow'].split(', ')}
+    assert allow_options == {'GET', 'FOO'}
+
+    # (c) A 405 for a registered-but-unimplemented method advertises the same
+    #     supported methods (plus OPTIONS, which 405 does include).
+    resp_405 = simulate('BAR')
+    assert resp_405.status_code == 405
+    allow_405 = {m.strip() for m in resp_405.headers['Allow'].split(', ')}
+    assert allow_405 == {'GET', 'FOO', 'OPTIONS'}
+    assert allow_405 == allow_options | {'OPTIONS'}
+
+
+def test_is_decorable_responder_name(util, cleanup_constants):
+    """Responder-name decorability is resolved against runtime methods."""
+    if util.HAS_CYTHON:
+        pytest.skip(reason='Reloading modules on Cython does not work')
+
+    import falcon.hooks
+
+    falcon.constants.COMBINED_METHODS += ['FOO']
+
+    # A custom method registered at runtime is now recognized.
+    assert falcon.hooks._is_decorable_responder_name('on_foo')
+    assert falcon.hooks._is_decorable_responder_name('on_foo_suffix')
+
+    # Standard methods continue to be recognized.
+    assert falcon.hooks._is_decorable_responder_name('on_get')
+    assert falcon.hooks._is_decorable_responder_name('on_get_collection')
+
+    # Names that do not map to a supported method are not decorable.
+    assert not falcon.hooks._is_decorable_responder_name('on_bar')
+    assert not falcon.hooks._is_decorable_responder_name('on_notamethod')
+
+    # on_request is handled by a separate path, not as a regular responder.
+    assert not falcon.hooks._is_decorable_responder_name('on_request')
+
+
+def test_custom_method_class_level_hooks(util, cleanup_constants):
+    """Class-level hooks are applied to custom-method responders.
+
+    Regression test: the responder-name pattern used to be frozen at import
+    time, so class-level ``@before``/``@after`` hooks silently skipped custom
+    methods registered at runtime while still wrapping standard methods.
+    """
+    if util.HAS_CYTHON:
+        pytest.skip(reason='Reloading modules on Cython does not work')
+
+    falcon.constants.COMBINED_METHODS += ['FOO']
+
+    before_calls = []
+    after_calls = []
+
+    @falcon.before(lambda req, resp, resource, params: before_calls.append(req.method))
+    @falcon.after(lambda req, resp, resource: after_calls.append(req.method))
+    class HookedResource:
+        def on_get(self, req, resp):
+            resp.status = falcon.HTTP_200
+
+        def on_foo(self, req, resp):
+            resp.status = falcon.HTTP_204
+
+    app = falcon.App()
+    app.add_route('/hooked', HookedResource())
+    client = testing.TestClient(app)
+
+    client.simulate_get('/hooked')
+    with pytest.warns(wsgiref.validate.WSGIWarning):
+        custom = client.simulate_request(path='/hooked', method='FOO')
+
+    assert custom.status_code == 204
+    # The custom method is wrapped just like the standard method.
+    assert before_calls == ['GET', 'FOO']
+    assert after_calls == ['GET', 'FOO']
