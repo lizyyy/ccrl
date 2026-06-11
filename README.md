@@ -152,18 +152,71 @@ The build process may be configured through the following environment variables:
 
 #### Applying Patches
 
-Both `rbenv install` and `ruby-build` commands support the `-p/--patch` flag to apply a patch to the Ruby source code before building. Patches are read from standard input:
+Both `rbenv install` and `ruby-build` commands support the `-p`/`--patch` flag to apply a patch to the Ruby source code before building. The patch is always read from **standard input**.
+
+##### How strip levels are detected
+
+ruby-build saves the stdin content to a temporary file and runs `patch --force` against it. The strip level (`-p`) is chosen automatically:
+
+- If the patch contains lines starting with `--- a/` (as produced by `git diff` or `diff -ruN a/ b/`), `-p1` is used.
+- Otherwise, `-p0` is used (plain unified diffs like `--- file.c` / `+++ file.c`).
+
+You do not need to pass `-p` yourself; just pipe the patch as-is.
+
+##### Supported patch formats
+
+Any format accepted by GNU/BSD `patch` works. The three most common forms are:
+
+1. **Plain unified diff** (`-p0` — no `a/`/`b/` prefix):
+   ```diff
+   --- file.c	2017-09-14 21:09:29.000000000 +0900
+   +++ file.c	2017-09-15 05:56:46.000000000 +0900
+   @@ -1,3 +1,4 @@
+    int main() {
+   +    puts("patched");
+        return 0;
+    }
+   ```
+
+2. **`diff -ruN` output** (`-p1` — `a/`/`b/` prefix):
+   ```diff
+   diff -ruN a/configure b/configure
+   --- a/configure	2017-09-14 21:09:29.000000000 +0900
+   +++ b/configure	2017-09-15 05:56:46.000000000 +0900
+   @@ -100,6 +100,7 @@
+   ```
+
+3. **`git diff` output** (`-p1` — same `a/`/`b/` prefix, with `index` line):
+   ```diff
+   diff --git a/lib/foo.rb b/lib/foo.rb
+   index 4760c31..66a237a 100755
+   --- a/lib/foo.rb
+   +++ b/lib/foo.rb
+   @@ -1,3 +1,4 @@
+   ```
+
+##### Examples
 
 ```sh
-# applying a single patch
-$ rbenv install --patch 1.9.3-p429 < /path/to/ruby.patch
+# Apply a patch stored in a file
+$ rbenv install --patch 3.3.0 < /path/to/ruby.patch
 
-# applying a patch from HTTP
-$ rbenv install --patch 1.9.3-p429 < <(curl -sSL http://git.io/ruby.patch)
+# Apply a patch fetched from the web (process substitution)
+$ rbenv install --patch 3.3.0 < <(curl -sSL https://example.com/ruby-fix.patch)
 
-# applying multiple patches
-$ cat fix1.patch fix2.patch | rbenv install --patch 1.9.3-p429
+# Apply multiple patches by concatenating them on stdin
+$ cat fix1.patch fix2.patch | rbenv install --patch 3.3.0
+
+# Pipe a git diff directly
+$ git diff HEAD~1 | rbenv install --patch 3.3.0
+
+# Standalone ruby-build usage is identical
+$ ruby-build --patch 3.3.0 ~/.rubies/ruby-3.3.0 < /path/to/ruby.patch
 ```
+
+> **Tip:** To generate a patch from a local Ruby source checkout, use
+> `git format-patch` or `git diff` against the tag for the Ruby version you
+> are installing, then pipe the result to `rbenv install --patch`.
 
 #### Checksum Verification
 
