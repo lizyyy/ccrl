@@ -5,6 +5,7 @@ name: OpenSSF Scorecard
   push:
     branches:
       - master
+      - main
 permissions: read-all
 jobs:
   analysis:
