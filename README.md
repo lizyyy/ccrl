@@ -6,6 +6,8 @@ It is available as a plugin for [rbenv][] as the `rbenv install` command, or as 
 
 ## Installation
 
+The following steps install **ruby-build itself** (not any version of Ruby). Once ruby-build is installed, see [Usage](#usage) for how to compile and install Ruby versions.
+
 ### Homebrew package manager
 ```sh
 brew install ruby-build
@@ -17,6 +19,9 @@ brew upgrade ruby-build
 ```
 
 ### Clone as rbenv plugin using git
+
+This will make the `rbenv install` command available for [installing Ruby versions](#usage):
+
 ```sh
 git clone https://github.com/rbenv/ruby-build.git "$(rbenv root)"/plugins/ruby-build
 ```
