@@ -100,15 +100,15 @@ def test_simulate_request_content_type():
     assert result.text == falcon.MEDIA_JSON
 
     result = testing.simulate_post(app, '/', json={}, content_type=falcon.MEDIA_HTML)
-    assert result.text == falcon.MEDIA_JSON
+    assert result.text == falcon.MEDIA_HTML
 
     result = testing.simulate_post(app, '/', json={}, headers=headers)
-    assert result.text == falcon.MEDIA_JSON
+    assert result.text == falcon.MEDIA_TEXT
 
     result = testing.simulate_post(
         app, '/', json={}, headers=headers, content_type=falcon.MEDIA_HTML
     )
-    assert result.text == falcon.MEDIA_JSON
+    assert result.text == falcon.MEDIA_HTML
 
 
 @pytest.mark.skipif(msgpack is None, reason='msgpack is not installed')
@@ -138,6 +138,14 @@ def test_simulate_request_msgpack_content_type(
 
     app = App()
     app.add_route('/', Foo())
+
+    # NOTE(vytas): An explicit Content-Type (via content_type kwarg or the
+    #   headers mapping) always takes precedence over the implicit defaults
+    #   that json/msgpack would otherwise apply.
+    if content_type is not None:
+        expected_content_type = content_type
+    elif headers is not None:
+        expected_content_type = headers['Content-Type']
 
     result = testing.simulate_post(
         app,
@@ -211,6 +219,203 @@ def test_simulate_request_msgpack_overrides_body(asgi, util):
     testing.simulate_post(app, '/', body='ignored', msgpack={'real': True})
 
     assert captured['body'] == msgpack.packb({'real': True}, use_bin_type=True)
+
+
+@pytest.mark.parametrize('mode', ['wsgi', 'asgi'])
+def test_simulate_body_json_content_type_priority(util, mode):
+    """Regression: explicit content_type must win over json/msgpack defaults.
+
+    When body, json, msgpack and a custom Content-Type are all provided
+    simultaneously, the body should come from the highest-priority body source
+    (msgpack > json > body) while the Content-Type should respect the
+    explicitly specified value (content_type / headers['Content-Type']).
+    """
+    captured = {}
+
+    asgi = mode == 'asgi'
+
+    if asgi:
+
+        class Resource:
+            async def on_post(self, req, resp):
+                captured['body'] = await req.stream.read()
+                captured['content_type'] = req.content_type
+
+    else:
+
+        class Resource:
+            def on_post(self, req, resp):
+                captured['body'] = req.bounded_stream.read()
+                captured['content_type'] = req.content_type
+
+    app = util.create_app(asgi)
+    app.add_route('/', Resource())
+
+    # -- json + explicit content_type (kwarg) --
+    testing.simulate_post(
+        app, '/', json={'key': 'value'}, content_type='text/plain'
+    )
+    assert captured['body'] == b'{"key": "value"}'
+    assert captured['content_type'] == 'text/plain'
+
+    # -- json + explicit Content-Type in headers --
+    testing.simulate_post(
+        app,
+        '/',
+        json={'key': 'value'},
+        headers={'Content-Type': 'text/html'},
+    )
+    assert captured['body'] == b'{"key": "value"}'
+    assert captured['content_type'] == 'text/html'
+
+    # -- json + both content_type kwarg and headers Content-Type --
+    testing.simulate_post(
+        app,
+        '/',
+        json={'key': 'value'},
+        content_type='text/plain',
+        headers={'Content-Type': 'text/html'},
+    )
+    assert captured['body'] == b'{"key": "value"}'
+    # content_type kwarg takes precedence over headers
+    assert captured['content_type'] == 'text/plain'
+
+    # -- json without explicit content_type: json default applies --
+    testing.simulate_post(app, '/', json={'key': 'value'})
+    assert captured['body'] == b'{"key": "value"}'
+    assert captured['content_type'] == falcon.MEDIA_JSON
+
+
+@pytest.mark.skipif(msgpack is None, reason='msgpack is not installed')
+@pytest.mark.parametrize('mode', ['wsgi', 'asgi'])
+def test_simulate_msgpack_content_type_priority(util, mode):
+    """Regression: explicit content_type must win over msgpack default."""
+    captured = {}
+
+    asgi = mode == 'asgi'
+
+    if asgi:
+
+        class Resource:
+            async def on_post(self, req, resp):
+                captured['body'] = await req.stream.read()
+                captured['content_type'] = req.content_type
+
+    else:
+
+        class Resource:
+            def on_post(self, req, resp):
+                captured['body'] = req.bounded_stream.read()
+                captured['content_type'] = req.content_type
+
+    app = util.create_app(asgi)
+    app.add_route('/', Resource())
+
+    expected_body = msgpack.packb({'real': True}, use_bin_type=True)
+
+    # -- msgpack + explicit content_type (kwarg) --
+    testing.simulate_post(
+        app, '/', msgpack={'real': True}, content_type='text/plain'
+    )
+    assert captured['body'] == expected_body
+    assert captured['content_type'] == 'text/plain'
+
+    # -- msgpack + explicit Content-Type in headers --
+    testing.simulate_post(
+        app,
+        '/',
+        msgpack={'real': True},
+        headers={'Content-Type': 'text/html'},
+    )
+    assert captured['body'] == expected_body
+    assert captured['content_type'] == 'text/html'
+
+    # -- msgpack without explicit content_type: msgpack default applies --
+    testing.simulate_post(app, '/', msgpack={'real': True})
+    assert captured['body'] == expected_body
+    assert captured['content_type'] == falcon.MEDIA_MSGPACK
+
+
+@pytest.mark.skipif(msgpack is None, reason='msgpack is not installed')
+@pytest.mark.parametrize('mode', ['wsgi', 'asgi'])
+def test_simulate_all_body_params_with_content_type(util, mode):
+    """Regression: all four body/content-type params at once.
+
+    When body, json, msgpack, and content_type are all provided simultaneously,
+    the body should come from msgpack (highest priority) and the Content-Type
+    should come from the explicit content_type kwarg.
+    """
+    captured = {}
+
+    asgi = mode == 'asgi'
+
+    if asgi:
+
+        class Resource:
+            async def on_post(self, req, resp):
+                captured['body'] = await req.stream.read()
+                captured['content_type'] = req.content_type
+                captured['x_custom'] = req.get_header('X-Custom')
+
+    else:
+
+        class Resource:
+            def on_post(self, req, resp):
+                captured['body'] = req.bounded_stream.read()
+                captured['content_type'] = req.content_type
+                captured['x_custom'] = req.get_header('X-Custom')
+
+    app = util.create_app(asgi)
+    app.add_route('/', Resource())
+
+    expected_body = msgpack.packb({'real': True}, use_bin_type=True)
+
+    # All four params at once
+    testing.simulate_post(
+        app,
+        '/',
+        body='raw body ignored',
+        json={'also': 'ignored'},
+        msgpack={'real': True},
+        content_type='application/x-custom',
+        headers={'X-Custom': 'preserved', 'Content-Type': 'text/also-ignored'},
+    )
+    assert captured['body'] == expected_body
+    # content_type kwarg wins over headers['Content-Type']
+    assert captured['content_type'] == 'application/x-custom'
+    # Other headers are preserved
+    assert captured['x_custom'] == 'preserved'
+
+
+@pytest.mark.parametrize('mode', ['wsgi', 'asgi'])
+def test_simulate_body_with_explicit_content_type(util, mode):
+    """When only body and content_type are provided, both should be used as-is."""
+    captured = {}
+
+    asgi = mode == 'asgi'
+
+    if asgi:
+
+        class Resource:
+            async def on_post(self, req, resp):
+                captured['body'] = await req.stream.read()
+                captured['content_type'] = req.content_type
+
+    else:
+
+        class Resource:
+            def on_post(self, req, resp):
+                captured['body'] = req.bounded_stream.read()
+                captured['content_type'] = req.content_type
+
+    app = util.create_app(asgi)
+    app.add_route('/', Resource())
+
+    testing.simulate_post(
+        app, '/', body=b'raw bytes', content_type='application/octet-stream'
+    )
+    assert captured['body'] == b'raw bytes'
+    assert captured['content_type'] == 'application/octet-stream'
 
 
 @pytest.mark.parametrize('mode', ['wsgi', 'asgi', 'asgi-stream'])

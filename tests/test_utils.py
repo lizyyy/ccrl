@@ -1146,12 +1146,15 @@ class TestFalconTestingUtils:
         headers = {
             'Content-Type': 'x-falcon/peregrine',
             'X-Falcon-Type': 'peregrine',
-            'capture-req-media': 'y',
+            'capture-req-body-bytes': '-1',
         }
         body = 'If provided, `json` parameter overrides `body`.'
         client.simulate_post('/', headers=headers, body=body, json=document)
-        assert resource.captured_req_media == document
-        assert resource.captured_req.content_type in json_types
+        # NOTE(vytas): json still overrides body, but since Content-Type was
+        #   explicitly set in headers, it takes precedence over the implicit
+        #   json default, so we verify the body bytes instead of parsed media.
+        assert json.loads(resource.captured_req_body.decode()) == document
+        assert resource.captured_req.content_type == 'x-falcon/peregrine'
         assert resource.captured_req.get_header('X-Falcon-Type') == 'peregrine'
 
     @pytest.mark.parametrize(

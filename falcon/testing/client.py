@@ -544,8 +544,10 @@ def simulate_request(
         content_type (str): The value to use for the Content-Type header in
             the request. If specified, this value will take precedence over
             any value set for the Content-Type header in the
-            `headers` keyword argument. The ``falcon`` module provides a number
-            of :ref:`constants for common media types <media_type_constants>`.
+            `headers` keyword argument, as well as over any implicit
+            Content-Type set by the `json` or `msgpack` arguments.
+            The ``falcon`` module provides a number of
+            :ref:`constants for common media types <media_type_constants>`.
         headers (dict): Extra headers as a dict-like (Mapping) object, or an
             iterable yielding a series of two-member (*name*, *value*)
             iterables. Each pair of strings provides the name and value
@@ -566,8 +568,9 @@ def simulate_request(
         json(JSON serializable): A JSON document to serialize as the
             body of the request (default: ``None``). If specified,
             overrides `body` and sets the Content-Type header to
-            ``'application/json'``, overriding any value specified by either
-            the `content_type` or `headers` arguments.
+            ``'application/json'``, unless a Content-Type has been
+            explicitly specified via the `content_type` argument or
+            the `headers` argument.
         file_wrapper (callable): Callable that returns an iterable,
             to be used as the value for *wsgi.file_wrapper* in the
             WSGI environ (default: ``None``). This can be used to test
@@ -602,10 +605,10 @@ def simulate_request(
         msgpack (MessagePack serializable): A MessagePack document to
             serialize as the body of the request (default: ``None``). If
             specified, overrides `body` and sets the Content-Type header
-            to :attr:`~falcon.MEDIA_MSGPACK`, overriding any value
-            specified by either the `content_type` or `headers`
-            arguments. If both `msgpack` and `json` are specified,
-            `msgpack` takes precedence.
+            to :attr:`~falcon.MEDIA_MSGPACK`, unless a Content-Type has
+            been explicitly specified via the `content_type` argument or
+            the `headers` argument. If both `msgpack` and `json` are
+            specified, `msgpack` takes precedence for the request body.
 
     Returns:
         :class:`~.Result`: The result of the request
@@ -819,8 +822,10 @@ async def _simulate_request_asgi(
         content_type (str): The value to use for the Content-Type header in
             the request. If specified, this value will take precedence over
             any value set for the Content-Type header in the
-            `headers` keyword argument. The ``falcon`` module provides a number
-            of :ref:`constants for common media types <media_type_constants>`.
+            `headers` keyword argument, as well as over any implicit
+            Content-Type set by the `json` or `msgpack` arguments.
+            The ``falcon`` module provides a number of
+            :ref:`constants for common media types <media_type_constants>`.
         headers (dict): Extra headers as a dict-like (Mapping) object, or an
             iterable yielding a series of two-member (*name*, *value*)
             iterables. Each pair of strings provides the name and value
@@ -841,8 +846,9 @@ async def _simulate_request_asgi(
         json(JSON serializable): A JSON document to serialize as the
             body of the request (default: ``None``). If specified,
             overrides `body` and sets the Content-Type header to
-            ``'application/json'``, overriding any value specified by either
-            the `content_type` or `headers` arguments.
+            ``'application/json'``, unless a Content-Type has been
+            explicitly specified via the `content_type` argument or
+            the `headers` argument.
         host(str): A string to use for the hostname part of the fully
             qualified request URL (default: 'falconframework.org')
         remote_addr (str): A string to use as the remote IP address for the
@@ -870,10 +876,10 @@ async def _simulate_request_asgi(
         msgpack (MessagePack serializable): A MessagePack document to
             serialize as the body of the request (default: ``None``). If
             specified, overrides `body` and sets the Content-Type header
-            to :attr:`~falcon.MEDIA_MSGPACK`, overriding any value
-            specified by either the `content_type` or `headers`
-            arguments. If both `msgpack` and `json` are specified,
-            `msgpack` takes precedence.
+            to :attr:`~falcon.MEDIA_MSGPACK`, unless a Content-Type has
+            been explicitly specified via the `content_type` argument or
+            the `headers` argument. If both `msgpack` and `json` are
+            specified, `msgpack` takes precedence for the request body.
 
     Returns:
         :class:`~.Result`: The result of the request
@@ -1575,8 +1581,10 @@ def simulate_post(app: Callable[..., Any], path: str, **kwargs: Any) -> Result:
         content_type (str): The value to use for the Content-Type header in
             the request. If specified, this value will take precedence over
             any value set for the Content-Type header in the
-            `headers` keyword argument. The ``falcon`` module provides a number
-            of :ref:`constants for common media types <media_type_constants>`.
+            `headers` keyword argument, as well as over any implicit
+            Content-Type set by the `json` or `msgpack` arguments.
+            The ``falcon`` module provides a number of
+            :ref:`constants for common media types <media_type_constants>`.
         headers (dict): Extra headers as a dict-like (Mapping) object, or an
             iterable yielding a series of two-member (*name*, *value*)
             iterables. Each pair of strings provides the name and value
@@ -1597,8 +1605,9 @@ def simulate_post(app: Callable[..., Any], path: str, **kwargs: Any) -> Result:
         json(JSON serializable): A JSON document to serialize as the
             body of the request (default: ``None``). If specified,
             overrides `body` and sets the Content-Type header to
-            ``'application/json'``, overriding any value specified by either
-            the `content_type` or `headers` arguments.
+            ``'application/json'``, unless a Content-Type has been
+            explicitly specified via the `content_type` argument or
+            the `headers` argument.
         file_wrapper (callable): Callable that returns an iterable,
             to be used as the value for *wsgi.file_wrapper* in the
             WSGI environ (default: ``None``). This can be used to test
@@ -1634,10 +1643,10 @@ def simulate_post(app: Callable[..., Any], path: str, **kwargs: Any) -> Result:
         msgpack (MessagePack serializable): A MessagePack document to
             serialize as the body of the request (default: ``None``). If
             specified, overrides `body` and sets the Content-Type header
-            to :attr:`~falcon.MEDIA_MSGPACK`, overriding any value
-            specified by either the `content_type` or `headers`
-            arguments. If both `msgpack` and `json` are specified,
-            `msgpack` takes precedence.
+            to :attr:`~falcon.MEDIA_MSGPACK`, unless a Content-Type has
+            been explicitly specified via the `content_type` argument or
+            the `headers` argument. If both `msgpack` and `json` are
+            specified, `msgpack` takes precedence for the request body.
 
     Returns:
         :class:`~.Result`: The result of the request
@@ -1693,8 +1702,10 @@ def simulate_put(app: Callable[..., Any], path: str, **kwargs: Any) -> Result:
         content_type (str): The value to use for the Content-Type header in
             the request. If specified, this value will take precedence over
             any value set for the Content-Type header in the
-            `headers` keyword argument. The ``falcon`` module provides a number
-            of :ref:`constants for common media types <media_type_constants>`.
+            `headers` keyword argument, as well as over any implicit
+            Content-Type set by the `json` or `msgpack` arguments.
+            The ``falcon`` module provides a number of
+            :ref:`constants for common media types <media_type_constants>`.
         headers (dict): Extra headers as a dict-like (Mapping) object, or an
             iterable yielding a series of two-member (*name*, *value*)
             iterables. Each pair of strings provides the name and value
@@ -1715,8 +1726,9 @@ def simulate_put(app: Callable[..., Any], path: str, **kwargs: Any) -> Result:
         json(JSON serializable): A JSON document to serialize as the
             body of the request (default: ``None``). If specified,
             overrides `body` and sets the Content-Type header to
-            ``'application/json'``, overriding any value specified by either
-            the `content_type` or `headers` arguments.
+            ``'application/json'``, unless a Content-Type has been
+            explicitly specified via the `content_type` argument or
+            the `headers` argument.
         file_wrapper (callable): Callable that returns an iterable,
             to be used as the value for *wsgi.file_wrapper* in the
             WSGI environ (default: ``None``). This can be used to test
@@ -1752,10 +1764,10 @@ def simulate_put(app: Callable[..., Any], path: str, **kwargs: Any) -> Result:
         msgpack (MessagePack serializable): A MessagePack document to
             serialize as the body of the request (default: ``None``). If
             specified, overrides `body` and sets the Content-Type header
-            to :attr:`~falcon.MEDIA_MSGPACK`, overriding any value
-            specified by either the `content_type` or `headers`
-            arguments. If both `msgpack` and `json` are specified,
-            `msgpack` takes precedence.
+            to :attr:`~falcon.MEDIA_MSGPACK`, unless a Content-Type has
+            been explicitly specified via the `content_type` argument or
+            the `headers` argument. If both `msgpack` and `json` are
+            specified, `msgpack` takes precedence for the request body.
 
     Returns:
         :class:`~.Result`: The result of the request
@@ -1900,8 +1912,10 @@ def simulate_patch(app: Callable[..., Any], path: str, **kwargs: Any) -> Result:
         content_type (str): The value to use for the Content-Type header in
             the request. If specified, this value will take precedence over
             any value set for the Content-Type header in the
-            `headers` keyword argument. The ``falcon`` module provides a number
-            of :ref:`constants for common media types <media_type_constants>`.
+            `headers` keyword argument, as well as over any implicit
+            Content-Type set by the `json` or `msgpack` arguments.
+            The ``falcon`` module provides a number of
+            :ref:`constants for common media types <media_type_constants>`.
         headers (dict): Extra headers as a dict-like (Mapping) object, or an
             iterable yielding a series of two-member (*name*, *value*)
             iterables. Each pair of strings provides the name and value
@@ -1922,8 +1936,9 @@ def simulate_patch(app: Callable[..., Any], path: str, **kwargs: Any) -> Result:
         json(JSON serializable): A JSON document to serialize as the
             body of the request (default: ``None``). If specified,
             overrides `body` and sets the Content-Type header to
-            ``'application/json'``, overriding any value specified by either
-            the `content_type` or `headers` arguments.
+            ``'application/json'``, unless a Content-Type has been
+            explicitly specified via the `content_type` argument or
+            the `headers` argument.
         host(str): A string to use for the hostname part of the fully
             qualified request URL (default: 'falconframework.org')
         remote_addr (str): A string to use as the remote IP address for the
@@ -1954,10 +1969,10 @@ def simulate_patch(app: Callable[..., Any], path: str, **kwargs: Any) -> Result:
         msgpack (MessagePack serializable): A MessagePack document to
             serialize as the body of the request (default: ``None``). If
             specified, overrides `body` and sets the Content-Type header
-            to :attr:`~falcon.MEDIA_MSGPACK`, overriding any value
-            specified by either the `content_type` or `headers`
-            arguments. If both `msgpack` and `json` are specified,
-            `msgpack` takes precedence.
+            to :attr:`~falcon.MEDIA_MSGPACK`, unless a Content-Type has
+            been explicitly specified via the `content_type` argument or
+            the `headers` argument. If both `msgpack` and `json` are
+            specified, `msgpack` takes precedence for the request body.
 
     Returns:
         :class:`~.Result`: The result of the request
@@ -2013,8 +2028,10 @@ def simulate_delete(app: Callable[..., Any], path: str, **kwargs: Any) -> Result
         content_type (str): The value to use for the Content-Type header in
             the request. If specified, this value will take precedence over
             any value set for the Content-Type header in the
-            `headers` keyword argument. The ``falcon`` module provides a number
-            of :ref:`constants for common media types <media_type_constants>`.
+            `headers` keyword argument, as well as over any implicit
+            Content-Type set by the `json` or `msgpack` arguments.
+            The ``falcon`` module provides a number of
+            :ref:`constants for common media types <media_type_constants>`.
         headers (dict): Extra headers as a dict-like (Mapping) object, or an
             iterable yielding a series of two-member (*name*, *value*)
             iterables. Each pair of strings provides the name and value
@@ -2035,8 +2052,9 @@ def simulate_delete(app: Callable[..., Any], path: str, **kwargs: Any) -> Result
         json(JSON serializable): A JSON document to serialize as the
             body of the request (default: ``None``). If specified,
             overrides `body` and sets the Content-Type header to
-            ``'application/json'``, overriding any value specified by either
-            the `content_type` or `headers` arguments.
+            ``'application/json'``, unless a Content-Type has been
+            explicitly specified via the `content_type` argument or
+            the `headers` argument.
         host(str): A string to use for the hostname part of the fully
             qualified request URL (default: 'falconframework.org')
         remote_addr (str): A string to use as the remote IP address for the
@@ -2067,10 +2085,10 @@ def simulate_delete(app: Callable[..., Any], path: str, **kwargs: Any) -> Result
         msgpack (MessagePack serializable): A MessagePack document to
             serialize as the body of the request (default: ``None``). If
             specified, overrides `body` and sets the Content-Type header
-            to :attr:`~falcon.MEDIA_MSGPACK`, overriding any value
-            specified by either the `content_type` or `headers`
-            arguments. If both `msgpack` and `json` are specified,
-            `msgpack` takes precedence.
+            to :attr:`~falcon.MEDIA_MSGPACK`, unless a Content-Type has
+            been explicitly specified via the `content_type` argument or
+            the `headers` argument. If both `msgpack` and `json` are
+            specified, `msgpack` takes precedence for the request body.
 
     Returns:
         :class:`~.Result`: The result of the request
@@ -2355,19 +2373,36 @@ def _prepare_sim_args(
             prefix=False,
         )
 
+    # NOTE(vytas): Track whether Content-Type has been explicitly set by the
+    # user via either the content_type kwarg or the headers argument. When set
+    # explicitly, it should take precedence over the implicit defaults that
+    # json/msgpack would otherwise apply, so that the body and Content-Type
+    # always stay consistent with the caller's intent.
+    explicit_content_type = content_type is not None
+    if not explicit_content_type and headers is not None:
+        try:
+            header_items = headers.items()  # type: ignore[union-attr]
+        except AttributeError:
+            header_items = headers
+        explicit_content_type = any(
+            name.lower() == 'content-type' for name, _ in header_items
+        )
+
     if content_type is not None:
         headers = dict(headers or {})
         headers['Content-Type'] = content_type
 
     if json is not None:
         body = json_module.dumps(json, ensure_ascii=False)
-        headers = dict(headers or {})
-        headers['Content-Type'] = MEDIA_JSON
+        if not explicit_content_type:
+            headers = dict(headers or {})
+            headers['Content-Type'] = MEDIA_JSON
 
     if msgpack is not None:
         body = MessagePackHandler().serialize(content_type=None, media=msgpack)
-        headers = dict(headers or {})
-        headers['Content-Type'] = MEDIA_MSGPACK
+        if not explicit_content_type:
+            headers = dict(headers or {})
+            headers['Content-Type'] = MEDIA_MSGPACK
 
     return path, query_string, headers, body, extras
 
