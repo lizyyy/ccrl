@@ -27,6 +27,12 @@ func (t *transTccProcessor) ProcessOnce(ctx context.Context, branches []TransBra
 	}
 	if t.Status == dtmcli.StatusPrepared && t.isTimeout() {
 		t.changeStatus(dtmcli.StatusAborting, withRollbackReason(fmt.Sprintf("Timeout after %d seconds", t.TimeoutToFail)))
+		// Re-fetch branches after transitioning to aborting, because a late
+		// registerBranch may have inserted new branches while status was still
+		// "prepared". Now that status is "aborting", no further registrations
+		// can succeed (LockGlobalSaveBranches requires status="prepared"), so
+		// this snapshot is definitive.
+		branches = GetStore().FindBranches(t.Gid)
 	}
 	op := dtmimp.If(t.Status == dtmcli.StatusSubmitted, dtmimp.OpConfirm, dtmimp.OpCancel).(string)
 	for current := len(branches) - 1; current >= 0; current-- {

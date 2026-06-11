@@ -31,6 +31,12 @@ func svcSubmit(t *TransGlobal) interface{} {
 	if err == storage.ErrUniqueConflict {
 		dbt := GetTransGlobal(t.Gid)
 		if dbt.Status == dtmcli.StatusPrepared {
+			if dbt.Options != "" {
+				dtmimp.MustUnmarshalString(dbt.Options, &dbt.TransOptions)
+			}
+			if dbt.isTimeout() {
+				return fmt.Errorf("trans '%s' has timed out, cannot submit. %w", t.Gid, dtmcli.ErrFailure)
+			}
 			dbt.changeStatus(t.Status)
 			branches = GetStore().FindBranches(t.Gid)
 		} else if dbt.Status != dtmcli.StatusSubmitted {
@@ -122,6 +128,32 @@ func svcRegisterBranch(transType string, branch *TransBranch, data map[string]st
 		branches[0].Op = data["op"]
 	} else {
 		return fmt.Errorf("unknow trans type: %s", transType)
+	}
+
+	// For TCC, reject branch registration if the global transaction has timed out.
+	// This is a defensive check that narrows the race window between cron timeout
+	// processing and late-arriving branch registrations.
+	if transType == "tcc" {
+		dbt := GetStore().FindTransGlobalStore(branch.Gid)
+		if dbt == nil {
+			msg := fmt.Sprintf("no trans with gid: %s found", branch.Gid)
+			logger.Errorf(msg)
+			return dtmcli.ErrorMessage2Error(msg, dtmcli.ErrFailure)
+		}
+		if dbt.Status != dtmcli.StatusPrepared {
+			msg := fmt.Sprintf("trans gid: %s status: %s, cannot register branch", branch.Gid, dbt.Status)
+			logger.Errorf(msg)
+			return dtmcli.ErrorMessage2Error(msg, dtmcli.ErrFailure)
+		}
+		tg := &TransGlobal{TransGlobalStore: *dbt}
+		if tg.Options != "" {
+			dtmimp.MustUnmarshalString(tg.Options, &tg.TransOptions)
+		}
+		if tg.isTimeout() {
+			msg := fmt.Sprintf("trans gid: %s has timed out, cannot register branch", branch.Gid)
+			logger.Errorf(msg)
+			return dtmcli.ErrorMessage2Error(msg, dtmcli.ErrFailure)
+		}
 	}
 
 	err := dtmimp.CatchP(func() {

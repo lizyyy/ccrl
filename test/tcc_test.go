@@ -8,9 +8,11 @@ package test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/dtm-labs/dtm/client/dtmcli"
 	"github.com/dtm-labs/dtm/client/dtmcli/dtmimp"
+	"github.com/dtm-labs/dtm/dtmsvr"
 	"github.com/dtm-labs/dtm/dtmutil"
 	"github.com/dtm-labs/dtm/test/busi"
 	"github.com/go-resty/resty/v2"
@@ -101,4 +103,56 @@ func TestTccHeaders(t *testing.T) {
 	waitTransProcessed(gid)
 	assert.Equal(t, StatusSucceed, getTransStatus(gid))
 	assert.Equal(t, []string{StatusPrepared, StatusSucceed}, getBranchesStatus(gid))
+}
+
+func TestTccTimeoutLateRequestRace(t *testing.T) {
+	gid := dtmimp.GetFuncName()
+
+	// Step 1: Prepare a TCC global transaction directly via the HTTP API
+	// (bypassing the TCC client wrapper so we can control timing precisely).
+	tb := dtmimp.NewTransBase(gid, "tcc", DtmServer, "")
+	err := dtmimp.TransCallDtm(tb, "prepare")
+	assert.Nil(t, err)
+
+	// Step 2: Register branch 01 while the transaction is still fresh.
+	err = dtmimp.TransRegisterBranch(tb, map[string]string{
+		"branch_id": "01",
+		"data":      "{}",
+		"confirm":   Busi + "/TransOutConfirm",
+		"cancel":    Busi + "/TransOutRevert",
+	}, "registerBranch")
+	assert.Nil(t, err)
+
+	// Step 3: Advance the clock past the timeout threshold.
+	// The global transaction is still in "prepared" status in the DB,
+	// but isTimeout() will now return true on the server side.
+	oldNow := dtmsvr.NowForwardDuration
+	dtmsvr.NowForwardDuration = 300 * time.Second
+	defer func() { dtmsvr.NowForwardDuration = oldNow }()
+
+	// Step 4: A late registerBranch must be rejected because the transaction
+	// has timed out. Before the fix this would succeed and leave an orphaned
+	// branch that never gets cancelled.
+	err = dtmimp.TransRegisterBranch(tb, map[string]string{
+		"branch_id": "02",
+		"data":      "{}",
+		"confirm":   Busi + "/TransInConfirm",
+		"cancel":    Busi + "/TransInRevert",
+	}, "registerBranch")
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "timed out")
+
+	// Step 5: A late submit must also be rejected.
+	err = dtmimp.TransCallDtm(tb, "submit")
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "timed out")
+
+	// Step 6: Trigger cron to process the timeout → aborting → cancel branches → failed.
+	cronTransOnce(t, gid)
+
+	// Step 7: Verify the final state.
+	assert.Equal(t, StatusFailed, getTransStatus(gid))
+	assert.Regexp(t, `^Timeout after \d+ seconds$`, getTrans(gid).RollbackReason)
+	// Branch 01 has a [cancel, confirm] pair. Only cancel was executed.
+	assert.Equal(t, []string{StatusSucceed, StatusPrepared}, getBranchesStatus(gid))
 }
