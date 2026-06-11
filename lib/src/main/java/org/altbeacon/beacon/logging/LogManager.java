@@ -17,11 +17,53 @@
 package org.altbeacon.beacon.logging;
 
 /**
- * Manager for logging in the Altbeacon library. The default is a
- * {@link Loggers#warningLogger()} ()}.
+ * Static facade for all logging in the Android Beacon Library.
+ *
+ * <h3>Quick start</h3>
+ * Most callers only need {@link org.altbeacon.beacon.BeaconManager#setDebug(boolean)}:
+ * <pre>{@code
+ * // Turn on full debug logging (verbose + debug + info + warn + error)
+ * BeaconManager.setDebug(true);
+ *
+ * // Revert to default (info + warn + error only)
+ * BeaconManager.setDebug(false);
+ * }</pre>
+ *
+ * <h3>Fine-grained control</h3>
+ * Use {@link #setLogger(Logger)} to swap in any built-in or custom {@link Logger},
+ * and {@link #setVerboseLoggingEnabled(boolean)} to control the performance-guard flag
+ * independently:
+ * <pre>{@code
+ * // Warnings and errors only
+ * LogManager.setLogger(Loggers.warningLogger());
+ *
+ * // Completely silence library logging
+ * LogManager.setLogger(Loggers.empty());
+ *
+ * // Custom logger (e.g. route to Crashlytics)
+ * LogManager.setLogger(new CrashlyticsLogger());
+ * LogManager.setVerboseLoggingEnabled(true);
+ * }</pre>
+ *
+ * <h3>Two orthogonal knobs</h3>
+ * <ul>
+ *   <li>{@link #setLogger(Logger)} &mdash; controls <em>which log levels are emitted</em>.</li>
+ *   <li>{@link #setVerboseLoggingEnabled(boolean)} &mdash; controls whether hot-path code
+ *       even <em>builds</em> expensive log strings. This is a performance guard, not a
+ *       level filter. If you set a {@link Loggers#verboseLogger()} but leave
+ *       {@code verboseLoggingEnabled = false}, you will see all levels but miss some
+ *       detail messages that are guarded by {@link #isVerboseLoggingEnabled()}.</li>
+ * </ul>
+ * {@link org.altbeacon.beacon.BeaconManager#setDebug(boolean)} keeps both in sync
+ * automatically.
+ *
+ * <p>The default logger is {@link Loggers#infoLogger()} and verbose logging is off.</p>
  *
  * @author Andrew Reitz
  * @since 2.2
+ * @see Logger
+ * @see Loggers
+ * @see org.altbeacon.beacon.BeaconManager#setDebug(boolean)
  */
 public final class LogManager {
     private static Logger sLogger = Loggers.infoLogger();
