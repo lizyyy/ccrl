@@ -136,12 +136,16 @@ value in the configuration file.
 -q PATH, --childlogdir=PATH
 
    A path to a directory (it must already exist) where supervisor will
-   write its ``AUTO`` -mode child process logs.
+   write its ``AUTO``-mode child process logs.  Files are named
+   ``{program_name}-{channel}---{identifier}-{random}.log``.  This
+   overrides the ``childlogdir`` setting in the config file.
 
 -k, --nocleanup
 
    Prevent :program:`supervisord` from performing cleanup (removal of
-   old ``AUTO`` process log files) at startup.
+   old ``AUTO`` process log files and their rotated backups in
+   ``childlogdir``) at startup.  This overrides the ``nocleanup``
+   setting in the config file.
 
 -a NUM, --minfds=NUM
 

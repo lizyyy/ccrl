@@ -124,7 +124,23 @@ section in the configuration file, the following is true:
 
 - ``AUTO`` log files are named automatically and placed in the
   directory configured as ``childlogdir`` of the ``[supervisord]``
-  section of the config file.
+  section of the config file.  The filename follows the pattern
+  ``{program_name}-{channel}---{identifier}-{random}.log``, where
+  ``{channel}`` is ``stdout`` or ``stderr`` and ``{identifier}`` is
+  the supervisord instance identifier (default ``supervisor``).  For
+  example: ``cat-stdout---supervisor-aB3xZ9.log``.
+
+- ``AUTO`` log files (and their rotated backups) are **deleted** each
+  time :program:`supervisord` starts up.  To preserve them across
+  restarts, set ``nocleanup=true`` in the ``[supervisord]`` section.
+  The ``nocleanup`` option only affects ``AUTO``-mode logs; explicitly
+  configured log file paths are never cleaned up by supervisord.
+
+- The ``childlogdir`` directory must already exist before
+  :program:`supervisord` starts.  If it does not exist or is not
+  writable, the ``AUTO`` log files cannot be created.  By default
+  ``childlogdir`` is the value returned by Python's
+  :func:`tempfile.gettempdir` (typically ``/tmp``).
 
 - The size of each ``AUTO`` log file is bounded by the
   ``{streamname}_logfile_maxbytes`` value of the program section
@@ -148,6 +164,18 @@ The configuration keys that influence child process logging in
 The configuration keys that influence child process logging in the
 ``[supervisord]`` config file section are these:
 ``childlogdir``, and ``nocleanup``.
+
+.. warning::
+
+   When a ``[program:x]`` section uses ``numprocs > 1`` (or an
+   ``[fcgi-program:x]`` section uses ``numprocs`` to run multiple
+   processes), do **not** set ``stdout_logfile`` or ``stderr_logfile``
+   to the same explicit file path for all processes while rotation
+   (``{streamname}_logfile_maxbytes > 0``) is enabled.  Multiple
+   processes writing to the same rotatable log file will corrupt it.
+   Either use the default ``AUTO`` mode (which gives each process its
+   own file), or include ``%(process_num)s`` in the log file path so
+   that each process writes to a distinct file.
 
 .. _capture_mode:
 

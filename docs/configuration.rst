@@ -382,7 +382,14 @@ follows.
 ``nocleanup``
 
   Prevent supervisord from clearing any existing ``AUTO``
-  child log files at startup time.  Useful for debugging.
+  child log files at startup time.  When this is ``false`` (the
+  default), supervisord deletes all files in ``childlogdir`` whose
+  names match the ``AUTO`` log pattern
+  (``{name}-{channel}---{identifier}-*.log`` and their rotated
+  backups) before starting child processes.  Setting this to ``true``
+  preserves those files across restarts, which is useful for
+  debugging.  Only ``AUTO``-mode logs are affected; log files at
+  explicitly configured paths are never cleaned up by supervisord.
 
   *Default*:  false
 
@@ -392,7 +399,11 @@ follows.
 
 ``childlogdir``
 
-  The directory used for ``AUTO`` child log files.  This option can
+  The directory used for ``AUTO`` child log files.  This directory
+  must already exist and be writable by the supervisord process.
+  ``AUTO`` log files are named
+  ``{program_name}-{channel}---{identifier}-{random}.log`` and are
+  created inside this directory.  This option can
   include the value ``%(here)s``, which expands to the directory in
   which the :program:`supervisord` configuration file was found.
 
@@ -493,7 +504,10 @@ follows.
    user = chrism
    identifier = supervisor
    directory = /tmp
+   ; When nocleanup is false (default), AUTO child log files in childlogdir
+   ; are deleted at startup.  Set to true to keep them across restarts.
    nocleanup = true
+   ; Directory for AUTO-mode child logs.  Must exist before supervisord starts.
    childlogdir = /tmp
    strip_ansi = false
    environment = KEY1="value1",KEY2="value2"
@@ -912,7 +926,8 @@ where specified.
   is unset or set to ``AUTO``, supervisor will automatically choose a
   file location.  If this is set to ``NONE``, supervisord will create
   no log file.  ``AUTO`` log files and their backups will be deleted
-  when :program:`supervisord` restarts.  The ``stdout_logfile`` value
+  when :program:`supervisord` restarts (unless ``nocleanup=true`` is
+  set in the ``[supervisord]`` section).  The ``stdout_logfile`` value
   can contain Python string expressions that will evaluated against a
   dictionary that contains the keys ``group_name``, ``host_node_name``,
   ``process_num``, ``program_name``, and ``here`` (the directory of the
@@ -922,7 +937,11 @@ where specified.
 
      It is not possible for two processes to share a single log file
      (``stdout_logfile``) when rotation (``stdout_logfile_maxbytes``)
-     is enabled.  This will result in the file being corrupted.
+     is enabled.  This will result in the file being corrupted.  When
+     a program section runs multiple processes (``numprocs > 1``),
+     either leave ``stdout_logfile`` at its default ``AUTO`` (each
+     process gets its own file) or include ``%(process_num)s`` in the
+     path so that every process writes to a distinct file.
 
   .. note::
 
@@ -1007,7 +1026,11 @@ where specified.
 
      It is not possible for two processes to share a single log file
      (``stderr_logfile``) when rotation (``stderr_logfile_maxbytes``)
-     is enabled.  This will result in the file being corrupted.
+     is enabled.  This will result in the file being corrupted.  When
+     a program section runs multiple processes (``numprocs > 1``),
+     either leave ``stderr_logfile`` at its default ``AUTO`` (each
+     process gets its own file) or include ``%(process_num)s`` in the
+     path so that every process writes to a distinct file.
 
   .. note::
 
@@ -1162,6 +1185,8 @@ where specified.
    killasgroup=false
    user=chrism
    redirect_stderr=false
+   ; When numprocs > 1, include %(process_num)s in the log file path
+   ; (or leave as AUTO) to avoid multiple processes sharing one rotatable log.
    stdout_logfile=/a/path
    stdout_logfile_maxbytes=1MB
    stdout_logfile_backups=10
