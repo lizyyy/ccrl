@@ -51,9 +51,6 @@ data class AppliedSettings (
 }
 
 data class Settings(
-    // TODO: where should javadoc comments be?  on class or builder methods or both?
-    // I guess both, because the builder is used by Java and the class methods are used by kotlin
-
     // not part of this api
     // ---------
     // BeaconParsers
@@ -85,19 +82,69 @@ data class Settings(
      * Default is false
      */
     val hardwareEqualityEnforced: Boolean? = null,
+    /**
+     * Defines the foreground and background Bluetooth scan and between-scan periods.
+     * @see ScanPeriods
+     */
     val scanPeriods: ScanPeriods? = null,
     /**
      * How many milliseconds to wait after seeing the last beacon in a region before marking it as exited.
      */
     val regionExitPeriodMillis: Int? = null,
+    /**
+     * When true, beacons that have been seen before will be grouped together with other recent
+     * sightings of the same beacon to smooth out RSSI and distance estimates.
+     * Default is true.
+     */
     val useTrackingCache: Boolean? = null,
+    /**
+     * When [useTrackingCache] is true, this determines the maximum age in milliseconds of a
+     * cached beacon sighting before it is discarded.
+     * Default is 10000 (10 seconds).
+     */
     val maxTrackingAgeMillis: Int? = null,
+    /**
+     * When true, the library will not check the AndroidManifest for required permissions and
+     * services.  Useful for non-standard app configurations.
+     * Default is false.
+     */
     val manifestCheckingDisabled: Boolean? = null,
+    /**
+     * Sets a custom [BeaconSimulator] to feed synthetic beacon sightings to the library.
+     * Set to [DisabledBeaconSimulator] or null to disable simulation.
+     * Default is [DisabledBeaconSimulator].
+     */
     val beaconSimulator: BeaconSimulator? = null,
+    /**
+     * Sets the [RssiFilter] implementation class used to smooth RSSI readings.
+     * Default is [RunningAverageRssiFilter].
+     */
     val rssiFilterClass: Class<*>? = null,
+    /**
+     * URL from which to download an updated distance model JSON file.
+     * When empty, the remote model update is disabled and only the built-in model is used.
+     * Default is "" (disabled).
+     */
     val distanceModelUpdateUrl: String? = null,
+    /**
+     * Factory that creates [DistanceCalculator] instances used to estimate distance from RSSI.
+     * Default is [ModelSpecificDistanceCalculatorFactory].
+     */
     val distanceCalculatorFactory: DistanceCalculatorFactory? = null,
+    /**
+     * Determines the Android scanning mechanism used by the library.
+     * @see ScanStrategy
+     * @see JobServiceScanStrategy
+     * @see BackgroundServiceScanStrategy
+     * @see ForegroundServiceScanStrategy
+     * @see IntentScanStrategy
+     */
     val scanStrategy: ScanStrategy? = null,
+    /**
+     * When true, the library will request an extended scan time from the Android scheduler,
+     * which may help detect beacons that transmit infrequently.
+     * Default is false.
+     */
     val longScanForcingEnabled: Boolean? = null
     ) {
     companion object {
@@ -150,6 +197,23 @@ data class Settings(
         }
     }
 
+    /**
+     * Java-facing builder for [Settings].  All setter methods are optional; any field not set
+     * will remain unchanged when the resulting [Settings] is passed to
+     * [BeaconManager.adjustSettings] or will revert to its default when passed to
+     * [BeaconManager.replaceSettings].
+     *
+     * <p>Typical Java usage:
+     * <pre>{@code
+     * Settings settings = new Settings.Builder()
+     *     .setDebug(true)
+     *     .setScanPeriods(new Settings.ScanPeriods(1100, 0, 10000, 0))
+     *     .build();
+     * beaconManager.adjustSettings(settings);
+     * }</pre>
+     *
+     * <p>Kotlin callers should prefer constructing [Settings] directly with named parameters.
+     */
     class Builder {
         internal var _scanPeriods: ScanPeriods? = null
         internal var _debug: Boolean? = null
@@ -165,42 +229,83 @@ data class Settings(
         internal var _distanceCalculatorFactory: DistanceCalculatorFactory? = null
         internal var _scanStrategy: ScanStrategy? = null
         internal var _longScanForcingEnabled: Boolean? = null
+
+        /**
+         * Sets the library log level.  Pass `true` for debug-level logging, `false` for info-level.
+         * @see Settings.debug
+         */
         fun setDebug(debug: Boolean): Builder {
             this._debug = debug
             return this
         }
+        /**
+         * Sets the foreground and background scan periods.
+         * @see Settings.scanPeriods
+         */
         fun setScanPeriods(scanPeriods: ScanPeriods): Builder {
             this._scanPeriods = scanPeriods
             return this
         }
+        /**
+         * Sets the URL from which to download an updated distance-model JSON file.
+         * Pass an empty string to disable remote model updates.
+         * @see Settings.distanceModelUpdateUrl
+         */
         fun setDistanceModelUpdateUrl(url: String): Builder {
             this._distanceModelUpdateUrl = url
             return this
         }
+        /**
+         * Sets the factory used to create [DistanceCalculator] instances.
+         * @see Settings.distanceCalculatorFactory
+         */
         fun setDistanceCalculatorFactory(factory: DistanceCalculatorFactory): Builder {
             this._distanceCalculatorFactory = factory
             return this
         }
+        /**
+         * Sets a custom [BeaconSimulator] for feeding synthetic beacon sightings.
+         * @see Settings.beaconSimulator
+         */
         fun setBeaconSimulator(beaconSimulator: BeaconSimulator): Builder {
             this._beaconSimulator = beaconSimulator
             return this
         }
+        /**
+         * Sets the scan strategy that determines the Android scanning mechanism.
+         * @see Settings.scanStrategy
+         * @see JobServiceScanStrategy
+         * @see BackgroundServiceScanStrategy
+         * @see ForegroundServiceScanStrategy
+         * @see IntentScanStrategy
+         */
         fun setScanStrategy(scanStrategy: ScanStrategy): Builder {
             this._scanStrategy = scanStrategy
             return this
         }
+        /**
+         * When `true`, requests extended scan time from the Android scheduler.
+         * @see Settings.longScanForcingEnabled
+         */
         fun setLongScanForcingEnabled(longScanForcingEnabled: Boolean): Builder {
             this._longScanForcingEnabled = longScanForcingEnabled
             return this
         }
+        /**
+         * Sets the [RssiFilter] implementation class used to smooth RSSI readings.
+         * @see Settings.rssiFilterClass
+         */
         fun setRssiFilterClass(rssiFilterClass: Class<*>): Builder {
             this._rssiFilterClass = rssiFilterClass
             return this
         }
+
+        /**
+         * Builds a [Settings] instance from the values set on this builder.
+         */
         fun build(): Settings {
             return fromBuilder(this)
         }
-        // TODO: add all other setters
     }
 
     data class ScanPeriods (

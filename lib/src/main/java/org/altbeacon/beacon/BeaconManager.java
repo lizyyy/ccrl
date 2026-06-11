@@ -228,23 +228,59 @@ public class BeaconManager {
     private AppliedSettings settings = AppliedSettings.Companion.withDefaultValues();
 
     /**
-     * Applies new library  settings as a single transaction and restart scanning if needed.
-     * Any settings field snot specified in the passed settings object will revert to defaults.
-     * @param settingsDelta the settings to be applied
+     * Replaces all library settings as a single transaction.
+     * Any field left {@code null} in the passed {@link Settings} object will revert to its
+     * default value (see {@link Settings.Defaults}).
+     *
+     * <p>The following changes take effect immediately on the running scanning service:
+     * scan periods, RSSI filter, hardware equality enforcement, region exit period,
+     * region state persistence, manifest checking, distance model URL, distance calculator,
+     * debug logging, and beacon simulator.
+     *
+     * <p>If the {@link Settings.ScanStrategy scan strategy} has changed, all bound consumers
+     * are temporarily unbound and rebound under the new strategy, which causes a brief
+     * interruption to scanning.
+     *
+     * @param settingsDelta the new settings to apply; {@code null} fields revert to defaults
+     * @see #adjustSettings(Settings)
+     * @see #revertSettings()
+     * @see #getActiveSettings()
      */
     public void replaceSettings(Settings settingsDelta) {
         applySettingsChange(AppliedSettings.Companion.fromDeltaSettings(this.settings, settingsDelta));
     }
     /**
-     * Applies a delta of library  settings as a single transaction and restart scanning if needed.
-     * Any settings field snot specified in the passed settings object are unchanged.
-     * @param settingsDelta the settings to be applied
+     * Applies a delta of library settings as a single transaction.
+     * Any field left {@code null} in the passed {@link Settings} object is left unchanged.
+     *
+     * <p>The following changes take effect immediately on the running scanning service:
+     * scan periods, RSSI filter, hardware equality enforcement, region exit period,
+     * region state persistence, manifest checking, distance model URL, distance calculator,
+     * debug logging, and beacon simulator.
+     *
+     * <p>If the {@link Settings.ScanStrategy scan strategy} has changed, all bound consumers
+     * are temporarily unbound and rebound under the new strategy, which causes a brief
+     * interruption to scanning.
+     *
+     * @param settingsDelta the settings delta to apply; {@code null} fields are unchanged
+     * @see #replaceSettings(Settings)
+     * @see #revertSettings()
+     * @see #getActiveSettings()
      */
     public void adjustSettings(Settings settingsDelta) {
         applySettingsChange(AppliedSettings.Companion.fromDeltaSettings(this.settings, settingsDelta));
     }
     /**
-     * Resets library settings to defaults as a single transaction and restarts scanning if needed.
+     * Resets all library settings to their default values as a single transaction and
+     * restarts scanning if the resulting configuration differs from the current one.
+     *
+     * <p>If the default {@link Settings.ScanStrategy scan strategy} differs from the current
+     * strategy, all bound consumers are temporarily unbound and rebound, causing a brief
+     * interruption to scanning.
+     *
+     * @see #replaceSettings(Settings)
+     * @see #adjustSettings(Settings)
+     * @see Settings.Defaults
      */
     public void revertSettings() {
         applySettingsChange(AppliedSettings.Companion.withDefaultValues());
