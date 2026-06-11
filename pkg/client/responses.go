@@ -60,11 +60,54 @@ type InputMessage struct {
 	Content any    `json:"content"`
 }
 
-// ContentItem represents an item in a content array
+// ContentItem represents an item in a content array.
+// Supports OpenAI Responses API content types: input_text, input_image, input_file,
+// as well as the legacy "text" and "image" types.
 type ContentItem struct {
-	Type     string `json:"type"`
-	Text     string `json:"text,omitempty"`
+	Type string `json:"type"`
+
+	// Text fields (type == "text" or "input_text")
+	Text string `json:"text,omitempty"`
+
+	// Image fields (type == "image" or "input_image")
 	ImageURL string `json:"image_url,omitempty"`
+	Detail   string `json:"detail,omitempty"`
+
+	// File fields (type == "input_file")
+	Filename string `json:"filename,omitempty"`
+	FileData string `json:"file_data,omitempty"`
+	FileID   string `json:"file_id,omitempty"`
+}
+
+// NewInputText creates a ContentItem of type "input_text".
+func NewInputText(text string) ContentItem {
+	return ContentItem{Type: "input_text", Text: text}
+}
+
+// NewInputImage creates a ContentItem of type "input_image".
+func NewInputImage(imageURL string) ContentItem {
+	return ContentItem{Type: "input_image", ImageURL: imageURL}
+}
+
+// NewInputFileFromData creates a ContentItem of type "input_file" with inline data.
+func NewInputFileFromData(filename, fileData string) ContentItem {
+	return ContentItem{Type: "input_file", Filename: filename, FileData: fileData}
+}
+
+// NewInputFileFromID creates a ContentItem of type "input_file" referencing an uploaded file.
+func NewInputFileFromID(filename, fileID string) ContentItem {
+	return ContentItem{Type: "input_file", Filename: filename, FileID: fileID}
+}
+
+// NewInputMessage creates an InputMessage with a slice of ContentItems (multimodal).
+func NewInputMessage(role string, items ...ContentItem) InputMessage {
+	content := make([]ContentItem, len(items))
+	copy(content, items)
+	return InputMessage{
+		Type:    "message",
+		Role:    role,
+		Content: content,
+	}
 }
 
 // ResponseBody represents the response from the AI model

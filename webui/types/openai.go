@@ -227,17 +227,42 @@ func (r *RequestBody) ToChatCompletionMessages() []openai.ChatCompletionMessage 
 			if m.Content != nil && m.Content.IsItems() {
 				for _, c := range m.Content.GetItems() {
 					switch c.Type {
-					case "text":
+					case "text", "input_text":
 						content = append(content, openai.ChatMessagePart{
 							Type: "text",
 							Text: c.Text,
 						})
-					case "image":
+					case "image", "input_image":
 						oneImageWasFound = true
 						content = append(content, openai.ChatMessagePart{
-							Type:     "image",
+							Type:     "image_url",
 							ImageURL: &openai.ChatMessageImageURL{URL: c.ImageURL},
 						})
+					case "input_file":
+						// Treat file as a text part with file metadata.
+						// When file_data is a data-URI or base64 payload we
+						// surface it as an image_url when the filename hints
+						// at an image type, otherwise as a plain text part.
+						if isImageFilename(c.Filename) {
+							oneImageWasFound = true
+							url := c.FileData
+							if c.FileID != "" {
+								url = c.FileID
+							}
+							content = append(content, openai.ChatMessagePart{
+								Type:     "image_url",
+								ImageURL: &openai.ChatMessageImageURL{URL: url},
+							})
+						} else {
+							text := c.Text
+							if text == "" {
+								text = c.FileData
+							}
+							content = append(content, openai.ChatMessagePart{
+								Type: "text",
+								Text: text,
+							})
+						}
 					}
 				}
 			}
@@ -247,13 +272,17 @@ func (r *RequestBody) ToChatCompletionMessages() []openai.ChatCompletionMessage 
 					Role:         *m.Role,
 					MultiContent: content,
 				})
-			} else {
+			} else if len(content) > 0 {
+				// Merge all text parts into a single message to avoid
+				// splitting one logical message into multiple turns.
+				var merged strings.Builder
 				for _, c := range content {
-					result = append(result, openai.ChatCompletionMessage{
-						Role:    *m.Role,
-						Content: c.Text,
-					})
+					merged.WriteString(c.Text)
 				}
+				result = append(result, openai.ChatCompletionMessage{
+					Role:    *m.Role,
+					Content: merged.String(),
+				})
 			}
 		}
 	}
@@ -420,11 +449,23 @@ type InputMessage struct {
 	Content Content `json:"content"`
 }
 
-// ContentItem represents an item in a content array
+// ContentItem represents an item in a content array.
+// Supports both legacy type strings ("text", "image") and OpenAI Responses API
+// type strings ("input_text", "input_image", "input_file").
 type ContentItem struct {
-	Type     string `json:"type"`
-	Text     string `json:"text,omitempty"`
+	Type string `json:"type"`
+
+	// Text fields (type == "text" or "input_text")
+	Text string `json:"text,omitempty"`
+
+	// Image fields (type == "image" or "input_image")
 	ImageURL string `json:"image_url,omitempty"`
+	Detail   string `json:"detail,omitempty"` // "auto", "low", "high"
+
+	// File fields (type == "input_file")
+	Filename string `json:"filename,omitempty"`
+	FileData string `json:"file_data,omitempty"` // base64-encoded or data-URI
+	FileID   string `json:"file_id,omitempty"`
 }
 
 // Tool represents a tool that can be called by the assistant
@@ -526,6 +567,17 @@ func (t *Tool) ToActionDefinition() *coreTypes.ActionDefinition {
 	}
 
 	return nil
+}
+
+// isImageFilename returns true if the filename extension suggests an image.
+func isImageFilename(name string) bool {
+	lower := strings.ToLower(name)
+	for _, ext := range []string{".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 // SeparateTools separates a slice of Tools into builtin tools and user tools as ActionDefinitions
