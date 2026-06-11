@@ -307,6 +307,23 @@ func TestCreateEntPredicates(t *testing.T) {
 			expectQuery: "`cars`.`year` > ? AND EXISTS (SELECT `groups`.`id` FROM `groups` WHERE `cars`.`group_id` = `groups`.`id` AND EXISTS (SELECT `groups_edge`.`id` FROM `groups` AS `groups_edge` WHERE `groups`.`parent_id` = `groups_edge`.`id` AND `groups_edge`.`name` LIKE ?))",
 			expectArgs:  []any{2000, "%group%"},
 		},
+		{
+			// Regression: 3-level nested relation filter car.group.cars.name.
+			// The terminal field `name` must be generated against the deepest
+			// target model (car, reached via group.cars), not against the
+			// intermediate model (group).
+			name: "RelationNested3Levels",
+			predicates: []*db.Predicate{
+				{
+					Field:              "name",
+					Operator:           db.OpLike,
+					Value:              "%group%",
+					RelationFieldNames: []string{"group", "cars"},
+				},
+			},
+			expectQuery: "EXISTS (SELECT `groups`.`id` FROM `groups` WHERE `cars`.`group_id` = `groups`.`id` AND EXISTS (SELECT `cars`.`group_id` FROM `cars` WHERE `groups`.`id` = `cars`.`group_id` AND `cars`.`name` LIKE ?))",
+			expectArgs:  []any{"%group%"},
+		},
 	}
 
 	for _, tt := range tests {
@@ -321,4 +338,98 @@ func TestCreateEntPredicates(t *testing.T) {
 			assert.Equal(t, tt.expectArgs, gotArgs)
 		})
 	}
+}
+
+// newCarGroupTestModel builds an ent adapter and a car *Model backed by the
+// car/group schemas, for exercising relation predicates.
+func newCarGroupTestModel(t *testing.T) (EntAdapter, *Model) {
+	sb := &schema.Builder{}
+
+	groupSchema := &schema.Schema{}
+	require.NoError(t, json.Unmarshal([]byte(groupSchemaJSON), groupSchema))
+	require.NoError(t, groupSchema.Init(false))
+
+	carSchema := &schema.Schema{}
+	require.NoError(t, json.Unmarshal([]byte(carSchemaJSON), carSchema))
+	require.NoError(t, carSchema.Init(false))
+
+	sb.AddSchema(groupSchema)
+	sb.AddSchema(carSchema)
+	require.NoError(t, sb.Init())
+
+	client, err := NewMockExpectClient(func(d *sql.DB) db.Client {
+		driver := utils.Must(NewEntClient(&db.Config{
+			Driver: "sqlmock",
+		}, sb, dialectSql.OpenDB(dialect.MySQL, d)))
+		return driver
+	}, sb, func(m sqlmock.Sqlmock) {
+		m.ExpectBegin()
+		m.ExpectExec("SELECT 1").WillReturnResult(sqlmock.NewResult(1, 1))
+	}, false)
+	require.NoError(t, err)
+
+	entAdapter, ok := client.(EntAdapter)
+	require.True(t, ok)
+
+	carModel := &Model{
+		client:  entAdapter,
+		columns: []*Column{},
+		schema:  carSchema,
+		entIDColumn: &entSchema.Column{
+			Name:      "id",
+			Type:      field.TypeUint64,
+			Increment: true,
+			Unique:    true,
+		},
+		entTable: &entSchema.Table{
+			Name:        "cars",
+			Columns:     []*entSchema.Column{},
+			PrimaryKey:  []*entSchema.Column{},
+			ForeignKeys: []*entSchema.ForeignKey{},
+			Annotation: &entsql.Annotation{
+				Charset:   "utf8mb4",
+				Collation: "utf8mb4_unicode_ci",
+			},
+		},
+	}
+
+	return entAdapter, carModel
+}
+
+// TestCreateRelationsPredicateUsesTargetModel locks the behavior that the
+// terminal predicate of a relation chain is resolved against the relation's
+// TARGET model, not its source model.
+//
+// The chain starts at car.group (-> group). The terminal predicate itself
+// carries a further relation hop "cars" (group.cars -> car). The source model
+// "car" has no "cars" field, while the target model "group" does. Therefore:
+//   - resolving the terminal predicate against the source model (the bug)
+//     errors with "field car.cars not found";
+//   - resolving it against the target model (the fix) succeeds.
+//
+// This is the scenario the previous base-case bug (passing `model` instead of
+// `entTargetModel`) would have broken, while leaving simple-field chains
+// unaffected because those build column names from the selector.
+func TestCreateRelationsPredicateUsesTargetModel(t *testing.T) {
+	entAdapter, carModel := newCarGroupTestModel(t)
+
+	// Represents car.group.cars.name LIKE %group% — the terminal predicate
+	// carries its own relation hop ("cars"), so building it requires the
+	// target model (group), which owns the "cars" relation.
+	lastFieldPredicate := &db.Predicate{
+		Field:              "name",
+		Operator:           db.OpLike,
+		Value:              "%group%",
+		RelationFieldNames: []string{"cars"},
+	}
+
+	fn, err := createRelationsPredicate(entAdapter, carModel, lastFieldPredicate, "group")
+	require.NoError(t, err)
+
+	selector := dialectSql.Select("*").From(dialectSql.Table("cars"))
+	got := fn(selector)
+	gotQuery, gotArgs := got.Query()
+
+	assert.Contains(t, gotQuery, "LIKE")
+	assert.Equal(t, []any{"%group%"}, gotArgs)
 }

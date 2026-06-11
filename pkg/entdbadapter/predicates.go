@@ -126,6 +126,11 @@ func createRelationsPredicate(
 		stepOption,
 	)
 
+	// lastFieldPredicate applies to the target model of the current relation,
+	// so both the next relation hop and the terminal field predicate must be
+	// resolved against entTargetModel (the relation's target), not the source
+	// model. Using the source model here would build the predicate against the
+	// wrong model whenever the terminal predicate itself references a relation.
 	var pred func(*sql.Selector)
 	if len(relationFieldNames) > 0 {
 		p, err := createRelationsPredicate(
@@ -143,7 +148,7 @@ func createRelationsPredicate(
 			s2.Where(p(s2))
 		}
 	} else {
-		predFn, err := createEntPredicates(entAdapter, model, []*db.Predicate{lastFieldPredicate})
+		predFn, err := createEntPredicates(entAdapter, entTargetModel, []*db.Predicate{lastFieldPredicate})
 		if err != nil {
 			return nil, err
 		}
