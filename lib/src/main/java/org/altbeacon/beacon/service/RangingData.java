@@ -33,7 +33,25 @@ import org.altbeacon.beacon.Region;
 import android.os.Bundle;
 
 /**
- * Internal class used to transfer ranging data between the BeaconService and the client
+ * Carries a collection of ranged beacons and their associated region across the callback boundary.
+ *
+ * <p><b>Maintainer notes — bundle serialization contract:</b></p>
+ *
+ * <p>{@link #toBundle()} produces a {@link android.os.Bundle} with these keys:</p>
+ * <ul>
+ *   <li>{@value #REGION_KEY} — {@link Region} (Serializable)</li>
+ *   <li>{@value #BEACONS_KEY} — {@code ArrayList<Beacon>} (Serializable)</li>
+ * </ul>
+ *
+ * <p>This bundle is placed into the intent extra under the top-level key
+ * {@code "rangingData"} by {@link org.altbeacon.beacon.service.Callback#call} and read back
+ * by {@link org.altbeacon.beacon.IntentHandler#convertIntentsToCallbacks}.</p>
+ *
+ * <p>Note: beacons are serialized as {@code ArrayList<Serializable>} even though the field type
+ * is {@code Collection<Beacon>} — the {@link #fromBundle} cast to {@code Collection<Beacon>}
+ * works because {@code ArrayList} implements {@code Collection}.</p>
+ *
+ * <p>Internal class — not part of the public API.</p>
  * @hide
  */
 public class RangingData {

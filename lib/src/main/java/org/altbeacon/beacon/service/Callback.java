@@ -36,6 +36,44 @@ import org.altbeacon.beacon.logging.LogManager;
 import java.io.IOException;
 import java.io.Serializable;
 
+/**
+ * Dispatches ranging/monitoring data from the scanner to the callback chain.
+ *
+ * <p><b>Maintainer notes — fork point:</b></p>
+ *
+ * <p>This is where the delivery path diverges based on process topology:</p>
+ * <pre>
+ * Callback.call(context, dataName, data)
+ *   │
+ *   ├─ isScannerInDifferentProcess() == true
+ *   │     → context.startService(intent)  →  BeaconIntentProcessor.onHandleIntent()
+ *   │                                          → IntentHandler.convertIntentsToCallbacks()
+ *   │
+ *   └─ isScannerInDifferentProcess() == false  (same process or IntentScanStrategy)
+ *         → IntentHandler.convertIntentsToCallbacks()  (direct method call)
+ * </pre>
+ *
+ * <h3>Intent construction</h3>
+ * <p>The intent carries exactly one extra whose key is the {@code dataName} parameter —
+ * either {@code "monitoringData"} or {@code "rangingData"} — and whose value is the
+ * corresponding {@link android.os.Bundle} produced by
+ * {@link org.altbeacon.beacon.service.MonitoringData#toBundle()} or
+ * {@link org.altbeacon.beacon.service.RangingData#toBundle()}.</p>
+ *
+ * <h3>How process topology is determined</h3>
+ * <ul>
+ *   <li>{@code BeaconService.onCreate()} calls
+ *       {@code BeaconManager.setScannerInSameProcess(true)}.</li>
+ *   <li>{@link org.altbeacon.beacon.service.IntentScanStrategyCoordinator} also sets it to
+ *       {@code true} because intent-scan always runs in the app process.</li>
+ *   <li>If the service is bound cross-process (AIDL), the client's
+ *       {@code BeaconManager.mScannerInSameProcess} stays {@code null} or {@code false},
+ *       so {@link BeaconManager#isScannerInDifferentProcess()} returns {@code true}.</li>
+ * </ul>
+ *
+ * <p>Internal class — not part of the public API.</p>
+ * @hide
+ */
 public class Callback implements Serializable {
     private static final String TAG = "Callback";
 

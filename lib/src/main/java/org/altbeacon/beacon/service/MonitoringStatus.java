@@ -353,6 +353,32 @@ public class MonitoringStatus {
         getRegionsStateMap().clear();
     }
 
+    /**
+     * Synchronizes the inside/outside state of a region into this process's local
+     * {@link MonitoringStatus} map.
+     *
+     * <p><b>Maintainer notes — separate scanner process state sync:</b></p>
+     *
+     * <p>When the BLE scanner runs in a separate process (via {@code android:process} on
+     * {@code BeaconService}), the scanner process's {@code MonitoringStatus} is updated by
+     * the scan pipeline, but the <b>client process</b> maintains its own singleton instance
+     * that would otherwise remain stale. This method is called from
+     * {@link org.altbeacon.beacon.IntentHandler#convertIntentsToCallbacks} every time a
+     * monitoring callback is delivered, bridging the gap so that
+     * {@code MonitoringStatus.stateOf(region)} returns correct results in the client process.</p>
+     *
+     * <p>If the region does not yet exist in the local map, it is created via
+     * {@link #addLocalRegion(Region)} with a dummy {@link org.altbeacon.beacon.service.Callback}.
+     * The state is persisted to disk (file {@value #STATUS_PRESERVATION_FILE_NAME}, max age
+     * 15 minutes, max 50 regions) so it survives short process restarts.</p>
+     *
+     * <p>This method is <b>not</b> needed when scanning runs in the same process (including
+     * Intent Scan Strategy) because the scan pipeline already updates {@code MonitoringStatus}
+     * directly.</p>
+     *
+     * @param region the region whose state should be updated
+     * @param state  {@link MonitorNotifier#INSIDE} or {@link MonitorNotifier#OUTSIDE}
+     */
     public void updateLocalState(Region region, Integer state) {
         RegionMonitoringState internalState = getRegionsStateMap().get(region);
         if (internalState == null) {

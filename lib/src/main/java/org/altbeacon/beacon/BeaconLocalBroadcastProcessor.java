@@ -32,18 +32,49 @@ import androidx.annotation.NonNull;
 import org.altbeacon.beacon.logging.LogManager;
 
 /**
- * Converts internal intents to notifier callbacks
+ * Converts internal intents to notifier callbacks (same-process path).
  *
- * This is used with ScanJob and supports delivering intents even under Android O background
- * restrictions preventing starting a new IntentService.
+ * <p><b>Maintainer notes — callback chain role:</b></p>
  *
- * It is not used with the BeaconService, if running in a separate process, as local broadcast
- * intents cannot be deliverd across different processes which the BeaconService supports.
+ * <p>This singleton {@link android.content.BroadcastReceiver} is the <b>same-process</b> entry
+ * point for ranging/monitoring callbacks. It is registered by
+ * {@link org.altbeacon.beacon.service.ScanJob} and by {@code BeaconService} when the service
+ * shares the application process. Because local broadcast intents cannot cross process
+ * boundaries, this class is <b>not</b> used when the scanner runs in a separate process —
+ * see {@link BeaconIntentProcessor} for that path.</p>
  *
- * @see BeaconIntentProcessor for the equivalent use with BeaconService in a separate process.
- **
- * Internal library class.  Do not use directly from outside the library
+ * <h3>Position in the callback chain</h3>
+ * <pre>
+ * ScanHelper  →  Callback.call()  →  [same-process]  →  IntentHandler  (direct call)
  *
+ * ScanJob / BeaconService (same process)
+ *   → registers this processor
+ *   → onReceive()  →  IntentHandler.convertIntentsToCallbacks()
+ * </pre>
+ *
+ * <h3>Action strings</h3>
+ * <ul>
+ *   <li>{@link #RANGE_NOTIFICATION} — {@value #RANGE_NOTIFICATION}</li>
+ *   <li>{@link #MONITOR_NOTIFICATION} — {@value #MONITOR_NOTIFICATION}</li>
+ * </ul>
+ * <p>These actions are used as intent-filter identifiers when the processor is registered as a
+ * local broadcast receiver. The actual dispatch goes through {@link IntentHandler}.</p>
+ *
+ * <h3>Reference counting</h3>
+ * <p>{@link #register()} increments an internal counter; {@link #unregister()} decrements it.
+ * {@link #onReceive} only dispatches when the counter is &gt; 0, preventing callbacks from
+ * firing after all consumers have unregistered. Both {@code BeaconService} and {@code ScanJob}
+ * call {@code register()} during setup and {@code unregister()} during teardown.</p>
+ *
+ * <h3>Intent Scan Strategy</h3>
+ * <p>When {@link org.altbeacon.beacon.service.IntentScanStrategyCoordinator} is active, the
+ * coordinator sets {@code scannerInSameProcess = true}, so this processor (or direct
+ * {@link IntentHandler} calls) is used instead of {@link BeaconIntentProcessor}.</p>
+ *
+ * <p>Internal library class — not part of the public API. Do not reference from application code.</p>
+ *
+ * @see BeaconIntentProcessor
+ * @see IntentHandler
  * @hide
  */
 public class BeaconLocalBroadcastProcessor {

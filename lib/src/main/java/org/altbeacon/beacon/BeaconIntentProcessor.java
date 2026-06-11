@@ -34,19 +34,49 @@ import org.altbeacon.beacon.service.RangingData;
 import java.util.Set;
 
 /**
- * Converts internal intents to notifier callbacks
+ * Converts internal intents to notifier callbacks.
  *
- * This is used with the BeaconService and supports scanning in a separate process.
- * It is not used with the ScanJob, as an IntentService will not be able to be started in some cases
- * where the app is in the background on Android O.
+ * <p><b>Maintainer notes — callback chain role:</b></p>
  *
- * @see BeaconLocalBroadcastProcessor for the equivalent use with ScanJob.
+ * <p>This {@link IntentService} is the <b>cross-process entry point</b> for ranging/monitoring
+ * callbacks when the BLE scanner runs in a different process from the application
+ * (see {@code BeaconService} configured with {@code android:process}).
+ * It is NOT used when scanning happens in the same process — see
+ * {@link BeaconLocalBroadcastProcessor} for that path.</p>
  *
- * This IntentService may be running in a different process from the BeaconService, which justifies
- * its continued existence for multi-process service cases.
+ * <h3>Position in the callback chain</h3>
+ * <pre>
+ * ScanHelper  →  Callback.call()
+ *                  ├─ [cross-process] → context.startService(intent)
+ *                  │                      → BeaconIntentProcessor.onHandleIntent()
+ *                  │                         → IntentHandler.convertIntentsToCallbacks()
+ *                  │                            → MonitorNotifier / RangeNotifier
+ *                  │                            → RegionViewModel LiveData
+ *                  │                            → MonitoringStatus.updateLocalState()
+ *                  │
+ *                  └─ [same-process]  → IntentHandler.convertIntentsToCallbacks()  (direct)
+ * </pre>
  *
- * Internal library class.  Do not use directly from outside the library
+ * <h3>Bundle keys carried by the intent</h3>
+ * <ul>
+ *   <li>{@code "monitoringData"} — {@link android.os.Bundle} deserialized by
+ *       {@link org.altbeacon.beacon.service.MonitoringData#fromBundle(Bundle)}</li>
+ *   <li>{@code "rangingData"} — {@link android.os.Bundle} deserialized by
+ *       {@link org.altbeacon.beacon.service.RangingData#fromBundle(Bundle)}</li>
+ * </ul>
  *
+ * <p>Exactly one of these keys is present per intent. Both are set by
+ * {@link org.altbeacon.beacon.service.Callback#call(android.content.Context, String, Bundle)}.</p>
+ *
+ * <h3>Intent Scan Strategy</h3>
+ * <p>When {@link org.altbeacon.beacon.service.IntentScanStrategyCoordinator} is active, scanning
+ * always runs in the same process, so this class is <b>not</b> involved — callbacks flow through
+ * {@link IntentHandler} directly.</p>
+ *
+ * <p>Internal library class — not part of the public API. Do not reference from application code.</p>
+ *
+ * @see BeaconLocalBroadcastProcessor
+ * @see IntentHandler
  * @hide
  */
 public class BeaconIntentProcessor extends IntentService {

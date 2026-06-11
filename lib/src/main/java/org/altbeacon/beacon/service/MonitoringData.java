@@ -27,6 +27,24 @@ import org.altbeacon.beacon.Region;
 
 import android.os.Bundle;
 
+/**
+ * Carries a single monitoring state transition (inside/outside) across the callback boundary.
+ *
+ * <p><b>Maintainer notes — bundle serialization contract:</b></p>
+ *
+ * <p>{@link #toBundle()} produces a {@link android.os.Bundle} with these keys:</p>
+ * <ul>
+ *   <li>{@value #REGION_KEY} — {@link Region} (Serializable)</li>
+ *   <li>{@value #INSIDE_KEY} — {@code boolean}</li>
+ * </ul>
+ *
+ * <p>This bundle is placed into the intent extra under the top-level key
+ * {@code "monitoringData"} by {@link org.altbeacon.beacon.service.Callback#call} and read back
+ * by {@link org.altbeacon.beacon.IntentHandler#convertIntentsToCallbacks}.</p>
+ *
+ * <p>Internal class — not part of the public API.</p>
+ * @hide
+ */
 public class MonitoringData {
     @SuppressWarnings("unused")
     private static final String TAG = "MonitoringData";
