@@ -269,3 +269,66 @@ setup() {
   [ "${lines[0]}" = "1..1" ]
   [ "${lines[1]}" = "ok 1 test.other_extension" ]
 }
+
+@test "--list-tests lists all tests in a suite without running them" {
+  reentrant_run bats --list-tests "${FIXTURE_ROOT}/filter"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 9 ]
+  # output format: <filename>\t<test_name>
+  [[ "${lines[0]}" == *$'\t'"foo in a" ]]
+  [[ "${lines[1]}" == *$'\t'"--bar in a" ]]
+  [[ "${lines[2]}" == *$'\t'"baz in a" ]]
+  [[ "${lines[3]}" == *$'\t'"bar_in_b" ]]
+  [[ "${lines[4]}" == *$'\t'"--baz_in_b" ]]
+  [[ "${lines[5]}" == *$'\t'"quux_in_b" ]]
+  [[ "${lines[6]}" == *$'\t'"quux_in c" ]]
+  [[ "${lines[7]}" == *$'\t'"xyzzy in c" ]]
+  [[ "${lines[8]}" == *$'\t'"plugh_in c" ]]
+  # verify no TAP output (no "1..N" plan, no "ok"/"not ok")
+  [[ "$output" != *"1.."* ]]
+  [[ "$output" != *"ok "* ]]
+}
+
+@test "--list-tests with --filter shows only matching tests" {
+  reentrant_run bats --list-tests --filter 'ba[rz]' "${FIXTURE_ROOT}/filter"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 4 ]
+  [[ "${lines[0]}" == *$'\t'"--bar in a" ]]
+  [[ "${lines[1]}" == *$'\t'"baz in a" ]]
+  [[ "${lines[2]}" == *$'\t'"bar_in_b" ]]
+  [[ "${lines[3]}" == *$'\t'"--baz_in_b" ]]
+}
+
+@test "--list-tests with --negative-filter excludes matching tests" {
+  reentrant_run bats --list-tests --negative-filter 'ba[rz]' "${FIXTURE_ROOT}/filter"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 5 ]
+  [[ "${lines[0]}" == *$'\t'"foo in a" ]]
+  [[ "${lines[1]}" == *$'\t'"quux_in_b" ]]
+  [[ "${lines[2]}" == *$'\t'"quux_in c" ]]
+  [[ "${lines[3]}" == *$'\t'"xyzzy in c" ]]
+  [[ "${lines[4]}" == *$'\t'"plugh_in c" ]]
+}
+
+@test "--list-tests with a single file" {
+  reentrant_run bats --list-tests "${FIXTURE_ROOT}/filter/a.bats"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 3 ]
+  [[ "${lines[0]}" == *$'\t'"foo in a" ]]
+  [[ "${lines[1]}" == *$'\t'"--bar in a" ]]
+  [[ "${lines[2]}" == *$'\t'"baz in a" ]]
+}
+
+@test "--list-tests with --filter and --negative-filter combined" {
+  reentrant_run bats --list-tests -f 'in a' --negative-filter 'baz' "${FIXTURE_ROOT}/filter"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 2 ]
+  [[ "${lines[0]}" == *$'\t'"foo in a" ]]
+  [[ "${lines[1]}" == *$'\t'"--bar in a" ]]
+}
+
+@test "--list-tests with no matching tests produces empty output" {
+  reentrant_run bats --list-tests --filter 'nonexistent_pattern' "${FIXTURE_ROOT}/filter"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}

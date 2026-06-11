@@ -2,6 +2,7 @@
 set -e
 
 count_only_flag=''
+list_tests_flag=''
 filter=''
 nfilter=''
 num_jobs=${BATS_NUMBER_OF_PARALLEL_JOBS:-1}
@@ -28,6 +29,9 @@ while [[ "$#" -ne 0 ]]; do
   case "$1" in
   -c)
     count_only_flag=1
+    ;;
+  --list-tests)
+    list_tests_flag=1
     ;;
   -f)
     shift
@@ -138,6 +142,7 @@ fi
 
 # create file even if no tests are found so the `read` below won't fail
 touch "$TESTS_LIST_FILE"
+touch "${TESTS_LIST_FILE}.descriptions"
 gather_tests_output=$(TESTS_LIST_FILE="$TESTS_LIST_FILE" filter="$filter" nfilter="$nfilter" filter_status="$filter_status" bats-gather-tests "${gather_tests_flags[@]}" -- "$@")
 test_count=$(grep -c ^ "$TESTS_LIST_FILE" || true) # don't fail here when there are no tests
 if [[ $gather_tests_output == focus_mode ]]; then
@@ -148,6 +153,13 @@ fi
 
 if [[ -n "$count_only_flag" ]]; then
   printf '%d\n' "${test_count}"
+  # we don't want to pollute the runlog files, as no tests would have been run
+  [[ $BATS_RUNLOG_FILE != /dev/null ]] && rm "$BATS_RUNLOG_FILE"
+  exit 0
+fi
+
+if [[ -n "$list_tests_flag" ]]; then
+  cat "${TESTS_LIST_FILE}.descriptions"
   # we don't want to pollute the runlog files, as no tests would have been run
   [[ $BATS_RUNLOG_FILE != /dev/null ]] && rm "$BATS_RUNLOG_FILE"
   exit 0

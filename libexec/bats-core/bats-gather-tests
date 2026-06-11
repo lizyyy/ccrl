@@ -107,6 +107,7 @@ bats_test_function() {
   printf -v args '%q ' "$@"
   #echo "Adding test $line as '$BATS_TEST_FILENAME$args'" >&2
   printf "%s\t%s\n" "$BATS_TEST_FILENAME" "$args" >> "$TESTS_LIST_FILE"
+  printf "%s\t%s\n" "$BATS_TEST_FILENAME" "$description" >> "${TESTS_LIST_FILE}.descriptions"
 }
 
 function should_skip_because_of_focus() {
@@ -120,6 +121,7 @@ function should_skip_because_of_focus() {
       # ... -> remove previously found, unfocused tests
       included_tests=()
       : >| "$TESTS_LIST_FILE"
+      : >| "${TESTS_LIST_FILE}.descriptions"
     fi
   elif [[ $focus_mode == 1 ]]; then
     # the current test is not focused but focus mode is enabled -> filter out

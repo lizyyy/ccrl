@@ -48,6 +48,7 @@ HELP_TEXT_HEADER
                               - custom: provide your own via defining bats_format_file_line_reference_custom
                                         with parameters <filename> <line>, store via `printf -v "$output"`
   -f, --filter <regex>      Only run tests that match the regular expression
+  --list-tests                List the tests that would be run (with current filters) without executing them
   --negative-filter <regex> Only run tests that do not match the regular expression
   --filter-status <status>  Only run tests with the given status in the last completed (no CTRL+C/SIGINT) run.
                             Valid <status> values are:
@@ -170,6 +171,7 @@ formatter=${BATS_FORMATTER:-'tap'}
 report_formatter=''
 recursive=
 setup_suite_file=''
+list_tests=
 export BATS_TEMPDIR_CLEANUP=1
 
 while [[ "$#" -ne 0 ]]; do
@@ -296,6 +298,10 @@ while [[ "$#" -ne 0 ]]; do
   --code-quote-style)
     shift
     BATS_CODE_QUOTE_STYLE="$1"
+    ;;
+  --list-tests)
+    list_tests=1
+    flags+=('--list-tests')
     ;;
   --filter-status)
     shift
@@ -526,7 +532,9 @@ bats_tee() { # <output-file> <command...>
   return $status
 }
 
-if [[ -n "$report_formatter" ]]; then
+if [[ -n "$list_tests" ]]; then
+  exec bats-exec-suite "${flags[@]}" "${filenames[@]}"
+elif [[ -n "$report_formatter" ]]; then
   exec bats-exec-suite "${flags[@]}" "${filenames[@]}" |
     bats_tee "${BATS_REPORT_OUTPUT_DIR}/${BATS_REPORT_FILENAME}" "$interpolated_report_formatter" "${report_formatter_flags[@]}" |
     bats_test_count_validator |
