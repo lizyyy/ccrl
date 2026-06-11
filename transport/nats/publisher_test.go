@@ -229,6 +229,63 @@ func TestPublisherCancellation(t *testing.T) {
 	}
 }
 
+func TestPublisherBeforeHeaders(t *testing.T) {
+	var (
+		testdata     = "testdata"
+		correlationID = "test-correlation-id-123"
+		encode       = natstransport.EncodeJSONRequest
+		decode       = func(_ context.Context, msg *nats.Msg) (interface{}, error) {
+			return TestResponse{string(msg.Data), ""}, nil
+		}
+	)
+
+	s, c := newNATSConn(t)
+	defer func() { s.Shutdown(); s.WaitForShutdown() }()
+	defer c.Close()
+
+	var receivedHeader string
+	sub, err := c.QueueSubscribe("natstransport.test", "natstransport", func(msg *nats.Msg) {
+		receivedHeader = msg.Header.Get("X-Correlation-ID")
+		if err := c.Publish(msg.Reply, []byte(testdata)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+
+	publisher := natstransport.NewPublisher(
+		c,
+		"natstransport.test",
+		encode,
+		decode,
+		natstransport.PublisherBefore(func(ctx context.Context, msg *nats.Msg) context.Context {
+			if msg.Header == nil {
+				msg.Header = make(nats.Header)
+			}
+			msg.Header.Set("X-Correlation-ID", correlationID)
+			return ctx
+		}),
+	)
+
+	res, err := publisher.Endpoint()(context.Background(), struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	response, ok := res.(TestResponse)
+	if !ok {
+		t.Fatal("response should be TestResponse")
+	}
+	if want, have := testdata, response.String; want != have {
+		t.Errorf("response data: want %q, have %q", want, have)
+	}
+	if want, have := correlationID, receivedHeader; want != have {
+		t.Errorf("correlation header: want %q, have %q", want, have)
+	}
+}
+
 func TestEncodeJSONRequest(t *testing.T) {
 	var data string
 
