@@ -198,10 +198,33 @@ bats_exit_trap() {
     if [[ -n "$should_retry" ]]; then
       try_suffix="-try$BATS_TEST_TRY_NUMBER"
     fi
+    local gather_base_name="$BATS_GATHER_TEST_OUTPUTS_IN/$BATS_SUITE_TEST_NUMBER$try_suffix-${BATS_TEST_DESCRIPTION//\//%2F}"
+
+    # Determine gather status for metadata
+    local gather_status
+    if [[ -n "$should_retry" ]]; then
+      gather_status=retry
+    elif [[ -n "$BATS_TEST_SKIPPED" ]]; then
+      gather_status=skipped
+    else
+      gather_status="$state"
+    fi
+
     # Only copy if BATS_OUT exists (it may not exist if test produced no output)
     if [[ -f "$BATS_OUT" ]]; then
-      cp "$BATS_OUT" "$BATS_GATHER_TEST_OUTPUTS_IN/$BATS_SUITE_TEST_NUMBER$try_suffix-${BATS_TEST_DESCRIPTION//\//%2F}.log"
+      cp "$BATS_OUT" "$gather_base_name.log"
     fi
+
+    # Write metadata sidecar file for flaky-test debugging
+    {
+      printf 'test_name=%s\n' "$BATS_TEST_NAME"
+      printf 'test_description=%s\n' "$BATS_TEST_DESCRIPTION"
+      printf 'test_filename=%s\n' "$BATS_TEST_FILENAME"
+      printf 'suite_test_number=%s\n' "$BATS_SUITE_TEST_NUMBER"
+      printf 'file_test_number=%s\n' "$BATS_TEST_NUMBER"
+      printf 'try_number=%s\n' "$BATS_TEST_TRY_NUMBER"
+      printf 'status=%s\n' "$gather_status"
+    } >"$gather_base_name.meta"
   fi
   rm -f "$BATS_OUT"
   exit "$status"
