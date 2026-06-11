@@ -37,17 +37,12 @@ func NewFilterQueryStringsMiddleware(logger logging.Logger, remote *config.Backe
 				// all the query strings should pass, no need to clone the headers
 				return nextProxy(ctx, request)
 			}
-			// ATTENTION: this is not a clone of query strings!
-			// this just filters the query strings we do not want to send:
-			// issues and race conditions could happen the same way as when we
-			// do not filter the headers. This is a design decission, and if we
-			// want to clone the query string values (because of write modifications),
-			// that should be done at an upper level (so the approach is the same
-			// for non filtered parallel requests).
 			newQueryStrings := make(url.Values, numQueryStringsToPass)
 			for _, v := range remote.QueryStringsToPass {
 				if values, ok := request.Query[v]; ok {
-					newQueryStrings[v] = values
+					clonedValues := make([]string, len(values))
+					copy(clonedValues, values)
+					newQueryStrings[v] = clonedValues
 				}
 			}
 			return nextProxy(ctx, &Request{
