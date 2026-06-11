@@ -386,16 +386,17 @@ func sequentialMerge( // skipcq: GO-R1005
 						}
 						var b strings.Builder
 						for i := 0; i < len(clean)-1; i++ {
-							fmt.Fprintf(&b, "%v,", clean[i])
+							b.WriteString(paramValue(clean[i]))
+							b.WriteByte(',')
 						}
-						fmt.Fprintf(&b, "%v", clean[len(clean)-1])
+						b.WriteString(paramValue(clean[len(clean)-1]))
 						param = b.String()
 					case string:
 						param = clean
 					case int:
 						param = strconv.Itoa(clean)
 					case float64:
-						param = strconv.FormatFloat(clean, 'E', -1, 32)
+						param = strconv.FormatFloat(clean, 'f', -1, 64)
 					case bool:
 						param = strconv.FormatBool(clean)
 					default:
@@ -434,6 +435,25 @@ func sequentialMerge( // skipcq: GO-R1005
 		result, err := acc.Result()
 		cancel()
 		return result, err
+	}
+}
+
+// paramValue converts a value extracted from a backend response into its
+// string representation without using scientific notation for numbers.
+// JSON decodes all numbers as float64; using %v or 'E' format would turn
+// integer IDs (e.g. 12345678) into "1.2345678E+07", breaking URL patterns.
+func paramValue(v interface{}) string {
+	switch c := v.(type) {
+	case string:
+		return c
+	case float64:
+		return strconv.FormatFloat(c, 'f', -1, 64)
+	case int:
+		return strconv.Itoa(c)
+	case bool:
+		return strconv.FormatBool(c)
+	default:
+		return fmt.Sprintf("%v", v)
 	}
 }
 
