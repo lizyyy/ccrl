@@ -672,6 +672,28 @@ where specified.
   ``group_name``, ``host_node_name``, ``process_num``, ``program_name``,
   and ``here`` (the directory of the supervisord config file).
 
+  .. warning::
+
+    When ``numprocs > 1``, this expression **must** contain
+    ``%(process_num)`` (e.g. ``%(process_num)s``,
+    ``%(process_num)02d``).  Without it, supervisor cannot
+    distinguish between processes and will refuse to load the
+    configuration with the error:
+    ``%(process_num) must be present within process_name when
+    numprocs > 1``.
+
+    Correct example:
+
+    .. code-block:: ini
+
+       [program:worker]
+       command=/usr/bin/worker
+       process_name=%(program_name)s_%(process_num)02d
+       numprocs=4
+
+    This produces four processes named ``worker_00`` through
+    ``worker_03``.
+
   *Default*: ``%(program_name)s``
 
   *Required*:  No.
@@ -681,10 +703,15 @@ where specified.
 ``numprocs``
 
   Supervisor will start as many instances of this program as named by
-  numprocs.  Note that if numprocs > 1, the ``process_name``
-  expression must include ``%(process_num)s`` (or any other
-  valid Python string expression that includes ``process_num``) within
-  it.
+  numprocs.
+
+  .. warning::
+
+    If ``numprocs`` is greater than 1, the ``process_name``
+    expression **must** contain ``%(process_num)`` so that each
+    process gets a unique name.  Supervisor will raise an error at
+    configuration load time if this requirement is not met.  See
+    ``process_name`` above for a full example.
 
   *Default*: 1
 
@@ -695,7 +722,24 @@ where specified.
 ``numprocs_start``
 
   An integer offset that is used to compute the number at which
-  ``process_num`` starts.
+  ``process_num`` starts.  Supervisor creates ``numprocs`` processes
+  with ``process_num`` values from ``numprocs_start`` to
+  ``numprocs_start + numprocs - 1``.
+
+  For example, with ``numprocs=3`` and the default
+  ``numprocs_start=0``, ``process_num`` will be 0, 1, 2.  Setting
+  ``numprocs_start=10`` shifts the range to 10, 11, 12:
+
+  .. code-block:: ini
+
+     [program:worker]
+     command=/usr/bin/worker --id=%(process_num)02d
+     process_name=%(program_name)s_%(process_num)02d
+     numprocs=3
+     numprocs_start=10
+
+  This produces processes named ``worker_10``, ``worker_11``, and
+  ``worker_12``.
 
   *Default*: 0
 
