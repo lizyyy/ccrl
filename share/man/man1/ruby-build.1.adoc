@@ -47,7 +47,11 @@ ruby-build ships with definitions for the following Ruby implementations:
   This is the main Ruby implementation that most people use.
 
 - "jruby": High-performance Ruby implementation with real threading built
-  on top of the Java virtual machine (JVM).
+  on top of the Java virtual machine (JVM). Requires a compatible JDK:
+  JRuby 10.x needs Java 21+, JRuby 9.2–9.4 needs Java 8+, and JRuby
+  9.0–9.1 needs Java 7+. ruby-build checks `JAVA_HOME` (if set) or
+  `java` in `PATH` before installing; set `JAVA_HOME` to point at a
+  suitable JDK if multiple versions are installed.
 
 - "mruby": Lightweight Ruby for microcontrollers.
 

@@ -75,7 +75,27 @@ ruby-build ships with definitions for the following Ruby implementations, denote
 
 - [CRuby][]: listed in ruby-build as unprefixed version numbers in the `X.Y.Z` format. This is the main Ruby implementation that most people use and is also historically known as "MRI". ruby-build allows adding the `ruby-` prefix to CRuby version numbers for compatibility with other version managers.
 
-- `jruby`: [JRuby][] is a high-performance Ruby implementation with real threading built on top of the Java virtual machine (JVM).
+- `jruby`: [JRuby][] is a high-performance Ruby implementation with real threading built on top of the Java virtual machine (JVM). JRuby requires a compatible Java (JDK) to be installed:
+
+  | JRuby version | Minimum Java version |
+  |---------------|---------------------|
+  | 10.x          | Java 21             |
+  | 9.2 – 9.4     | Java 8              |
+  | 9.0 – 9.1     | Java 7              |
+
+  ruby-build checks for Java automatically via `JAVA_HOME` (if set) or `java` in `PATH` before installing JRuby. If the check fails, you will see an error like:
+
+  ```
+  ERROR: Java >= 21 required, but your Java version was:
+  openjdk version "17" 2021-09-14
+  ```
+
+  **Troubleshooting:**
+  - Confirm the active Java version: `java -version` (or `$JAVA_HOME/bin/java -version`).
+  - If `JAVA_HOME` is set, ruby-build uses it exclusively. Point it at a compatible JDK, e.g. `export JAVA_HOME=/usr/lib/jvm/java-21-openjdk`.
+  - On macOS, install a suitable JDK via Homebrew: `brew install openjdk@21` (for JRuby 10.x) or `brew install openjdk@17` (for JRuby 9.2–9.4).
+  - On Linux, use your package manager, e.g. `apt install openjdk-21-jdk` or `yum install java-21-openjdk-devel`.
+  - Multiple JDKs can coexist; switch between them by changing `JAVA_HOME` before running `rbenv install jruby-<version>`.
 
 - `mruby`: [mruby][] is a lightweight, embeddable Ruby implementation for microcontrollers.
 
