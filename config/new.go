@@ -40,9 +40,11 @@ func NewAppConfig() (AppConfig, error) {
 
 	var cfg AppConfig
 	var err error
+	var fileUsed bool
 	if *config != "" {
 		logger.Info("reading app config file", zap.Stringp("config", config))
 		err = errgo.Wrap(cleanenv.ReadConfig(*config, &cfg), "ReadConfig")
+		fileUsed = true
 	} else {
 		err = errgo.Wrap(cleanenv.ReadEnv(&cfg), "ReadEnv")
 	}
@@ -50,6 +52,19 @@ func NewAppConfig() (AppConfig, error) {
 	if err != nil {
 		return AppConfig{}, err
 	}
+
+	// Log a safe validation summary that helps diagnose startup failures
+	// without leaking any secrets.
+	result := Validate(cfg, fileUsed)
+	if len(result.Warnings) > 0 {
+		logger.Warn("config validation found issues",
+			zap.Int("warning_count", len(result.Warnings)),
+			zap.Strings("warnings", result.Warnings),
+		)
+	} else {
+		logger.Info("config validation passed")
+	}
+	logger.Info("config summary\n" + result.FormatLog())
 
 	return cfg, nil
 }
