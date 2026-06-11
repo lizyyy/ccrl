@@ -255,8 +255,9 @@ func (h *Hub) getUniversalToken(e *core.RequestEvent) error {
 		if token == "" || token == dbToken {
 			return e.JSON(http.StatusOK, map[string]any{"token": dbToken, "active": true, "permanent": true})
 		}
-		// Token doesn't match their permanent token (avoid leaking other info)
-		return e.JSON(http.StatusOK, map[string]any{"token": token, "active": false, "permanent": false})
+		// Token doesn't match their permanent token — do not echo the
+		// caller-supplied token back, as it may belong to another user.
+		return e.JSON(http.StatusOK, map[string]any{"token": "", "active": false, "permanent": false})
 	}
 
 	// No permanent token; fall back to ephemeral token map.
@@ -272,7 +273,13 @@ func (h *Hub) getUniversalToken(e *core.RequestEvent) error {
 	// Token is considered active only if it belongs to the current user.
 	activeUser, ok := tokenMap.GetOk(token)
 	active := ok && activeUser == userID
-	response := map[string]any{"token": token, "active": active, "permanent": false}
+	// Do not echo the caller-supplied token when it is not active for this
+	// user — it may be a valid token belonging to someone else.
+	responseToken := token
+	if !active {
+		responseToken = ""
+	}
+	response := map[string]any{"token": responseToken, "active": active, "permanent": false}
 	return e.JSON(http.StatusOK, response)
 }
 

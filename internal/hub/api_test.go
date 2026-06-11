@@ -970,3 +970,124 @@ func TestUpdateEndpoint(t *testing.T) {
 		scenario.Test(t)
 	}
 }
+
+// TestUniversalTokenNoEcho verifies that querying /api/beszel/universal-token
+// with a token that does not belong to the authenticated user does NOT echo
+// that token back in the response (prevents token enumeration / leakage).
+func TestUniversalTokenNoEcho(t *testing.T) {
+	hub, user1 := beszelTests.GetHubWithUser(t)
+	defer hub.Cleanup()
+
+	user1Token, err := user1.NewAuthToken()
+	require.NoError(t, err)
+
+	// Create a second user.
+	user2, err := beszelTests.CreateUser(hub, "other@example.com", "password123")
+	require.NoError(t, err)
+	user2Token, err := user2.NewAuthToken()
+	require.NoError(t, err)
+
+	testAppFactory := func(t testing.TB) *pbTests.TestApp {
+		return hub.TestApp
+	}
+
+	scenarios := []beszelTests.ApiScenario{
+		// --- permanent-token mismatch ---
+		{
+			Name:   "Setup: enable permanent token for user1",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?enable=1&permanent=1&token=user1-permanent-secret",
+			Headers: map[string]string{
+				"Authorization": user1Token,
+			},
+			ExpectedStatus:  200,
+			ExpectedContent: []string{"user1-permanent-secret", "\"permanent\":true", "\"active\":true"},
+			TestAppFactory:  testAppFactory,
+		},
+		{
+			Name:   "Query with mismatched token must not echo it back (permanent path)",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?token=attacker-guess-abc",
+			Headers: map[string]string{
+				"Authorization": user1Token,
+			},
+			ExpectedStatus:     200,
+			ExpectedContent:    []string{"\"active\":false", "\"permanent\":false"},
+			NotExpectedContent: []string{"attacker-guess-abc"},
+			TestAppFactory:     testAppFactory,
+		},
+		{
+			Name:   "Query with correct permanent token still returns it",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?token=user1-permanent-secret",
+			Headers: map[string]string{
+				"Authorization": user1Token,
+			},
+			ExpectedStatus:  200,
+			ExpectedContent: []string{"user1-permanent-secret", "\"active\":true", "\"permanent\":true"},
+			TestAppFactory:  testAppFactory,
+		},
+		// --- ephemeral-token mismatch ---
+		{
+			Name:   "Setup: disable permanent token for user1 so we test ephemeral path",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?enable=0",
+			Headers: map[string]string{
+				"Authorization": user1Token,
+			},
+			ExpectedStatus:  200,
+			ExpectedContent: []string{"\"active\":false"},
+			TestAppFactory:  testAppFactory,
+		},
+		{
+			Name:   "Setup: enable ephemeral token for user2",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?enable=1&token=user2-ephemeral-secret",
+			Headers: map[string]string{
+				"Authorization": user2Token,
+			},
+			ExpectedStatus:  200,
+			ExpectedContent: []string{"user2-ephemeral-secret", "\"active\":true", "\"permanent\":false"},
+			TestAppFactory:  testAppFactory,
+		},
+		{
+			Name:   "User1 querying user2's ephemeral token must not echo it back",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?token=user2-ephemeral-secret",
+			Headers: map[string]string{
+				"Authorization": user1Token,
+			},
+			ExpectedStatus:     200,
+			ExpectedContent:    []string{"\"active\":false", "\"permanent\":false"},
+			NotExpectedContent: []string{"user2-ephemeral-secret"},
+			TestAppFactory:     testAppFactory,
+		},
+		{
+			Name:   "User2 querying their own ephemeral token still returns it",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?token=user2-ephemeral-secret",
+			Headers: map[string]string{
+				"Authorization": user2Token,
+			},
+			ExpectedStatus:  200,
+			ExpectedContent: []string{"user2-ephemeral-secret", "\"active\":true", "\"permanent\":false"},
+			TestAppFactory:  testAppFactory,
+		},
+		{
+			Name:   "Querying a completely unknown token must not echo it back",
+			Method: http.MethodGet,
+			URL:    "/api/beszel/universal-token?token=nonexistent-token-xyz",
+			Headers: map[string]string{
+				"Authorization": user1Token,
+			},
+			ExpectedStatus:     200,
+			ExpectedContent:    []string{"\"active\":false", "\"permanent\":false"},
+			NotExpectedContent: []string{"nonexistent-token-xyz"},
+			TestAppFactory:     testAppFactory,
+		},
+	}
+
+	for _, scenario := range scenarios {
+		scenario.Test(t)
+	}
+}
