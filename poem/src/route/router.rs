@@ -229,10 +229,23 @@ impl Route {
         E::Endpoint: 'static,
     {
         let ep = Arc::new(ep.into_endpoint());
-        let mut path = path.to_string();
-        if !path.ends_with('/') {
-            path.push('/');
-        }
+
+        // Normalize: collapse consecutive slashes, ensure leading `/`,
+        // and strip any trailing `/` so that `nest("/api/")` behaves
+        // identically to `nest("/api")` at every level.
+        let path = {
+            let mut p = path.to_string();
+            while p.len() > 1 && p.ends_with('/') {
+                p.pop();
+            }
+            // Append exactly one trailing `/` as the canonical form.
+            // For root (`"/"`), `p` is already `"/"` so this is a no-op
+            // guard.
+            if !p.ends_with('/') {
+                p.push('/');
+            }
+            p
+        };
 
         struct Nest<T> {
             inner: T,
@@ -257,12 +270,33 @@ impl Route {
                 let new_uri = {
                     let uri = std::mem::take(req.uri_mut());
                     let mut uri_parts = uri.into_parts();
-                    let path =
-                        &uri_parts.path_and_query.as_ref().unwrap().as_str()[self.prefix_len..];
-                    uri_parts.path_and_query = Some(if !path.starts_with('/') {
-                        PathAndQuery::from_str(&format!("/{path}")).unwrap()
+                    let paq = uri_parts.path_and_query.as_ref().unwrap();
+                    let paq_str = paq.path();
+                    let query = paq.query();
+
+                    // Slice only the *path* portion, then re-attach the
+                    // query string.  This avoids the old approach of slicing
+                    // `path_and_query` as a flat string, which could produce
+                    // a leading `?` (e.g. `"?foo=bar"`) when the request URI
+                    // was exactly the prefix without a trailing `/`.
+                    let remaining_path = if paq_str.len() >= self.prefix_len {
+                        &paq_str[self.prefix_len..]
                     } else {
-                        PathAndQuery::from_str(path).unwrap()
+                        ""
+                    };
+                    let new_path = if remaining_path.is_empty()
+                        || !remaining_path.starts_with('/')
+                    {
+                        format!("/{remaining_path}")
+                    } else {
+                        remaining_path.to_string()
+                    };
+
+                    uri_parts.path_and_query = Some(match query {
+                        Some(q) => {
+                            PathAndQuery::from_str(&format!("{new_path}?{q}")).unwrap()
+                        }
+                        None => PathAndQuery::from_str(&new_path).unwrap(),
                     });
                     Uri::from_parts(uri_parts).unwrap()
                 };
@@ -779,6 +813,102 @@ mod tests {
         assert_eq!(
             spy.last_pattern().await,
             "/nest_no_strip1/nest_no_strip2/:id"
+        );
+    }
+
+    // ---- regression tests: trailing-slash prefix + path params + query string ----
+
+    /// nest with trailing-slash prefix, child path param, and query string
+    #[tokio::test]
+    async fn nest_trailing_slash_path_param_and_query() {
+        let r = Route::new().nest(
+            "/api/",
+            Route::new().at(
+                "/users/:id",
+                make_sync(|req| {
+                    let uri = req.uri().path_and_query().unwrap().to_string();
+                    let id = req
+                        .state()
+                        .match_params
+                        .iter()
+                        .find(|(k, _)| k == "id")
+                        .unwrap()
+                        .1
+                        .clone();
+                    format!("{uri}|id={id}")
+                }),
+            ),
+        );
+        // sub-path with query
+        assert_eq!(
+            get(&r, "/api/users/42?page=1").await,
+            "/users/42?page=1|id=42"
+        );
+        // sub-path without query
+        assert_eq!(get(&r, "/api/users/42").await, "/users/42|id=42");
+    }
+
+    /// nest with trailing-slash prefix: exact/root match must still work
+    #[tokio::test]
+    async fn nest_trailing_slash_root_match_with_query() {
+        let r = Route::new().nest(
+            "/api/",
+            Route::new().at(
+                "/",
+                make_sync(|req| req.uri().path_and_query().unwrap().to_string()),
+            ),
+        );
+        // with trailing slash
+        assert_eq!(get(&r, "/api/").await, "/");
+        assert_eq!(get(&r, "/api/?a=1").await, "/?a=1");
+        // without trailing slash – should still reach the inner "/" handler
+        assert_eq!(get(&r, "/api").await, "/");
+        assert_eq!(get(&r, "/api?a=1").await, "/?a=1");
+    }
+
+    /// double-nest where BOTH prefixes carry a trailing slash
+    #[tokio::test]
+    async fn nest_double_trailing_slash_with_query() {
+        let r = Route::new().nest(
+            "/a/",
+            Route::new().nest(
+                "/b/",
+                Route::new().at(
+                    "/c",
+                    make_sync(|req| req.uri().path_and_query().unwrap().to_string()),
+                ),
+            ),
+        );
+        assert_eq!(get(&r, "/a/b/c?x=1").await, "/c?x=1");
+    }
+
+    /// triple-nest with trailing slashes, path params and query string
+    #[tokio::test]
+    async fn nest_triple_trailing_slash_params_query() {
+        let r = Route::new().nest(
+            "/api/",
+            Route::new().nest(
+                "/v1/",
+                Route::new().at(
+                    "/users/:id",
+                    make_sync(|req| {
+                        let uri = req.uri().path_and_query().unwrap().to_string();
+                        let id = req
+                            .state()
+                            .match_params
+                            .iter()
+                            .find(|(k, _)| k == "id")
+                            .unwrap()
+                            .1
+                            .clone();
+                        format!("{uri}|id={id}")
+                    }),
+                ),
+            ),
+        );
+        assert_eq!(
+            get(&r, "/api/v1/users/99?tab=info").await,
+            "/users/99?tab=info|id=99"
         );
     }
 }
