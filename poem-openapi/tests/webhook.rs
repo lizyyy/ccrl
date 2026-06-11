@@ -1,6 +1,6 @@
 use poem::http::Method;
 use poem_openapi::{
-    OpenApiService, Tags, Webhook,
+    OpenApi, OpenApiService, Tags, Webhook,
     param::{Path, Query},
     payload::Json,
     registry::{
@@ -222,4 +222,47 @@ async fn external_docs() {
             description: None
         })
     );
+}
+
+#[tokio::test]
+async fn url_prefix() {
+    struct Api;
+
+    #[OpenApi]
+    impl Api {
+        #[oai(path = "/users", method = "get")]
+        async fn users(&self) {}
+    }
+
+    #[Webhook]
+    trait MyWebhooks {
+        #[oai(name = "/stock", method = "post")]
+        #[allow(dead_code)]
+        fn stock(&self);
+    }
+
+    // Without a prefix the webhook key is emitted verbatim.
+    let service = OpenApiService::new(Api, "Test", "1.0").webhooks::<&dyn MyWebhooks>();
+    let spec: serde_json::Value = serde_json::from_str(&service.spec()).unwrap();
+    assert!(spec["paths"].get("/users").is_some());
+    assert!(spec["webhooks"].get("/stock").is_some());
+
+    // A prefix applied after `webhooks` must reach both paths and webhooks,
+    // keeping the documented paths consistent with a service nested under it.
+    let service = OpenApiService::new(Api, "Test", "1.0")
+        .webhooks::<&dyn MyWebhooks>()
+        .url_prefix("/api");
+    let spec: serde_json::Value = serde_json::from_str(&service.spec()).unwrap();
+    assert!(spec["paths"].get("/api/users").is_some());
+    assert!(spec["webhooks"].get("/api/stock").is_some());
+    assert!(spec["webhooks"].get("/stock").is_none());
+
+    // A prefix applied before `webhooks` must not be dropped when the webhook
+    // type is set, so both call orders stay consistent.
+    let service = OpenApiService::new(Api, "Test", "1.0")
+        .url_prefix("/api")
+        .webhooks::<&dyn MyWebhooks>();
+    let spec: serde_json::Value = serde_json::from_str(&service.spec()).unwrap();
+    assert!(spec["paths"].get("/api/users").is_some());
+    assert!(spec["webhooks"].get("/api/stock").is_some());
 }

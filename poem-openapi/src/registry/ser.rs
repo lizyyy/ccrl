@@ -67,7 +67,7 @@ impl Serialize for MetaResponses {
     }
 }
 
-struct WebhookMap<'a>(&'a [MetaWebhook]);
+struct WebhookMap<'a>(&'a [MetaWebhook], Option<&'a str>);
 
 impl Serialize for WebhookMap<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -78,7 +78,10 @@ impl Serialize for WebhookMap<'_> {
                 webhook.operation.method.to_string().to_lowercase(),
                 &webhook.operation,
             );
-            s.serialize_entry(&webhook.name, &inner_map)?;
+            match self.1 {
+                Some(p) => s.serialize_entry(&format!("{}{}", p, webhook.name), &inner_map)?,
+                None => s.serialize_entry(&webhook.name, &inner_map)?,
+            }
         }
         s.end()
     }
@@ -111,7 +114,7 @@ impl Serialize for Document<'_> {
         s.serialize_entry("servers", self.servers)?;
         s.serialize_entry("tags", &self.registry.tags)?;
         if !self.webhooks.is_empty() {
-            s.serialize_entry("webhooks", &WebhookMap(&self.webhooks))?;
+            s.serialize_entry("webhooks", &WebhookMap(&self.webhooks, self.url_prefix))?;
         }
         s.serialize_entry("paths", &PathMap(&self.apis, self.url_prefix))?;
         s.serialize_entry(
