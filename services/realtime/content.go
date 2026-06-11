@@ -21,7 +21,9 @@ func (rs *RealtimeService) Content(c fs.Context, _ any) (any, error) {
 		return nil, client.Close(err.Error())
 	}
 
-	rs.AddClient(client, serializer.name, serializer)
+	for _, topic := range serializer.topics {
+		rs.AddClient(client, topic, serializer)
+	}
 
 	defer func() {
 		if err := rs.RemoveClient(client); err != nil {
@@ -160,9 +162,10 @@ func (rs *RealtimeService) ContentDeleteHook(
 type WSContentSerializer struct {
 	db         func() db.Client
 	schema     *schema.Schema
-	event      WSContentEvent
+	events     []WSContentEvent
 	id         uint64
 	name       string
+	topics     []string
 	fields     string
 	predicates []*db.Predicate
 }
@@ -256,19 +259,41 @@ func (rs *RealtimeService) createContentSerializer(c fs.Context) (*WSContentSeri
 	fields := c.Arg("select")
 	filter := c.Arg("filter")
 	predicates := make([]*db.Predicate, 0)
-	contentEvent := WSContentEventFromString(event)
-	topicParts := []string{"content", schemaName}
 
-	if !contentEvent.Valid() {
-		return nil, fmt.Errorf("realtime.content: invalid event '%v'", event)
-	}
+	eventStrings := strings.Split(event, ",")
+	events := make([]WSContentEvent, 0, len(eventStrings))
+	topics := make([]string, 0, len(eventStrings))
+	seen := make(map[string]bool, len(eventStrings))
 
-	if event != WSContentEventAll.String() {
-		topicParts = append(topicParts, event)
-	}
+	for _, e := range eventStrings {
+		e = strings.TrimSpace(e)
+		ce := WSContentEventFromString(e)
 
-	if id > 0 {
-		topicParts = append(topicParts, strconv.FormatUint(id, 10))
+		if !ce.Valid() {
+			return nil, fmt.Errorf("realtime.content: invalid event '%v'", e)
+		}
+
+		if len(eventStrings) > 1 && ce == WSContentEventAll {
+			return nil, fmt.Errorf("realtime.content: wildcard '*' cannot be combined with other events")
+		}
+
+		if seen[e] {
+			continue
+		}
+
+		seen[e] = true
+		events = append(events, ce)
+
+		topicParts := []string{"content", schemaName}
+		if e != WSContentEventAll.String() {
+			topicParts = append(topicParts, e)
+		}
+
+		if id > 0 {
+			topicParts = append(topicParts, strconv.FormatUint(id, 10))
+		}
+
+		topics = append(topics, strings.Join(topicParts, "."))
 	}
 
 	schema, err := rs.DB().SchemaBuilder().Schema(schemaName)
@@ -286,9 +311,10 @@ func (rs *RealtimeService) createContentSerializer(c fs.Context) (*WSContentSeri
 	return &WSContentSerializer{
 		db:         rs.DB,
 		schema:     schema,
-		event:      contentEvent,
+		events:     events,
 		id:         id,
-		name:       strings.Join(topicParts, "."),
+		name:       topics[0],
+		topics:     topics,
 		fields:     fields,
 		predicates: predicates,
 	}, nil

@@ -266,4 +266,91 @@ func TestRealtimeContent(t *testing.T) {
 	assert.NoError(t, err16)
 	assert.NoError(t, resp16.Body.Close())
 	assert.NoError(t, conn16.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close")))
+
+	// --- Multi-event subscription tests ---
+
+	// Connect with wildcard combined with specific event should fail
+	connME1, respME1, errME1 := dial("ws://localhost:55555/api/realtime/content?schema=blog&event=*,create", nil)
+	assert.NoError(t, errME1)
+	assert.NoError(t, respME1.Body.Close())
+	_, _, errME1 = connME1.ReadMessage()
+	assert.Contains(t, errME1.Error(), "wildcard '*' cannot be combined")
+
+	// Connect with invalid event in comma list should fail
+	connME2, respME2, errME2 := dial("ws://localhost:55555/api/realtime/content?schema=blog&event=create,invalid", nil)
+	assert.NoError(t, errME2)
+	assert.NoError(t, respME2.Body.Close())
+	_, _, errME2 = connME2.ReadMessage()
+	assert.Contains(t, errME2.Error(), "invalid event 'invalid'")
+
+	// Multi-event subscription registers under all event topics
+	connME3, respME3, errME3 := dial("ws://localhost:55555/api/realtime/content?schema=blog&event=create,update", nil)
+	assert.NoError(t, errME3)
+	assert.NoError(t, respME3.Body.Close())
+	time.Sleep(10 * time.Millisecond)
+	_, ok = service.Topics().Load("content.blog.create")
+	assert.True(t, ok, "should be registered under create topic")
+	_, ok = service.Topics().Load("content.blog.update")
+	assert.True(t, ok, "should be registered under update topic")
+
+	// Multi-event: receives create event
+	go func() {
+		_, errME3 := model.Create(ctx, entity.New().Set("name", "multi_event_test"))
+		assert.NoError(t, errME3)
+	}()
+	meCreateData := eventSingleData{}
+	assert.NoError(t, connME3.ReadJSON(&meCreateData))
+	assert.Equal(t, "create", meCreateData.Event)
+	assert.Equal(t, "multi_event_test", meCreateData.Data["name"])
+
+	// Multi-event: receives update event
+	go func() {
+		_, errME3 := model.Mutation().Where(db.EQ("name", "multi_event_test")).Update(ctx, entity.New().Set("name", "multi_event_updated"))
+		assert.NoError(t, errME3)
+	}()
+	meUpdateData := eventMultipleData{}
+	assert.NoError(t, connME3.ReadJSON(&meUpdateData))
+	assert.Equal(t, "update", meUpdateData.Event)
+	assert.Equal(t, "multi_event_updated", meUpdateData.Data[0]["name"])
+
+	// Multi-event: does NOT receive delete event (only subscribed to create,update)
+	go func() {
+		_, errME3 := model.Mutation().Where(db.EQ("name", "multi_event_updated")).Delete(ctx)
+		assert.NoError(t, errME3)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	connME3.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	_, _, errME3 = connME3.ReadMessage()
+	assert.Error(t, errME3, "should not receive delete event when subscribed to create,update only")
+	connME3.SetReadDeadline(time.Time{})
+	connME3.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close"))
+	time.Sleep(50 * time.Millisecond)
+
+	// Cleanup: all topics for the multi-event subscriber should be removed
+	_, ok = service.Topics().Load("content.blog.create")
+	assert.False(t, ok, "create topic should be cleaned up after disconnect")
+	_, ok = service.Topics().Load("content.blog.update")
+	assert.False(t, ok, "update topic should be cleaned up after disconnect")
+
+	// Duplicate events should be deduplicated (create,create → one topic)
+	connME4, respME4, errME4 := dial("ws://localhost:55555/api/realtime/content?schema=blog&event=create,create", nil)
+	assert.NoError(t, errME4)
+	assert.NoError(t, respME4.Body.Close())
+	time.Sleep(10 * time.Millisecond)
+	_, ok = service.Topics().Load("content.blog.create")
+	assert.True(t, ok, "deduped create topic should be registered")
+	connME4.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close"))
+	time.Sleep(50 * time.Millisecond)
+
+	// Spaces around event names should be trimmed
+	connME5, respME5, errME5 := dial("ws://localhost:55555/api/realtime/content?schema=blog&event=create, update", nil)
+	assert.NoError(t, errME5)
+	assert.NoError(t, respME5.Body.Close())
+	time.Sleep(10 * time.Millisecond)
+	_, ok = service.Topics().Load("content.blog.create")
+	assert.True(t, ok, "trimmed create topic should be registered")
+	_, ok = service.Topics().Load("content.blog.update")
+	assert.True(t, ok, "trimmed update topic should be registered")
+	connME5.WriteMessage(fhws.CloseMessage, websocket.FormatCloseMessage(1000, "close"))
+	time.Sleep(50 * time.Millisecond)
 }
