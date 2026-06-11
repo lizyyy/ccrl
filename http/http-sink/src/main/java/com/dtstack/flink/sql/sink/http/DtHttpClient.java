@@ -104,18 +104,18 @@ public class DtHttpClient {
             .build();
     }
 
-    public static void post(String httpUrl, String message) throws IOException {
-        post(httpUrl, message, DEFAULT_CONTENT_TYPE, DEFAULT_CONTENT_ENCODING);
+    public static int post(String httpUrl, String message) throws IOException {
+        return post(httpUrl, message, DEFAULT_CONTENT_TYPE, DEFAULT_CONTENT_ENCODING);
     }
 
-    public static void post(String httpUrl, Map<String, Object> message) throws IOException {
-        post(httpUrl, PluginUtil.objectToString(message), DEFAULT_CONTENT_TYPE, DEFAULT_CONTENT_ENCODING);
+    public static int post(String httpUrl, Map<String, Object> message) throws IOException {
+        return post(httpUrl, PluginUtil.objectToString(message), DEFAULT_CONTENT_TYPE, DEFAULT_CONTENT_ENCODING);
     }
 
-    public static void post(String httpUrl,
-                            String message,
-                            String contentType,
-                            String contentEncoding) throws IOException {
+    public static int post(String httpUrl,
+                           String message,
+                           String contentType,
+                           String contentEncoding) throws IOException {
         HttpPost httpPost = new HttpPost(httpUrl);
         httpPost.setConfig(requestConfig);
         StringEntity entity = new StringEntity(message, contentEncoding);
@@ -123,7 +123,9 @@ public class DtHttpClient {
         entity.setContentEncoding(contentEncoding);
         httpPost.setEntity(entity);
         try (final CloseableHttpResponse response = httpClient.execute(httpPost)) {
-            LOG.debug("Get response: {}", response.getStatusLine().getStatusCode());
+            int statusCode = response.getStatusLine().getStatusCode();
+            LOG.debug("Get response: {}", statusCode);
+            return statusCode;
         }
     }
 

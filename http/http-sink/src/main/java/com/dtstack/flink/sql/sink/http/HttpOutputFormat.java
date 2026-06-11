@@ -71,34 +71,72 @@ public class HttpOutputFormat extends AbstractDtRichOutputFormat<Tuple2<Boolean,
 
         String value = null;
         HashMap<String, Object> map = new HashMap<>();
-        try {
-            // not empty ,need send flag、tablename、fieldinfo、value.
-            if (StringUtils.isNotEmpty(httpTableInfo.getFlag())) {
-                map.put("flag", httpTableInfo.getFlag());
-                map.put("tableName", httpTableInfo.getName());
+
+        // not empty ,need send flag、tablename、fieldinfo、value.
+        if (StringUtils.isNotEmpty(httpTableInfo.getFlag())) {
+            map.put("flag", httpTableInfo.getFlag());
+            map.put("tableName", httpTableInfo.getName());
+        }
+
+        // add field
+        String[] fields = httpTableInfo.getFields();
+        Row row = record.getField(1);
+        for (int i = 0; i < fields.length; i++) {
+            map.put(fields[i], row.getField(i));
+        }
+
+        value = PluginUtil.objectToString(map);
+
+        // Retry loop controlled by maxNumRetries (-1 means infinite retries)
+        long maxNumRetries = httpTableInfo.getMaxNumRetries();
+        boolean success = false;
+        int attempt = 0;
+        IOException lastException = null;
+        int lastStatusCode = -1;
+
+        while (!success) {
+            // Check if we have exhausted all retries (maxNumRetries >= 0 means finite)
+            if (maxNumRetries >= 0 && attempt > maxNumRetries) {
+                break;
             }
 
-            // add field
-            String[] fields = httpTableInfo.getFields();
-            Row row = record.getField(1);
-            for (int i = 0; i < fields.length; i++) {
-                map.put(fields[i], row.getField(i));
+            if (attempt > 0) {
+                LOG.warn("Retrying POST (attempt {}), last status: {}, url: {}",
+                    attempt, lastStatusCode, httpTableInfo.getUrl());
+                ThreadUtil.sleepMilliseconds(httpTableInfo.getDelay());
             }
 
-            // post request
-            value = PluginUtil.objectToString(map);
-            DtHttpClient.post(httpTableInfo.getUrl(), value);
+            try {
+                lastStatusCode = DtHttpClient.post(httpTableInfo.getUrl(), value);
+                if (lastStatusCode >= 200 && lastStatusCode < 300) {
+                    success = true;
+                } else {
+                    LOG.error("HTTP POST returned non-2xx status code: {}, url: {}",
+                        lastStatusCode, httpTableInfo.getUrl());
+                }
+            } catch (IOException e) {
+                lastException = e;
+                lastStatusCode = -1;
+            }
 
+            attempt++;
+        }
+
+        if (success) {
             // metrics
             outRecords.inc();
             if (outRecords.getCount() % ROW_PRINT_FREQUENCY == 0) {
                 LOG.info("row data: {}", value);
             }
             ThreadUtil.sleepMilliseconds(httpTableInfo.getDelay());
-        } catch (IOException e) {
+        } else {
             if (outDirtyRecords.getCount() % DIRTY_PRINT_FREQUENCY == 0 || LOG.isDebugEnabled()) {
-                LOG.error("record insert failed ..{}", value);
-                LOG.error("", e);
+                LOG.error("record insert failed after {} attempt(s) ..{}", attempt, value);
+                if (lastException != null) {
+                    LOG.error("Last exception:", lastException);
+                } else {
+                    LOG.error("Last HTTP status code: {}", lastStatusCode);
+                }
             }
             outDirtyRecords.inc();
         }
