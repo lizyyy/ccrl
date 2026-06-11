@@ -37,6 +37,9 @@ func NewClient(
 	grpcReply interface{},
 	options ...ClientOption,
 ) *Client {
+	if grpcReply == nil {
+		panic("grpcReply must not be nil. Pass a zero-value protobuf message of the RPC response type, e.g. &pb.MyResponse{}")
+	}
 	c := &Client{
 		client: cc,
 		method: fmt.Sprintf("/%s/%s", serviceName, method),
