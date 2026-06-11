@@ -1,5 +1,7 @@
 from __future__ import absolute_import, division, print_function
 
+import pytest
+
 from petl import (
     antijoin,
     crossjoin,
@@ -17,6 +19,7 @@ from petl import (
     sort,
     unjoin,
 )
+from petl.errors import ArgumentError
 from petl.test.helpers import ieq
 
 
@@ -1463,3 +1466,161 @@ def test_unjoin_explicit_key_5():
     ieq(expect_left, left)
     ieq(expect_right, right)
     ieq(expect_right, right)
+
+
+# ---------------------------------------------------------------------------
+# Regression: uneven rows in outer joins (left / right / full)
+# ---------------------------------------------------------------------------
+
+def test_leftjoin_uneven_rows():
+    table1 = (('id', 'colour'),
+              (1,),
+              (2, 'red'),
+              (3, 'purple'))
+    table2 = (('id', 'shape'),
+              (1, 'circle'),
+              (2,),
+              (4, 'ellipse'))
+    actual = leftjoin(table1, table2, key='id')
+    expect = (('id', 'colour', 'shape'),
+              (1, None, 'circle'),
+              (2, 'red', None),
+              (3, 'purple', None))
+    ieq(expect, actual)
+
+
+def test_rightjoin_uneven_rows():
+    table1 = (('id', 'colour'),
+              (1,),
+              (2, 'red'),
+              (3, 'purple'))
+    table2 = (('id', 'shape'),
+              (1, 'circle'),
+              (2,),
+              (4, 'ellipse'))
+    actual = rightjoin(table1, table2, key='id')
+    expect = (('id', 'colour', 'shape'),
+              (1, None, 'circle'),
+              (2, 'red', None),
+              (4, None, 'ellipse'))
+    ieq(expect, actual)
+
+
+def test_outerjoin_uneven_rows():
+    table1 = (('id', 'colour'),
+              (1,),
+              (2, 'red'),
+              (3, 'purple'))
+    table2 = (('id', 'shape'),
+              (1, 'circle'),
+              (2,),
+              (4, 'ellipse'))
+    actual = outerjoin(table1, table2, key='id')
+    expect = (('id', 'colour', 'shape'),
+              (1, None, 'circle'),
+              (2, 'red', None),
+              (3, 'purple', None),
+              (4, None, 'ellipse'))
+    ieq(expect, actual)
+
+
+def test_hashleftjoin_uneven_rows():
+    table1 = (('id', 'colour'),
+              (1,),
+              (2, 'red'))
+    table2 = (('id', 'shape'),
+              (1, 'circle'),
+              (3,))
+    actual = hashleftjoin(table1, table2, key='id')
+    expect = (('id', 'colour', 'shape'),
+              (1, None, 'circle'),
+              (2, 'red', None))
+    ieq(expect, actual)
+
+
+def test_hashrightjoin_uneven_rows():
+    table1 = (('id', 'colour'),
+              (1,),
+              (2, 'red'))
+    table2 = (('id', 'shape'),
+              (1, 'circle'),
+              (3,))
+    actual = hashrightjoin(table1, table2, key='id')
+    expect = (('id', 'colour', 'shape'),
+              (1, None, 'circle'),
+              (3, None, None))
+    ieq(sort(expect), sort(actual))
+
+
+# ---------------------------------------------------------------------------
+# Regression: key / lkey / rkey mutual exclusion
+# ---------------------------------------------------------------------------
+
+def _test_bad_key_args(join_impl):
+    """All join functions must raise ArgumentError on ambiguous key args."""
+    table1 = (('id', 'colour'), (1, 'blue'))
+    table2 = (('id', 'shape'), (1, 'circle'))
+
+    # key + lkey → ambiguous
+    with pytest.raises(ArgumentError):
+        list(join_impl(table1, table2, key='id', lkey='id'))
+
+    # key + rkey → ambiguous
+    with pytest.raises(ArgumentError):
+        list(join_impl(table1, table2, key='id', rkey='id'))
+
+    # key + lkey + rkey → ambiguous
+    with pytest.raises(ArgumentError):
+        list(join_impl(table1, table2, key='id', lkey='id', rkey='id'))
+
+    # lkey only (no rkey) → ambiguous
+    with pytest.raises(ArgumentError):
+        list(join_impl(table1, table2, lkey='id'))
+
+    # rkey only (no lkey) → ambiguous
+    with pytest.raises(ArgumentError):
+        list(join_impl(table1, table2, rkey='id'))
+
+
+def test_join_bad_key_args():
+    _test_bad_key_args(join)
+
+
+def test_leftjoin_bad_key_args():
+    _test_bad_key_args(leftjoin)
+
+
+def test_rightjoin_bad_key_args():
+    _test_bad_key_args(rightjoin)
+
+
+def test_outerjoin_bad_key_args():
+    _test_bad_key_args(outerjoin)
+
+
+def test_hashjoin_bad_key_args():
+    _test_bad_key_args(hashjoin)
+
+
+def test_hashleftjoin_bad_key_args():
+    _test_bad_key_args(hashleftjoin)
+
+
+def test_hashrightjoin_bad_key_args():
+    _test_bad_key_args(hashrightjoin)
+
+
+def test_antijoin_bad_key_args():
+    _test_bad_key_args(antijoin)
+
+
+def test_hashantijoin_bad_key_args():
+    _test_bad_key_args(hashantijoin)
+
+
+def test_lookupjoin_bad_key_args():
+    _test_bad_key_args(lookupjoin)
+
+
+def test_hashlookupjoin_bad_key_args():
+    _test_bad_key_args(hashlookupjoin)

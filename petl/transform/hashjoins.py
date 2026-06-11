@@ -3,8 +3,14 @@ from __future__ import absolute_import, division, print_function
 import operator
 
 from petl.compat import next, text_type
-from petl.transform.basics import stack
-from petl.transform.joins import keys_from_args
+from petl.transform.joins import (
+    keys_from_args,
+    join_output_header,
+    _make_left_only_row,
+    _make_merged_row,
+    _make_right_only_row,
+    _square,
+)
 from petl.util.base import Table, asindices, iterpeek, rowgetter
 from petl.util.lookups import lookup, lookupone
 
@@ -14,10 +20,10 @@ def hashjoin(left, right, key=None, lkey=None, rkey=None, cache=True,
     """Alternative implementation of :func:`petl.transform.joins.join`, where
     the join is executed by constructing an in-memory lookup for the right
     hand table, then iterating over rows from the left hand table.
-    
+
     May be faster and/or more resource efficient where the right table is small
     and the left table is large.
-    
+
     By default data from right hand table is cached to improve performance
     (only available when `key` is given).
 
@@ -30,7 +36,7 @@ def hashjoin(left, right, key=None, lkey=None, rkey=None, cache=True,
         argument before joining to ensure correct results.
 
     """
-    
+
     lkey, rkey = keys_from_args(left, right, key, lkey, rkey)
     return HashJoinView(left, right, lkey=lkey, rkey=rkey, cache=cache,
                         lprefix=lprefix, rprefix=rprefix, missing=missing)
@@ -40,24 +46,24 @@ Table.hashjoin = hashjoin
 
 
 class HashJoinView(Table):
-    
+
     def __init__(self, left, right, lkey, rkey, cache=True, lprefix=None,
                  rprefix=None, missing=None):
-        self.left = stack(left, missing=missing)
-        self.right = stack(right, missing=missing)
+        self.left = _square(left, missing)
+        self.right = _square(right, missing)
         self.lkey = lkey
         self.rkey = rkey
         self.cache = cache
         self.rlookup = None
         self.lprefix = lprefix
         self.rprefix = rprefix
-        
+
     def __iter__(self):
         if not self.cache or self.rlookup is None:
             self.rlookup = lookup(self.right, self.rkey)
         return iterhashjoin(self.left, self.right, self.lkey, self.rkey,
                             self.rlookup, self.lprefix, self.rprefix)
-    
+
 
 def iterhashjoin(left, right, lkey, rkey, rlookup, lprefix, rprefix):
     lit = iter(left)
@@ -65,58 +71,35 @@ def iterhashjoin(left, right, lkey, rkey, rlookup, lprefix, rprefix):
 
     lhdr = next(lit)
     rhdr = next(rit)
-    
-    # determine indices of the key fields in left and right tables
+
+    # Resolve key column indices.
     lkind = asindices(lhdr, lkey)
     rkind = asindices(rhdr, rkey)
-    
-    # construct functions to extract key values from left table
-    lgetk = operator.itemgetter(*lkind)
-    
-    # determine indices of non-key fields in the right table
-    # (in the output, we only include key fields from the left table - we
-    # don't want to duplicate fields)
-    rvind = [i for i in range(len(rhdr)) if i not in rkind]
-    rgetv = rowgetter(*rvind)
-    
-    # determine the output fields
-    if lprefix is None:
-        outhdr = list(lhdr)
-    else:
-        outhdr = [(text_type(lprefix) + text_type(f))
-                  for f in lhdr]
-    if rprefix is None:
-        outhdr.extend(rgetv(rhdr))
-    else:
-        outhdr.extend([(text_type(rprefix) + text_type(f)) for f in rgetv(rhdr)])
-    yield tuple(outhdr)
 
-    # define a function to join rows
-    def joinrows(_lrow, _rrows):
-        for rrow in _rrows:
-            # start with the left row
-            _outrow = list(_lrow)
-            # extend with non-key values from the right row
-            _outrow.extend(rgetv(rrow))
-            yield tuple(_outrow)
+    # Key-value extractor for left table (dict lookup).
+    lgetk = operator.itemgetter(*lkind)
+
+    # Build output header and right-side non-key value extractor.
+    outhdr, rvind, rgetv = join_output_header(lhdr, rhdr, rkind, lprefix, rprefix)
+    yield outhdr
 
     for lrow in lit:
         k = lgetk(lrow)
         if k in rlookup:
             rrows = rlookup[k]
-            for outrow in joinrows(lrow, rrows):
-                yield outrow
-        
-        
+            for rrow in rrows:
+                yield _make_merged_row(lrow, rrow, rgetv)
+
+
 def hashleftjoin(left, right, key=None, lkey=None, rkey=None, missing=None,
                  cache=True, lprefix=None, rprefix=None):
     """Alternative implementation of :func:`petl.transform.joins.leftjoin`,
     where the join is executed by constructing an in-memory lookup for the
     right hand table, then iterating over rows from the left hand table.
-    
+
     May be faster and/or more resource efficient where the right table is small
     and the left table is large.
-    
+
     By default data from right hand table is cached to improve performance
     (only available when `key` is given).
 
@@ -138,11 +121,11 @@ Table.hashleftjoin = hashleftjoin
 
 
 class HashLeftJoinView(Table):
-    
+
     def __init__(self, left, right, lkey, rkey, missing=None, cache=True,
                  lprefix=None, rprefix=None):
-        self.left = stack(left, missing=missing)
-        self.right = stack(right, missing=missing)
+        self.left = _square(left, missing)
+        self.right = _square(right, missing)
         self.lkey = lkey
         self.rkey = rkey
         self.missing = missing
@@ -157,7 +140,7 @@ class HashLeftJoinView(Table):
         return iterhashleftjoin(self.left, self.right, self.lkey, self.rkey,
                                 self.missing, self.rlookup, self.lprefix,
                                 self.rprefix)
-    
+
 
 def iterhashleftjoin(left, right, lkey, rkey, missing, rlookup, lprefix,
                      rprefix):
@@ -166,63 +149,39 @@ def iterhashleftjoin(left, right, lkey, rkey, missing, rlookup, lprefix,
 
     lhdr = next(lit)
     rhdr = next(rit)
-    
-    # determine indices of the key fields in left and right tables
+
+    # Resolve key column indices.
     lkind = asindices(lhdr, lkey)
     rkind = asindices(rhdr, rkey)
-    
-    # construct functions to extract key values from left table
-    lgetk = operator.itemgetter(*lkind)
-    
-    # determine indices of non-key fields in the right table
-    # (in the output, we only include key fields from the left table - we
-    # don't want to duplicate fields)
-    rvind = [i for i in range(len(rhdr)) if i not in rkind]
-    rgetv = rowgetter(*rvind)
-    
-    # determine the output fields
-    if lprefix is None:
-        outhdr = list(lhdr)
-    else:
-        outhdr = [(text_type(lprefix) + text_type(f))
-                  for f in lhdr]
-    if rprefix is None:
-        outhdr.extend(rgetv(rhdr))
-    else:
-        outhdr.extend([(text_type(rprefix) + text_type(f)) for f in rgetv(rhdr)])
-    yield tuple(outhdr)
 
-    # define a function to join rows
-    def joinrows(_lrow, _rrows):
-        for rrow in _rrows:
-            # start with the left row
-            _outrow = list(_lrow)
-            # extend with non-key values from the right row
-            _outrow.extend(rgetv(rrow))
-            yield tuple(_outrow)
+    # Key-value extractor for left table.
+    lgetk = operator.itemgetter(*lkind)
+
+    # Build output header and right-side non-key value extractor.
+    outhdr, rvind, rgetv = join_output_header(lhdr, rhdr, rkind, lprefix, rprefix)
+    yield outhdr
+
+    n_right_vals = len(rvind)
 
     for lrow in lit:
         k = lgetk(lrow)
         if k in rlookup:
             rrows = rlookup[k]
-            for outrow in joinrows(lrow, rrows):
-                yield outrow
+            for rrow in rrows:
+                yield _make_merged_row(lrow, rrow, rgetv)
         else:
-            outrow = list(lrow)  # start with the left row
-            # extend with missing values in place of the right row
-            outrow.extend([missing] * len(rvind))
-            yield tuple(outrow)
-        
-        
+            yield _make_left_only_row(lrow, n_right_vals, missing)
+
+
 def hashrightjoin(left, right, key=None, lkey=None, rkey=None, missing=None,
                   cache=True, lprefix=None, rprefix=None):
     """Alternative implementation of :func:`petl.transform.joins.rightjoin`,
     where the join is executed by constructing an in-memory lookup for the
     left hand table, then iterating over rows from the right hand table.
-    
+
     May be faster and/or more resource efficient where the left table is small
     and the right table is large.
-    
+
     By default data from right hand table is cached to improve performance
     (only available when `key` is given).
 
@@ -244,11 +203,11 @@ Table.hashrightjoin = hashrightjoin
 
 
 class HashRightJoinView(Table):
-    
+
     def __init__(self, left, right, lkey, rkey, missing=None, cache=True,
                  lprefix=None, rprefix=None):
-        self.left = stack(left, missing=missing)
-        self.right = stack(right, missing=missing)
+        self.left = _square(left, missing)
+        self.right = _square(right, missing)
         self.lkey = lkey
         self.rkey = rkey
         self.missing = missing
@@ -263,7 +222,7 @@ class HashRightJoinView(Table):
         return iterhashrightjoin(self.left, self.right, self.lkey, self.rkey,
                                  self.missing, self.llookup, self.lprefix,
                                  self.rprefix)
-    
+
 
 def iterhashrightjoin(left, right, lkey, rkey, missing, llookup, lprefix,
                       rprefix):
@@ -272,73 +231,42 @@ def iterhashrightjoin(left, right, lkey, rkey, missing, llookup, lprefix,
 
     lhdr = next(lit)
     rhdr = next(rit)
-    
-    # determine indices of the key fields in left and right tables
+
+    # Resolve key column indices.
     lkind = asindices(lhdr, lkey)
     rkind = asindices(rhdr, rkey)
-    
-    # construct functions to extract key values from left table
-    rgetk = operator.itemgetter(*rkind)
-    
-    # determine indices of non-key fields in the right table
-    # (in the output, we only include key fields from the left table - we
-    # don't want to duplicate fields)
-    rvind = [i for i in range(len(rhdr)) if i not in rkind]
-    rgetv = rowgetter(*rvind)
-    
-    # determine the output fields
-    if lprefix is None:
-        outhdr = list(lhdr)
-    else:
-        outhdr = [(text_type(lprefix) + text_type(f))
-                  for f in lhdr]
-    if rprefix is None:
-        outhdr.extend(rgetv(rhdr))
-    else:
-        outhdr.extend([(text_type(rprefix) + text_type(f))
-                       for f in rgetv(rhdr)])
-    yield tuple(outhdr)
 
-    # define a function to join rows
-    def joinrows(_rrow, _lrows):
-        for lrow in _lrows:
-            # start with the left row
-            _outrow = list(lrow)
-            # extend with non-key values from the right row
-            _outrow.extend(rgetv(_rrow))
-            yield tuple(_outrow)
+    # Key-value extractor for right table.
+    rgetk = operator.itemgetter(*rkind)
+
+    # Build output header and right-side non-key value extractor.
+    outhdr, rvind, rgetv = join_output_header(lhdr, rhdr, rkind, lprefix, rprefix)
+    yield outhdr
 
     for rrow in rit:
         k = rgetk(rrow)
         if k in llookup:
             lrows = llookup[k]
-            for outrow in joinrows(rrow, lrows):
-                yield outrow
+            for lrow in lrows:
+                yield _make_merged_row(lrow, rrow, rgetv)
         else:
-            # start with missing values in place of the left row
-            outrow = [missing] * len(lhdr)
-            # set key values
-            for li, ri in zip(lkind, rkind):
-                outrow[li] = rrow[ri]
-            # extend with non-key values from the right row  
-            outrow.extend(rgetv(rrow))
-            yield tuple(outrow)
-        
-        
+            yield _make_right_only_row(rrow, lhdr, lkind, rkind, rgetv, missing)
+
+
 def hashantijoin(left, right, key=None, lkey=None, rkey=None):
     """Alternative implementation of :func:`petl.transform.joins.antijoin`,
     where the join is executed by constructing an in-memory set for all keys
     found in the right hand table, then iterating over rows from the left
     hand table.
-    
+
     May be faster and/or more resource efficient where the right table is small
     and the left table is large.
-    
+
     Left and right tables with different key fields can be handled via the
     `lkey` and `rkey` arguments.
 
     """
-    
+
     lkey, rkey = keys_from_args(left, right, key, lkey, rkey)
     return HashAntiJoinView(left, right, lkey, rkey)
 
@@ -347,7 +275,7 @@ Table.hashantijoin = hashantijoin
 
 
 class HashAntiJoinView(Table):
-    
+
     def __init__(self, left, right, lkey, rkey):
         self.left = left
         self.right = right
@@ -356,8 +284,8 @@ class HashAntiJoinView(Table):
 
     def __iter__(self):
         return iterhashantijoin(self.left, self.right, self.lkey, self.rkey)
-    
-    
+
+
 def iterhashantijoin(left, right, lkey, rkey):
     lit = iter(left)
     rit = iter(right)
@@ -366,19 +294,19 @@ def iterhashantijoin(left, right, lkey, rkey):
     rhdr = next(rit)
     yield tuple(lhdr)
 
-    # determine indices of the key fields in left and right tables
+    # Resolve key column indices.
     lkind = asindices(lhdr, lkey)
     rkind = asindices(rhdr, rkey)
-    
-    # construct functions to extract key values from both tables
+
+    # Key-value extractors.
     lgetk = operator.itemgetter(*lkind)
     rgetk = operator.itemgetter(*rkind)
-    
+
     rkeys = set()
     for rrow in rit:
         rk = rgetk(rrow)
         rkeys.add(rk)
-        
+
     for lrow in lit:
         lk = lgetk(lrow)
         if lk not in rkeys:
@@ -415,8 +343,8 @@ class HashLookupJoinView(Table):
 
     def __init__(self, left, right, lkey, rkey, missing=None, lprefix=None,
                  rprefix=None):
-        self.left = stack(left, missing=missing)
-        self.right = stack(right, missing=missing)
+        self.left = _square(left, missing)
+        self.right = _square(right, missing)
         self.lkey = lkey
         self.rkey = rkey
         self.missing = missing
@@ -435,47 +363,23 @@ def iterhashlookupjoin(left, right, lkey, rkey, missing, lprefix, rprefix):
     rhdr, rit = iterpeek(right)  # need the whole lot to pass to lookup
     rlookup = lookupone(rit, rkey, strict=False)
 
-    # determine indices of the key fields in left and right tables
+    # Resolve key column indices.
     lkind = asindices(lhdr, lkey)
     rkind = asindices(rhdr, rkey)
 
-    # construct functions to extract key values from left table
+    # Key-value extractor for left table.
     lgetk = operator.itemgetter(*lkind)
 
-    # determine indices of non-key fields in the right table
-    # (in the output, we only include key fields from the left table - we
-    # don't want to duplicate fields)
-    rvind = [i for i in range(len(rhdr)) if i not in rkind]
-    rgetv = rowgetter(*rvind)
+    # Build output header and right-side non-key value extractor.
+    outhdr, rvind, rgetv = join_output_header(lhdr, rhdr, rkind, lprefix, rprefix)
+    yield outhdr
 
-    # determine the output fields
-    if lprefix is None:
-        outhdr = list(lhdr)
-    else:
-        outhdr = [(text_type(lprefix) + text_type(f))
-                  for f in lhdr]
-    if rprefix is None:
-        outhdr.extend(rgetv(rhdr))
-    else:
-        outhdr.extend([(text_type(rprefix) + text_type(f))
-                       for f in rgetv(rhdr)])
-    yield tuple(outhdr)
-
-    # define a function to join rows
-    def joinrows(_lrow, _rrow):
-        # start with the left row
-        _outrow = list(_lrow)
-        # extend with non-key values from the right row
-        _outrow.extend(rgetv(_rrow))
-        return tuple(_outrow)
+    n_right_vals = len(rvind)
 
     for lrow in lit:
         k = lgetk(lrow)
         if k in rlookup:
             rrow = rlookup[k]
-            yield joinrows(lrow, rrow)
+            yield _make_merged_row(lrow, rrow, rgetv)
         else:
-            outrow = list(lrow)  # start with the left row
-            # extend with missing values in place of the right row
-            outrow.extend([missing] * len(rvind))
-            yield tuple(outrow)
+            yield _make_left_only_row(lrow, n_right_vals, missing)

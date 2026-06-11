@@ -12,8 +12,17 @@ from petl.transform.sorts import sort
 from petl.util.base import Table, asindices, data, header, rowgetter, rowgroupby
 
 
+# ---------------------------------------------------------------------------
+# Key resolution
+# ---------------------------------------------------------------------------
+
 def natural_key(left, right):
-    # determine key field or fields
+    """Infer the join key(s) as the intersection of left and right header names.
+
+    Returns a single field name (str) when exactly one field is shared, or a
+    list of field names for compound keys.  Raises ``AssertionError`` when the
+    two tables have no field names in common.
+    """
     lhdr = header(left)
     lflds = list(map(str, lhdr))
     rhdr = header(right)
@@ -26,15 +35,28 @@ def natural_key(left, right):
 
 
 def keys_from_args(left, right, key, lkey, rkey):
+    """Resolve the ``key`` / ``lkey`` / ``rkey`` arguments into a concrete
+    ``(lkey, rkey)`` pair.
 
+    The three calling conventions are mutually exclusive:
+
+    1. **All ``None``** – attempt a *natural join*: the key is inferred as the
+       intersection of the two tables' header field names (see
+       :func:`natural_key`).
+    2. **``key`` only** – both sides use the same key field(s).
+    3. **``lkey`` and ``rkey`` both given** – the two sides use different key
+       field(s); ``key`` must remain ``None``.
+
+    Any other combination raises :class:`~petl.errors.ArgumentError`.
+    """
     if key is lkey is rkey is None:
-        # no keys specified, attempt natural join
+        # Mode 1: natural join
         lkey = rkey = natural_key(left, right)
     elif key is not None and lkey is rkey is None:
-        # common key specified
+        # Mode 2: common key
         lkey = rkey = key
     elif key is None and lkey is not None and rkey is not None:
-        # left and right keys specified
+        # Mode 3: asymmetric keys – already resolved
         pass
     else:
         raise ArgumentError(
@@ -43,6 +65,98 @@ def keys_from_args(left, right, key, lkey, rkey):
         )
     return lkey, rkey
 
+
+# ---------------------------------------------------------------------------
+# Output header / row helpers (shared by iterjoin, iterlookupjoin, hashjoins)
+# ---------------------------------------------------------------------------
+
+def _non_key_indices(rhdr, rkind):
+    """Return the list of column indices in *rhdr* that are **not** key columns.
+
+    These are the columns from the right table that will appear in the join
+    output (the key columns are taken from the left table to avoid duplication).
+    """
+    return [i for i in range(len(rhdr)) if i not in rkind]
+
+
+def _apply_prefix(fields, prefix):
+    """Yield *fields* with *prefix* prepended to each field name.
+
+    If *prefix* is ``None`` the fields are yielded unchanged.
+    """
+    if prefix is None:
+        return list(fields)
+    p = text_type(prefix)
+    return [p + text_type(f) for f in fields]
+
+
+def join_output_header(lhdr, rhdr, rkind, lprefix=None, rprefix=None):
+    """Build the output header row for an equi-join.
+
+    Layout::
+
+        [left fields (with *lprefix*)] + [right non-key fields (with *rprefix*)]
+
+    The right-side key fields are omitted because the left-side key fields
+    already carry that information.
+    """
+    rvind = _non_key_indices(rhdr, rkind)
+    rgetv = rowgetter(*rvind)
+
+    outhdr = _apply_prefix(lhdr, lprefix)
+    outhdr.extend(_apply_prefix(rgetv(rhdr), rprefix))
+    return tuple(outhdr), rvind, rgetv
+
+
+def _make_right_only_row(rrow, lhdr, lkind, rkind, rgetv, missing):
+    """Build an output row when only the **right** side has data (right outer).
+
+    The left-side columns are filled with *missing*; the key columns are
+    populated from the right row's key values so that the output key is
+    consistent.
+    """
+    outrow = [missing] * len(lhdr)
+    for li, ri in zip(lkind, rkind):
+        outrow[li] = rrow[ri]
+    outrow.extend(rgetv(rrow))
+    return tuple(outrow)
+
+
+def _make_left_only_row(lrow, n_right_vals, missing):
+    """Build an output row when only the **left** side has data (left outer).
+
+    The left row is copied as-is and padded with *n_right_vals* copies of
+    *missing* for the right-side non-key columns.
+    """
+    outrow = list(lrow)
+    outrow.extend([missing] * n_right_vals)
+    return tuple(outrow)
+
+
+def _make_merged_row(lrow, rrow, rgetv):
+    """Build an output row from a matched left + right pair (inner join core)."""
+    outrow = list(lrow)
+    outrow.extend(rgetv(rrow))
+    return tuple(outrow)
+
+
+# ---------------------------------------------------------------------------
+# Table squaring – pad uneven rows so that column-based indexing is safe.
+# ---------------------------------------------------------------------------
+
+def _square(table, missing):
+    """Wrap *table* with :func:`stack` so that every row has the same width.
+
+    Rows shorter than the header are padded with *missing*.  This is required
+    before any join so that ``rowgetter`` / ``itemgetter`` never raise
+    ``IndexError`` on short rows.
+    """
+    return stack(table, missing=missing)
+
+
+# ---------------------------------------------------------------------------
+# Public join API
+# ---------------------------------------------------------------------------
 
 def join(left, right, key=None, lkey=None, rkey=None, presorted=False,
          buffersize=None, tempdir=None, cache=True, lprefix=None, rprefix=None):
@@ -156,8 +270,9 @@ class JoinView(Table):
                  lprefix=None, rprefix=None):
         self.lkey = lkey
         self.rkey = rkey
-        self.left = stack(left, missing=missing)
-        self.right = stack(right, missing=missing)
+        # Square tables so uneven rows don't cause IndexError during join.
+        self.left = _square(left, missing)
+        self.right = _square(right, missing)
         if not presorted:
             self.left = sort(self.left, lkey, buffersize=buffersize,
                              tempdir=tempdir, cache=cache)
@@ -338,6 +453,10 @@ def outerjoin(left, right, key=None, lkey=None, rkey=None, missing=None,
 Table.outerjoin = outerjoin
 
 
+# ---------------------------------------------------------------------------
+# Sort-merge join iterator
+# ---------------------------------------------------------------------------
+
 def iterjoin(left, right, lkey, rkey, leftouter=False, rightouter=False,
              missing=None, lprefix=None, rprefix=None):
     lit = iter(left)
@@ -346,71 +465,55 @@ def iterjoin(left, right, lkey, rkey, leftouter=False, rightouter=False,
     lhdr = next(lit)
     rhdr = next(rit)
 
-    # determine indices of the key fields in left and right tables
+    # Resolve key column indices for both sides.
     lkind = asindices(lhdr, lkey)
     rkind = asindices(rhdr, rkey)
 
-    # construct functions to extract key values from both tables
+    # Key-value extractors (Comparable wrapper gives correct None ordering).
     lgetk = comparable_itemgetter(*lkind)
     rgetk = comparable_itemgetter(*rkind)
 
-    # determine indices of non-key fields in the right table
-    # (in the output, we only include key fields from the left table - we
-    # don't want to duplicate fields)
-    rvind = [i for i in range(len(rhdr)) if i not in rkind]
-    rgetv = rowgetter(*rvind)
+    # Build output header and the right-side non-key value extractor.
+    outhdr, rvind, rgetv = join_output_header(lhdr, rhdr, rkind, lprefix, rprefix)
+    yield outhdr
 
-    # determine the output fields
-    if lprefix is None:
-        outhdr = list(lhdr)
-    else:
-        outhdr = [(text_type(lprefix) + text_type(f)) for f in lhdr]
-    if rprefix is None:
-        outhdr.extend(rgetv(rhdr))
-    else:
-        outhdr.extend([(text_type(rprefix) + text_type(f)) for f in rgetv(rhdr)])
-    yield tuple(outhdr)
+    n_right_vals = len(rvind)
 
-    # define a function to join two groups of rows
+    # -- row-group join logic ------------------------------------------------
+
     def joinrows(_lrowgrp, _rrowgrp):
+        """Yield output rows for one pair of row groups (same key value).
+
+        Exactly one of *_lrowgrp* / *_rrowgrp* may be ``None`` to signal an
+        unmatched group in an outer join.
+        """
         if _rrowgrp is None:
+            # Left outer: no matching right rows.
             for lrow in _lrowgrp:
-                outrow = list(lrow)  # start with the left row
-                # extend with missing values in place of the right row
-                outrow.extend([missing] * len(rvind))
-                yield tuple(outrow)
+                yield _make_left_only_row(lrow, n_right_vals, missing)
         elif _lrowgrp is None:
+            # Right outer: no matching left rows.
             for rrow in _rrowgrp:
-                # start with missing values in place of the left row
-                outrow = [missing] * len(lhdr)
-                # set key values
-                for li, ri in zip(lkind, rkind):
-                    outrow[li] = rrow[ri]
-                # extend with non-key values from the right row
-                outrow.extend(rgetv(rrow))
-                yield tuple(outrow)
+                yield _make_right_only_row(rrow, lhdr, lkind, rkind, rgetv, missing)
         else:
+            # Inner: cross-product of the two groups.
             _rrowgrp = list(_rrowgrp)  # may need to iterate more than once
             for lrow in _lrowgrp:
                 for rrow in _rrowgrp:
-                    # start with the left row
-                    outrow = list(lrow)
-                    # extend with non-key values from the right row
-                    outrow.extend(rgetv(rrow))
-                    yield tuple(outrow)
+                    yield _make_merged_row(lrow, rrow, rgetv)
 
-    # construct group iterators for both tables
+    # Construct group iterators for both tables.
     lgit = itertools.groupby(lit, key=lgetk)
     rgit = itertools.groupby(rit, key=rgetk)
     lrowgrp = []
     rrowgrp = []
 
-    # loop until *either* of the iterators is exhausted
-    # initialise here to handle empty tables
+    # Loop until *either* iterator is exhausted.
+    # Initialise to handle empty tables.
     lkval, rkval = Comparable(None), Comparable(None)
     try:
 
-        # pick off initial row groups
+        # Pick off initial row groups.
         lkval, lrowgrp = next(lgit)
         rkval, rrowgrp = next(rgit)
 
@@ -419,46 +522,47 @@ def iterjoin(left, right, lkey, rkey, leftouter=False, rightouter=False,
                 if leftouter:
                     for row in joinrows(lrowgrp, None):
                         yield tuple(row)
-                # advance left
+                # Advance left.
                 lkval, lrowgrp = next(lgit)
             elif lkval > rkval:
                 if rightouter:
                     for row in joinrows(None, rrowgrp):
                         yield tuple(row)
-                # advance right
+                # Advance right.
                 rkval, rrowgrp = next(rgit)
             else:
                 for row in joinrows(lrowgrp, rrowgrp):
                     yield tuple(row)
-                # advance both
+                # Advance both.
                 lkval, lrowgrp = next(lgit)
                 rkval, rrowgrp = next(rgit)
 
     except StopIteration:
         pass
 
-    # make sure any left rows remaining are yielded
+    # Yield any left rows remaining (left outer).
     if leftouter:
         if lkval > rkval:
-            # yield anything that got left hanging
+            # Yield the group that was "left hanging" when right exhausted.
             for row in joinrows(lrowgrp, None):
                 yield tuple(row)
-        # yield the rest
         for lkval, lrowgrp in lgit:
             for row in joinrows(lrowgrp, None):
                 yield tuple(row)
 
-    # make sure any right rows remaining are yielded
+    # Yield any right rows remaining (right outer).
     if rightouter:
         if lkval < rkval:
-            # yield anything that got left hanging
             for row in joinrows(None, rrowgrp):
                 yield tuple(row)
-        # yield the rest
         for rkval, rrowgrp in rgit:
             for row in joinrows(None, rrowgrp):
                 yield tuple(row)
 
+
+# ---------------------------------------------------------------------------
+# Cross join
+# ---------------------------------------------------------------------------
 
 def crossjoin(*tables, **kwargs):
     """
@@ -505,7 +609,7 @@ class CrossJoinView(Table):
     def __init__(self, *sources, **kwargs):
         self.prefix = kwargs.get('prefix', False)
         self.missing = kwargs.get('missing', None)
-        self.sources = [stack(source, missing=self.missing) for source in sources]
+        self.sources = [_square(source, self.missing) for source in sources]
 
     def __iter__(self):
         return itercrossjoin(self.sources, self.prefix)
@@ -513,11 +617,11 @@ class CrossJoinView(Table):
 
 def itercrossjoin(sources, prefix):
 
-    # construct fields
+    # Construct output header.
     outhdr = list()
     for i, s in enumerate(sources):
         if prefix:
-            # use one-based numbering
+            # Use one-based numbering.
             outhdr.extend([text_type(i+1) + '_' + text_type(f) for f in header(s)])
         else:
             outhdr.extend(header(s))
@@ -530,6 +634,10 @@ def itercrossjoin(sources, prefix):
             outrow.extend(row)
         yield tuple(outrow)
 
+
+# ---------------------------------------------------------------------------
+# Anti join
+# ---------------------------------------------------------------------------
 
 def antijoin(left, right, key=None, lkey=None, rkey=None, presorted=False,
              buffersize=None, tempdir=None, cache=True):
@@ -608,24 +716,24 @@ def iterantijoin(left, right, lkey, rkey):
     rhdr = next(rit)
     yield tuple(lhdr)
 
-    # determine indices of the key fields in left and right tables
+    # Resolve key column indices.
     lkind = asindices(lhdr, lkey)
     rkind = asindices(rhdr, rkey)
 
-    # construct functions to extract key values from both tables
+    # Key-value extractors (Comparable for correct None ordering).
     lgetk = comparable_itemgetter(*lkind)
     rgetk = comparable_itemgetter(*rkind)
 
-    # construct group iterators for both tables
+    # Construct group iterators for both tables.
     lgit = itertools.groupby(lit, key=lgetk)
     rgit = itertools.groupby(rit, key=rgetk)
     lrowgrp = []
 
-    # loop until *either* of the iterators is exhausted
+    # Loop until *either* iterator is exhausted.
     lkval, rkval = Comparable(None), Comparable(None)
     try:
 
-        # pick off initial row groups
+        # Pick off initial row groups.
         lkval, lrowgrp = next(lgit)
         rkval, _ = next(rgit)
 
@@ -633,29 +741,31 @@ def iterantijoin(left, right, lkey, rkey):
             if lkval < rkval:
                 for row in lrowgrp:
                     yield tuple(row)
-                # advance left
+                # Advance left.
                 lkval, lrowgrp = next(lgit)
             elif lkval > rkval:
-                # advance right
+                # Advance right.
                 rkval, _ = next(rgit)
             else:
-                # advance both
+                # Advance both (key found in right → exclude from output).
                 lkval, lrowgrp = next(lgit)
                 rkval, _ = next(rgit)
 
     except StopIteration:
         pass
 
-    # any left over?
+    # Yield any left rows remaining.
     if lkval > rkval:
-        # yield anything that got left hanging
         for row in lrowgrp:
             yield tuple(row)
-    # and the rest...
     for lkval, lrowgrp in lgit:
         for row in lrowgrp:
             yield tuple(row)
 
+
+# ---------------------------------------------------------------------------
+# Lookup join
+# ---------------------------------------------------------------------------
 
 def lookupjoin(left, right, key=None, lkey=None, rkey=None, missing=None,
                presorted=False, buffersize=None, tempdir=None, cache=True,
@@ -711,8 +821,9 @@ class LookupJoinView(Table):
     def __init__(self, left, right, lkey, rkey, presorted=False, missing=None,
                  buffersize=None, tempdir=None, cache=True,
                  lprefix=None, rprefix=None):
-        self.left = stack(left, missing=missing)
-        self.right = stack(right, missing=missing)
+        # Square tables so uneven rows don't cause IndexError.
+        self.left = _square(left, missing)
+        self.right = _square(right, missing)
         if not presorted:
             self.left = sort(self.left, lkey, buffersize=buffersize,
                              tempdir=tempdir, cache=cache)
@@ -738,58 +849,46 @@ def iterlookupjoin(left, right, lkey, rkey, missing=None, lprefix=None,
     lhdr = next(lit)
     rhdr = next(rit)
 
-    # determine indices of the key fields in left and right tables
+    # Resolve key column indices.
     lkind = asindices(lhdr, lkey)
     rkind = asindices(rhdr, rkey)
 
-    # construct functions to extract key values from both tables
+    # Key extractors (plain itemgetter – no Comparable needed for dict lookup).
     lgetk = operator.itemgetter(*lkind)
     rgetk = operator.itemgetter(*rkind)
 
-    # determine indices of non-key fields in the right table
-    # (in the output, we only include key fields from the left table - we
-    # don't want to duplicate fields)
-    rvind = [i for i in range(len(rhdr)) if i not in rkind]
-    rgetv = rowgetter(*rvind)
+    # Build output header and right-side non-key value extractor.
+    outhdr, rvind, rgetv = join_output_header(lhdr, rhdr, rkind, lprefix, rprefix)
+    yield outhdr
 
-    # determine the output fields
-    if lprefix is None:
-        outhdr = list(lhdr)
-    else:
-        outhdr = [(text_type(lprefix) + text_type(f)) for f in lhdr]
-    if rprefix is None:
-        outhdr.extend(rgetv(rhdr))
-    else:
-        outhdr.extend([(text_type(rprefix) + text_type(f)) for f in rgetv(rhdr)])
-    yield tuple(outhdr)
+    n_right_vals = len(rvind)
 
-    # define a function to join two groups of rows
+    # -- row-group join logic ------------------------------------------------
+
     def joinrows(_lrowgrp, _rrowgrp):
+        """Yield output rows for one pair of row groups.
+
+        *_rrowgrp* is ``None`` for unmatched left rows (left-outer behaviour).
+        Otherwise the first right row is picked arbitrarily (lookup semantics).
+        """
         if _rrowgrp is None:
             for lrow in _lrowgrp:
-                outrow = list(lrow)  # start with the left row
-                # extend with missing values in place of the right row
-                outrow.extend([missing] * len(rvind))
-                yield tuple(outrow)
+                yield _make_left_only_row(lrow, n_right_vals, missing)
         else:
             rrow = next(iter(_rrowgrp))  # pick first arbitrarily
             for lrow in _lrowgrp:
-                # start with the left row
-                outrow = list(lrow)
-                # extend with non-key values from the right row
-                outrow.extend(rgetv(rrow))
-                yield tuple(outrow)
+                yield _make_merged_row(lrow, rrow, rgetv)
 
-    # construct group iterators for both tables
+    # Construct group iterators for both tables.
     lgit = itertools.groupby(lit, key=lgetk)
     rgit = itertools.groupby(rit, key=rgetk)
     lrowgrp = []
 
-    # loop until *either* of the iterators is exhausted
-    lkval, rkval = None, None  # initialise here to handle empty tables
+    # Loop until *either* iterator is exhausted.
+    lkval, rkval = None, None  # initialise to handle empty tables
     try:
 
-        # pick off initial row groups
+        # Pick off initial row groups.
         lkval, lrowgrp = next(lgit)
         rkval, rrowgrp = next(rgit)
 
@@ -797,31 +896,33 @@ def iterlookupjoin(left, right, lkey, rkey, missing=None, lprefix=None,
             if lkval < rkval:
                 for row in joinrows(lrowgrp, None):
                     yield tuple(row)
-                # advance left
+                # Advance left.
                 lkval, lrowgrp = next(lgit)
             elif lkval > rkval:
-                # advance right
+                # Advance right (no left-outer emission for lookup join).
                 rkval, rrowgrp = next(rgit)
             else:
                 for row in joinrows(lrowgrp, rrowgrp):
                     yield tuple(row)
-                # advance both
+                # Advance both.
                 lkval, lrowgrp = next(lgit)
                 rkval, rrowgrp = next(rgit)
 
     except StopIteration:
         pass
 
-    # make sure any left rows remaining are yielded
+    # Yield any left rows remaining (left-outer behaviour).
     if lkval > rkval:
-        # yield anything that got left hanging
         for row in joinrows(lrowgrp, None):
             yield tuple(row)
-    # yield the rest
     for lkval, lrowgrp in lgit:
         for row in joinrows(lrowgrp, None):
             yield tuple(row)
 
+
+# ---------------------------------------------------------------------------
+# Unjoin
+# ---------------------------------------------------------------------------
 
 def unjoin(table, value, key=None, autoincrement=(1, 1), presorted=False,
            buffersize=None, tempdir=None, cache=True):
@@ -887,25 +988,25 @@ def unjoin(table, value, key=None, autoincrement=(1, 1), presorted=False,
     """
 
     if key is None:
-        # first sort the table by the value field
+        # First sort the table by the value field.
         if presorted:
             tbl_sorted = table
         else:
             tbl_sorted = sort(table, value, buffersize=buffersize,
                               tempdir=tempdir, cache=cache)
-        # on the left, return the original table but with the value field
-        # replaced by an incrementing integer
+        # On the left, return the original table but with the value field
+        # replaced by an incrementing integer.
         left = ConvertToIncrementingCounterView(tbl_sorted, value,
                                                 autoincrement)
-        # on the right, return a new table with distinct values from the
-        # given field
+        # On the right, return a new table with distinct values from the
+        # given field.
         right = EnumerateDistinctView(tbl_sorted, value, autoincrement)
     else:
-        # on the left, return distinct rows from the original table
-        # with the value field cut out
+        # On the left, return distinct rows from the original table
+        # with the value field cut out.
         left = distinct(cutout(table, value))
-        # on the right, return distinct rows from the original table
-        # with all fields but the key and value cut out
+        # On the right, return distinct rows from the original table
+        # with all fields but the key and value cut out.
         right = distinct(cut(table, key, value))
     return left, right
 
