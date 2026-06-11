@@ -1829,8 +1829,17 @@ public class BeaconManager {
         }
     }
 
-    /*
-     * Location permission must be granted in order to run foreground services on Android 14+
+    /**
+     * Verifies that {@link android.Manifest.permission#ACCESS_FINE_LOCATION} has been granted
+     * at runtime, which is required by Android 14 (API 34) to start a foreground service with
+     * {@code foregroundServiceType="location"}.
+     *
+     * <p>Throws {@link SecurityException} when both the device SDK and the app's
+     * {@code targetSdkVersion} are 34 or higher and the permission has not been granted.
+     * See the <em>Permissions &amp; Manifest Configuration for App Developers</em> section
+     * of the project README for the correct runtime permission request order.</p>
+     *
+     * @throws SecurityException if the fine location permission is not granted on Android 14+.
      */
     private void verifyLocationPermissionGrantedForForegroundService() {
         LogManager.d(TAG, "Running SDK 34? %b.  Targeting SDK 34? %b", Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE, mContext.getApplicationInfo().targetSdkVersion >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE);
@@ -1951,12 +1960,12 @@ public class BeaconManager {
 
 
     /**
-     * Configures the library to use a foreground service for bacon scanning.  This allows nearly
+     * Configures the library to use a foreground service for beacon scanning.  This allows nearly
      * constant scanning on most Android versions to get around background limits, and displays an
      * icon to the user to indicate that the app is doing something in the background, even on
-     * Android 8+.  This will disable the user of the JobScheduler on Android 8 to do scans.  Note
+     * Android 8+.  This will disable the use of the JobScheduler on Android 8 to do scans.  Note
      * that this method does not by itself enable constant scanning.  The scan intervals will work
-     * as normal and must be configurd to specific values depending on how often you wish to scan.
+     * as normal and must be configured to specific values depending on how often you wish to scan.
      *
      * @see #setForegroundScanPeriod(long)
      * @see #setForegroundBetweenScanPeriod(long)
@@ -1968,11 +1977,37 @@ public class BeaconManager {
      * If the BeaconService is configured to run in a different process, this call will have no
      * effect.
      *
+     * <h3>Required permissions (important for targetSdk 34+)</h3>
+     * <p>
+     * Before calling this method the host app <b>must</b> have obtained
+     * {@link android.Manifest.permission#ACCESS_FINE_LOCATION} from the user at runtime.
+     * On Android 14 (API 34) and above, when both the device SDK and the app's
+     * {@code targetSdkVersion} are 34 or higher, the library calls
+     * {@link #verifyLocationPermissionGrantedForForegroundService()} during service binding and
+     * throws a {@link SecurityException} if the permission has not been granted.
+     * </p>
+     * <p>
+     * The app manifest must also declare:
+     * <ul>
+     *   <li>{@code android.permission.BLUETOOTH_SCAN} <b>without</b> the
+     *       {@code android:usesPermissionFlags="neverForLocation"} flag &mdash;
+     *       a third-party dependency may inject this flag via manifest merging,
+     *       so always inspect the merged manifest in Android Studio.</li>
+     *   <li>{@code android.permission.FOREGROUND_SERVICE_LOCATION}
+     *       (declared by the library and merged automatically).</li>
+     * </ul>
+     * See the <em>Permissions &amp; Manifest Configuration for App Developers</em>
+     * section of the project README for a complete checklist and code samples.
+     * </p>
+     *
      * @param notification - the notification that will be displayed when beacon scanning is active,
      *                       along with the icon that shows up in the status bar.
      *
      * @throws IllegalStateException if called after consumers are already bound to the scanning
-     * service
+     * service.
+     * @throws SecurityException on Android 14+ (API 34) if
+     *         {@link android.Manifest.permission#ACCESS_FINE_LOCATION} has not been granted at
+     *         runtime when the app's {@code targetSdkVersion >= 34}.
      */
     public void enableForegroundServiceScanning(Notification notification, int notificationId)
             throws IllegalStateException {

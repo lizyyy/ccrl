@@ -7,6 +7,21 @@ import android.os.Build
 import org.altbeacon.beacon.logging.LogManager
 
 
+/**
+ * Inspects the host app's declared permissions and warns about misconfigurations
+ * that would prevent beacon scanning.
+ *
+ * Key checks performed by [hasDeclaredBluetoothScanPermissions]:
+ * - `BLUETOOTH` and `BLUETOOTH_ADMIN` are declared (required for legacy Bluetooth).
+ * - At least one of `ACCESS_FINE_LOCATION` or `ACCESS_COARSE_LOCATION` is declared.
+ * - `BLUETOOTH_SCAN` does **not** carry the `neverForLocation` flag. This flag may be
+ *   injected by a third-party library via manifest merging — always inspect the merged
+ *   manifest in Android Studio. See the project README for override instructions.
+ * - `ACCESS_BACKGROUND_LOCATION` is declared (warns only, does not fail).
+ *
+ * See the *Permissions & Manifest Configuration for App Developers* section of the
+ * project README for the full permission matrix by target SDK.
+ */
 class PermissionsInspector(private val context: Context) {
     fun hasDeclaredBluetoothScanPermissions(): Boolean {
         var ok = true
