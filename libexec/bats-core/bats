@@ -47,6 +47,9 @@ HELP_TEXT_HEADER
                               - uri: file:///tests/a.bats:1
                               - custom: provide your own via defining bats_format_file_line_reference_custom
                                         with parameters <filename> <line>, store via `printf -v "$output"`
+                              - uri_pattern: build a reference from the template in $BATS_LINE_REFERENCE_URI_PATTERN
+                                             using placeholders {path} (relative), {abspath} (absolute) and {line},
+                                             e.g. 'vscode://file/{abspath}:{line}' or 'https://host/blob/main/{path}#L{line}'
   -f, --filter <regex>      Only run tests that match the regular expression
   --negative-filter <regex> Only run tests that do not match the regular expression
   --filter-status <status>  Only run tests with the given status in the last completed (no CTRL+C/SIGINT) run.
@@ -319,8 +322,12 @@ while [[ "$#" -ne 0 ]]; do
   shift
 done
 
-if [[ ! $BATS_LINE_REFERENCE_FORMAT =~ (custom|comma_line|colon|uri) ]]; then
+if [[ ! $BATS_LINE_REFERENCE_FORMAT =~ (custom|comma_line|colon|uri|uri_pattern) ]]; then
   abort "Invalid BATS_LINE_REFERENCE_FORMAT '$BATS_LINE_REFERENCE_FORMAT' (e.g. via --line-reference-format)"
+fi
+
+if [[ $BATS_LINE_REFERENCE_FORMAT == uri_pattern && -z "${BATS_LINE_REFERENCE_URI_PATTERN-}" ]]; then
+  abort "BATS_LINE_REFERENCE_FORMAT=uri_pattern requires setting BATS_LINE_REFERENCE_URI_PATTERN (e.g. 'vscode://file/{abspath}:{line}')"
 fi
 
 if [[ -n "${BATS_RUN_TMPDIR:-}" ]]; then

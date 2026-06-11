@@ -271,6 +271,21 @@ bats_format_file_line_reference_uri() {
   printf -v "$output" "file://%s:%d" "$filename" "$line"
 }
 
+# Render a file/line reference via the user-provided URI template in
+# BATS_LINE_REFERENCE_URI_PATTERN. Supported placeholders:
+#   {path}    - the filename as passed in (relative when available)
+#   {abspath} - the filename resolved to an absolute path
+#   {line}    - the line number
+bats_format_file_line_reference_uri_pattern() {
+  local filename=${1?} line=${2?} abspath result
+  bats_approx_realpath abspath "$filename"
+  result=${BATS_LINE_REFERENCE_URI_PATTERN?}
+  result=${result//\{abspath\}/$abspath}
+  result=${result//\{path\}/$filename}
+  result=${result//\{line\}/$line}
+  printf -v "$output" '%s' "$result"
+}
+
 # execute command with backed up path
 # to prevent path mocks from interfering with our internals
 bats_execute() { # <command...>
