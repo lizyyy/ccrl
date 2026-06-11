@@ -27,20 +27,33 @@ import (
 
 func AppConfigReader(appType string) func() (AppConfig, error) {
 	return func() (AppConfig, error) {
-		c, err := NewAppConfig()
+		c, fromFile, err := newAppConfig()
+		if err != nil {
+			return AppConfig{}, err
+		}
 		c.AppType = appType
-		return c, err
+		if err := ValidateConfig(&c, fromFile); err != nil {
+			return AppConfig{}, err
+		}
+		return c, nil
 	}
 }
 
+// NewAppConfig loads config from --config file or environment variables.
 func NewAppConfig() (AppConfig, error) {
+	cfg, _, err := newAppConfig()
+	return cfg, err
+}
+
+func newAppConfig() (AppConfig, bool, error) {
 	cli := pflag.NewFlagSet(os.Args[0], pflag.ContinueOnError)
 	var config = cli.String("config", "", "config file location, optional")
 	_ = cli.Parse(os.Args[1:])
 
+	fromFile := *config != ""
 	var cfg AppConfig
 	var err error
-	if *config != "" {
+	if fromFile {
 		logger.Info("reading app config file", zap.Stringp("config", config))
 		err = errgo.Wrap(cleanenv.ReadConfig(*config, &cfg), "ReadConfig")
 	} else {
@@ -48,8 +61,8 @@ func NewAppConfig() (AppConfig, error) {
 	}
 
 	if err != nil {
-		return AppConfig{}, err
+		return AppConfig{}, false, err
 	}
 
-	return cfg, nil
+	return cfg, fromFile, nil
 }
