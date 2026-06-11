@@ -510,9 +510,28 @@ follows.
 
 ``serverurl``
 
-  The URL that should be used to access the supervisord server,
-  e.g. ``http://localhost:9001``.  For UNIX domain sockets, use
-  ``unix:///absolute/path/to/file.sock``.
+  The URL that should be used to access the supervisord server.
+  This value **must match** one of the server sections configured in
+  the same (or supervisord's) configuration file:
+
+  - For a UNIX domain socket, use ``unix://<path>`` where ``<path>``
+    is the same absolute path given as the ``file`` option in the
+    ``[unix_http_server]`` section (e.g.
+    ``unix:///var/run/supervisor.sock``).
+
+  - For a TCP socket, use ``http://<host>:<port>`` where ``<host>``
+    and ``<port>`` match the ``port`` option in the
+    ``[inet_http_server]`` section (e.g.
+    ``http://127.0.0.1:9001``).
+
+  If the ``serverurl`` does not point to an address where
+  :program:`supervisord` is actually listening, :program:`supervisorctl`
+  will report either ``refused connection`` (TCP port or UNIX socket
+  exists but nothing is listening) or ``no such file`` (UNIX socket
+  path does not exist).
+
+  This value can be overridden at runtime by :program:`supervisorctl`'s
+  ``-s`` / ``--serverurl`` command-line option.
 
   *Default*: ``http://localhost:9001``
 

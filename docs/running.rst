@@ -208,7 +208,11 @@ for authentication credentials.
 
 -s, --serverurl URL
 
-   URL on which supervisord server is listening (default "http://localhost:9001").
+   URL on which supervisord server is listening
+   (default "http://localhost:9001").  Use ``http://host:port`` for a TCP
+   socket or ``unix:///path/to/sock`` for a UNIX domain socket.  When
+   given on the command line, this value **overrides** the ``serverurl``
+   set in the ``[supervisorctl]`` section of the configuration file.
 
 -u, --username
 
@@ -228,6 +232,105 @@ Actions are commands like "tail" or "stop".  If -i is specified or no action is
 specified on the command line, a "shell" interpreting actions typed
 interactively is started.  Use the action "help" to find out about available
 actions.
+
+
+.. _supervisorctl_connection:
+
+How :program:`supervisorctl` Connects to :program:`supervisord`
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:program:`supervisorctl` communicates with :program:`supervisord`
+via XML-RPC over either a UNIX domain socket or a TCP socket.  The
+``serverurl`` it connects to is determined by the following priority
+(highest first):
+
+1. The ``-s`` / ``--serverurl`` command-line option.
+
+2. The ``serverurl`` value in the ``[supervisorctl]`` section of the
+   configuration file.
+
+3. The default: ``http://localhost:9001``.
+
+The ``serverurl`` must point to a server that :program:`supervisord`
+is actually running.  In practice this means it must match one of the
+server sections in :program:`supervisord`'s configuration:
+
+**UNIX domain socket** (``unix://``)
+
+  The path after ``unix://`` must be the same absolute path configured
+  as the ``file`` option in the ``[unix_http_server]`` section.  For
+  example, if supervisord is configured with:
+
+  .. code-block:: ini
+
+     [unix_http_server]
+     file = /var/run/supervisor.sock
+
+  then :program:`supervisorctl` should use:
+
+  .. code-block:: ini
+
+     [supervisorctl]
+     serverurl = unix:///var/run/supervisor.sock
+
+  or on the command line: ``supervisorctl -s unix:///var/run/supervisor.sock``.
+
+**TCP (inet) socket** (``http://``)
+
+  The host and port must match the ``port`` option in the
+  ``[inet_http_server]`` section.  For example, if supervisord is
+  configured with:
+
+  .. code-block:: ini
+
+     [inet_http_server]
+     port = 127.0.0.1:9001
+
+  then :program:`supervisorctl` should use:
+
+  .. code-block:: ini
+
+     [supervisorctl]
+     serverurl = http://127.0.0.1:9001
+
+  or on the command line: ``supervisorctl -s http://127.0.0.1:9001``.
+
+.. note::
+
+   If both ``[unix_http_server]`` and ``[inet_http_server]`` are
+   configured, make sure the ``serverurl`` in ``[supervisorctl]``
+   points to the one you intend.  If authentication (``username`` /
+   ``password``) is configured on the server section, the same
+   credentials must be provided in the ``[supervisorctl]`` section
+   or via ``-u`` / ``-p`` on the command line.
+
+Troubleshooting Connection Errors
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``<serverurl> refused connection``
+
+  :program:`supervisorctl` was able to reach the address but nothing
+  accepted the connection (exit code 4).  Typical causes:
+
+  - :program:`supervisord` is not running.  Start it first.
+  - :program:`supervisord` is running but not listening on the
+    address in ``serverurl``.  Verify that the ``[unix_http_server]``
+    or ``[inet_http_server]`` section is present and that its
+    ``file`` or ``port`` value matches the ``serverurl``.
+  - A firewall is rejecting the connection (TCP only).
+
+``<serverurl> no such file``
+
+  The UNIX domain socket path in ``serverurl`` does not exist on disk
+  (exit code 7).  Typical causes:
+
+  - :program:`supervisord` has never started, or has been stopped and
+    the socket file was removed.
+  - The socket path in ``serverurl`` does not match the ``file``
+    option in ``[unix_http_server]``.  Verify both paths are
+    identical (absolute paths recommended).
+  - The directory containing the socket file has been cleaned
+    (e.g. ``/tmp`` on some systems).  Use a more persistent path.
 
 
 :command:`supervisorctl` Actions
