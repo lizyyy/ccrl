@@ -1195,16 +1195,38 @@ configuration.
 
 ``files``
 
-  A space-separated sequence of file globs.  Each file glob may be
-  absolute or relative.  If the file glob is relative, it is
-  considered relative to the location of the configuration file which
-  includes it.  A "glob" is a file pattern which matches a specified
-  pattern according to the rules used by the Unix shell. No tilde
-  expansion is done, but ``*``, ``?``, and character ranges expressed
-  with ``[]`` will be correctly matched.  The string expression is
-  evaluated against a dictionary that includes ``host_node_name``
-  and ``here`` (the directory of the supervisord config file).  Recursive
-  includes from included files are not supported.
+  A whitespace-separated sequence of file globs.  Globs may be
+  separated by spaces or newlines, so you can list one pattern per
+  line for readability.
+
+  Each file glob may be absolute or relative.  If a glob is relative,
+  it is resolved against the directory of the configuration file that
+  contains the ``[include]`` section.  For example, if
+  :file:`/etc/supervisord.conf` specifies ``files = conf.d/*.conf``,
+  Supervisor will look for :file:`/etc/conf.d/*.conf`.  Absolute globs
+  (starting with ``/``) are used as-is.
+
+  A "glob" is a file pattern that matches according to the rules used
+  by the Unix shell.  No tilde expansion is done, but ``*``, ``?``,
+  and character ranges expressed with ``[]`` will be correctly matched.
+  When a glob matches multiple files, they are read in sorted
+  (lexicographic) order.
+
+  If a glob pattern does not match any files, a warning is logged but
+  processing continues normally — it is not treated as an error.
+
+  The string expression is evaluated against a dictionary that includes
+  ``host_node_name`` and ``here`` (the directory of the supervisord
+  config file).  Note that ``%(here)s`` inside an included file expands
+  to the directory of *that included file*, not the directory of the
+  main configuration file.
+
+  .. note::
+
+     Included files **cannot** include other files themselves.  The
+     ``[include]`` section is only processed in the top-level
+     configuration file; any ``[include]`` section in an included file
+     is silently ignored.
 
   *Default*: No default (required)
 
@@ -1212,7 +1234,11 @@ configuration.
 
   *Introduced*: 3.0
 
-  *Changed*: 3.3.0.  Added support for the ``host_node_name`` expansion.
+  *Changed*: 3.2.0.  Included files are now read in sorted order.
+
+  *Changed*: 3.3.0.  Added support for the ``host_node_name``
+  expansion.  ``%(here)s`` in included files now expands to the
+  directory of the included file (not the main config file).
 
 ``[include]`` Section Example
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1221,6 +1247,15 @@ configuration.
 
    [include]
    files = /an/absolute/filename.conf /an/absolute/*.conf foo.conf config??.conf
+
+You may also split globs across multiple lines for clarity:
+
+.. code-block:: ini
+
+   [include]
+   files = /etc/supervisor/conf.d/*.conf
+           /etc/supervisor/conf.d/*.ini
+           relative/path/*.conf
 
 ``[group:x]`` Section Settings
 ------------------------------
