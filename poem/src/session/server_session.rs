@@ -62,11 +62,15 @@ where
     async fn call(&self, mut req: Request) -> Result<Self::Output> {
         let cookie_jar = req.cookie().clone();
         let mut session_id = self.config.get_cookie_value(&cookie_jar);
+        // Track whether the cookie held a stale session id (present in the
+        // cookie but no longer in storage) so we can clear it on the way out.
+        let mut stale_cookie = false;
         let session = match &session_id {
             Some(id) => match self.storage.load_session(id).await? {
                 Some(entries) => Session::new(entries),
                 None => {
                     session_id = None;
+                    stale_cookie = true;
                     Session::default()
                 }
             },
@@ -105,10 +109,14 @@ where
             SessionStatus::Purged => {
                 if let Some(session_id) = session_id {
                     self.storage.remove_session(&session_id).await?;
+                }
+                self.config.remove_cookie(&cookie_jar);
+            }
+            SessionStatus::Unchanged => {
+                if stale_cookie {
                     self.config.remove_cookie(&cookie_jar);
                 }
             }
-            SessionStatus::Unchanged => {}
         };
 
         Ok(resp)

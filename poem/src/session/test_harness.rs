@@ -13,6 +13,12 @@ pub(crate) struct TestClient {
 }
 
 impl TestClient {
+    /// Manually inject a raw cookie name/value pair (e.g. to simulate a
+    /// corrupted cookie written by an older version).
+    pub(crate) fn set_cookie(&mut self, name: &str, value: &str) {
+        self.cookies.insert(name.to_string(), value.to_string());
+    }
+
     pub(crate) async fn call(&mut self, ep: impl Endpoint, action: i32) {
         let mut req = Request::builder()
             .uri(format!("/{action}").parse().unwrap())

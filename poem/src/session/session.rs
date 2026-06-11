@@ -145,6 +145,14 @@ impl Session {
         let inner = self.inner.read();
         inner.status
     }
+
+    /// Override the session status. Intended for internal use by session
+    /// middleware (e.g. to force a write-back when a corrupted cookie is
+    /// detected).
+    pub(crate) fn set_status(&self, status: SessionStatus) {
+        let mut inner = self.inner.write();
+        inner.status = status;
+    }
 }
 
 impl<'a> FromRequest<'a> for &'a Session {

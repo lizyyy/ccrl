@@ -145,6 +145,12 @@ impl CookieConfig {
         self.max_age
     }
 
+    /// Returns the cookie name.
+    #[inline]
+    pub(crate) fn cookie_name(&self) -> &str {
+        &self.name
+    }
+
     /// Set the cookie value to `CookieJar`.
     pub fn set_cookie_value(&self, cookie_jar: &CookieJar, value: &str) {
         let mut cookie = Cookie::new_with_str(&self.name, value);
