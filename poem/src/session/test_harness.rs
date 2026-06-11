@@ -13,6 +13,11 @@ pub(crate) struct TestClient {
 }
 
 impl TestClient {
+    /// Seed a raw cookie value as if it were already stored in the browser.
+    pub(crate) fn set_raw_cookie(&mut self, name: &str, value: &str) {
+        self.cookies.insert(name.to_string(), value.to_string());
+    }
+
     pub(crate) async fn call(&mut self, ep: impl Endpoint, action: i32) {
         let mut req = Request::builder()
             .uri(format!("/{action}").parse().unwrap())
