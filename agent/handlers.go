@@ -169,7 +169,9 @@ func (h *GetSmartDataHandler) Handle(hctx *HandlerContext) error {
 		// return empty map to indicate no data
 		return hctx.SendResponse(map[string]smart.SmartData{}, hctx.RequestID)
 	}
-	if err := hctx.Agent.smartManager.Refresh(false); err != nil {
+	var req common.SmartDataRequest
+	_ = cbor.Unmarshal(hctx.Request.Data, &req)
+	if err := hctx.Agent.smartManager.Refresh(req.ForceScan); err != nil {
 		slog.Debug("smart refresh failed", "err", err)
 	}
 	data := hctx.Agent.smartManager.GetCurrentData()

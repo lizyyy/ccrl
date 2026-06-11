@@ -1277,3 +1277,31 @@ func TestLookupDarwinNvmeCapacityProviderError(t *testing.T) {
 	// Cache should be initialized even on error so we don't retry (Once already fired)
 	assert.NotNil(t, sm.darwinNvmeCapacity)
 }
+
+func TestRefreshForceScanBypassesCooldown(t *testing.T) {
+	// Start with a single configured device.
+	t.Setenv("SMART_DEVICES", "/dev/sda:sat")
+
+	sm := &SmartManager{
+		SmartDataMap: make(map[string]*smart.SmartData),
+	}
+
+	// Initial forced refresh discovers the device.
+	// CollectSmart will fail (no smartctl binary) but ScanDevices should succeed.
+	_ = sm.Refresh(true)
+	require.Len(t, sm.SmartDevices, 1)
+	assert.Equal(t, "/dev/sda", sm.SmartDevices[0].Name)
+
+	// Add a second device to the environment.
+	t.Setenv("SMART_DEVICES", "/dev/sda:sat, /dev/nvme0:nvme")
+
+	// Non-forced refresh should be a no-op because we are within the
+	// 30-minute scan cooldown — the new device must NOT appear yet.
+	_ = sm.Refresh(false)
+	require.Len(t, sm.SmartDevices, 1, "non-forced refresh must not rescan within cooldown")
+
+	// Forced refresh must bypass the cooldown and discover the new device.
+	_ = sm.Refresh(true)
+	require.Len(t, sm.SmartDevices, 2, "forced refresh must bypass cooldown and discover new device")
+	assert.Equal(t, "/dev/nvme0", sm.SmartDevices[1].Name)
+}

@@ -162,7 +162,7 @@ func (sys *System) update() error {
 			sys.manager.hub.Logger().Info("SMART fetch", "system", sys.Id, "interval", sys.smartInterval.String())
 			go func() {
 				defer sys.smartFetching.Store(false)
-				_ = sys.FetchAndSaveSmartDevices()
+				_ = sys.FetchAndSaveSmartDevices(false)
 			}()
 		}
 	}
@@ -532,11 +532,11 @@ func (sys *System) FetchSystemdInfoFromAgent(serviceName string) (systemd.Servic
 }
 
 // FetchSmartDataFromAgent fetches SMART data from the agent
-func (sys *System) FetchSmartDataFromAgent() (map[string]smart.SmartData, error) {
+func (sys *System) FetchSmartDataFromAgent(forceScan bool) (map[string]smart.SmartData, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	var result map[string]smart.SmartData
-	err := sys.request(ctx, common.GetSmartData, nil, &result)
+	err := sys.request(ctx, common.GetSmartData, common.SmartDataRequest{ForceScan: forceScan}, &result)
 	return result, err
 }
 
