@@ -283,7 +283,26 @@ wrap = TableWrapper
 
 
 def asindices(hdr, spec):
-    """Convert the given field `spec` into a list of field indices."""
+    """Convert the given field `spec` into a list of field indices.
+
+    Resolution rules (applied per element when `spec` is a list/tuple):
+
+    1. If `s` is an ``int`` and ``s < len(hdr)``, it is treated as a
+       positional index.  Integer specs always take priority over name
+       matching, so a header like ``['0', '1']`` with spec ``0`` resolves
+       to index ``0`` (positional), **not** by field name.
+    2. Otherwise `s` (coerced to ``str``) is looked up in the header by
+       name.  After a match the slot is marked consumed so that duplicate
+       field names can be selected individually (e.g.
+       ``asindices(['a', 'a'], ('a', 'a'))`` returns ``[0, 1]``).
+    3. If neither rule matches, :exc:`~petl.errors.FieldSelectionError`
+       is raised.
+
+    Note: :class:`Record` uses a *different* dispatch strategy -- integers
+    are always positional and strings are always looked up by name, with
+    no integer-priority fallback.  See the :class:`Record` docstring for
+    details.
+    """
 
     flds = list(map(text_type, hdr))
     indices = list()
@@ -303,13 +322,24 @@ def asindices(hdr, spec):
     return indices
 
 
-def rowitemgetter(hdr, spec):
-    indices = asindices(hdr, spec)
-    getter = comparable_itemgetter(*indices)
-    return getter
-
-
 def rowgetter(*indices):
+    """Return a callable that extracts a tuple of values from a row by
+    pre-computed positional indices.
+
+    Differs from :func:`operator.itemgetter` in one important way: when
+    called with a single index the returned callable still produces a
+    **singleton tuple** (``(row[i],)``) rather than the bare value.  This
+    makes the return shape uniform regardless of the number of indices.
+
+    Typical usage pairs with :func:`asindices`::
+
+        indices = asindices(hdr, spec)
+        getter = rowgetter(*indices)
+
+    Callers that need a bare value for a single field (e.g. sort-key
+    extraction) use :func:`operator.itemgetter` or
+    :func:`~petl.comparison.comparable_itemgetter` directly instead.
+    """
     if len(indices) == 0:
         return lambda row: tuple()
     elif len(indices) == 1:
@@ -556,6 +586,32 @@ def asnamedtuple(nt, row, missing=None):
 
 
 class Record(tuple):
+    """A row wrapper providing field-name access by index, attribute, and
+    dict-style lookup.
+
+    Field resolution in ``__getitem__`` uses **strict type dispatch**:
+
+    * ``int`` key  -> always treated as a positional index.
+    * ``str`` key  -> always looked up by name in ``self.flds``.
+    * anything else -> ``KeyError``.
+
+    This differs from :func:`asindices`, where an ``int`` that is in range
+    takes priority over a name match.  The difference matters when header
+    values are integer-like (e.g. ``hdr = [0, 1, 2]``): ``asindices``
+    would interpret spec ``0`` as positional index 0, while
+    ``Record.__getitem__(0)`` also uses positional index 0 -- but for
+    ``str`` keys, ``Record`` never performs the integer-priority fallback
+    that ``asindices`` does.
+
+    Short-row handling: if the resolved index exceeds the row length,
+    ``self.missing`` is returned instead of raising ``IndexError``.
+
+    Access modes:
+
+    * ``rec['field']`` -- :meth:`__getitem__` (``KeyError`` on miss)
+    * ``rec.field``    -- :meth:`__getattr__` (``AttributeError`` on miss)
+    * ``rec.get('field', default)`` -- :meth:`get` (returns *default*)
+    """
 
     def __new__(cls, row, flds, missing=None):
         t = super(Record, cls).__new__(cls, row)

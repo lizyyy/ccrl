@@ -6,7 +6,7 @@ from petl.errors import FieldSelectionError
 from petl.test.helpers import ieq, eq_
 from petl.compat import PY3, next
 from petl.util.base import header, fieldnames, data, dicts, records, \
-    namedtuples, itervalues, values, rowgroupby, expr
+    namedtuples, itervalues, values, rowgroupby, expr, asindices
 
 
 def test_header():
@@ -385,3 +385,68 @@ def test_expr_nok_untrusted():
         with pytest.raises(KeyError) as exc_info:
             fu({'foo': 3, 'bar': 2})
             assert exc_info is not None
+
+
+class TestAsindices:
+
+    def test_single_field_name(self):
+        hdr = ['foo', 'bar', 'baz']
+        assert asindices(hdr, 'foo') == [0]
+        assert asindices(hdr, 'baz') == [2]
+
+    def test_single_field_index(self):
+        hdr = ['foo', 'bar', 'baz']
+        assert asindices(hdr, 0) == [0]
+        assert asindices(hdr, 2) == [2]
+
+    def test_multiple_field_names(self):
+        hdr = ['foo', 'bar', 'baz']
+        assert asindices(hdr, ('foo', 'baz')) == [0, 2]
+
+    def test_multiple_field_indices(self):
+        hdr = ['foo', 'bar', 'baz']
+        assert asindices(hdr, (0, 2)) == [0, 2]
+
+    def test_mixed_name_and_index(self):
+        hdr = ['foo', 'bar', 'baz']
+        assert asindices(hdr, ('bar', 0)) == [1, 0]
+
+    def test_integer_priority_over_name(self):
+        """When spec is an int in range, it is always treated as a
+        positional index, even if the header contains integer-like names."""
+        hdr = ['0', '1', '2']
+        # spec 0 is an int, 0 < len(hdr)=3, so treated as index 0
+        assert asindices(hdr, 0) == [0]
+        assert asindices(hdr, 1) == [1]
+
+    def test_duplicate_field_name_consumed(self):
+        """Each name match is consumed, allowing duplicate field names
+        to be selected individually."""
+        hdr = ['foo', 'foo', 'bar']
+        assert asindices(hdr, ('foo', 'foo')) == [0, 1]
+
+    def test_list_spec(self):
+        hdr = ['foo', 'bar', 'baz']
+        assert asindices(hdr, ['foo', 2]) == [0, 2]
+
+    def test_invalid_field_name(self):
+        hdr = ['foo', 'bar']
+        with pytest.raises(FieldSelectionError):
+            asindices(hdr, 'quux')
+
+    def test_index_out_of_range(self):
+        """An int >= len(hdr) falls through to name lookup, which also
+        fails since int 5 is not in the string header."""
+        hdr = ['foo', 'bar']
+        with pytest.raises(FieldSelectionError):
+            asindices(hdr, 5)
+
+    def test_empty_header(self):
+        with pytest.raises(FieldSelectionError):
+            asindices([], 'foo')
+
+    def test_empty_header_index(self):
+        """Any int spec on empty header raises FieldSelectionError
+        because s < len(hdr) is False for all s >= 0."""
+        with pytest.raises(FieldSelectionError):
+            asindices([], 0)
