@@ -9,6 +9,18 @@ from petl.util.base import Table, asindices, itervalues
 from petl.transform.sorts import sort
 
 
+def _make_getkey(hdr, key):
+    """Build a key-extraction function from a field selection.
+
+    When *key* is ``None`` the whole row is used as the key (all columns).
+    """
+    if key is None:
+        indices = range(len(hdr))
+    else:
+        indices = asindices(hdr, key)
+    return operator.itemgetter(*indices)
+
+
 def duplicates(table, key=None, presorted=False, buffersize=None, tempdir=None, 
                cache=True):
     """
@@ -97,20 +109,14 @@ def iterduplicates(source, key):
         hdr = []
     yield tuple(hdr)
 
-    # convert field selection into field indices
-    if key is None:
-        indices = range(len(hdr))
-    else:
-        indices = asindices(hdr, key)
-        
-    # now use field indices to construct a _getkey function
+    # build key-extraction function from field selection
     # N.B., this may raise an exception on short rows, depending on
     # the field selection
-    getkey = operator.itemgetter(*indices)
-    
+    getkey = _make_getkey(hdr, key)
+
     previous = None
     previous_yielded = False
-    
+
     for row in it:
         if previous is None:
             previous = row
@@ -200,16 +206,10 @@ def iterunique(source, key):
         return
     yield tuple(hdr)
 
-    # convert field selection into field indices
-    if key is None:
-        indices = range(len(hdr))
-    else:
-        indices = asindices(hdr, key)
-        
-    # now use field indices to construct a _getkey function
+    # build key-extraction function from field selection
     # N.B., this may raise an exception on short rows, depending on
     # the field selection
-    getkey = operator.itemgetter(*indices)
+    getkey = _make_getkey(hdr, key)
 
     try:
         prev = next(it)
@@ -341,17 +341,14 @@ def iterconflicts(source, key, missing, exclude, include):
     flds = list(map(text_type, hdr))
     yield tuple(hdr)
 
-    # convert field selection into field indices
-    indices = asindices(hdr, key)
-                    
-    # now use field indices to construct a _getkey function
+    # build key-extraction function from field selection
     # N.B., this may raise an exception on short rows, depending on
     # the field selection
-    getkey = operator.itemgetter(*indices)
-    
+    getkey = _make_getkey(hdr, key)
+
     previous = None
     previous_yielded = False
-    
+
     for row in it:
         if previous is None:
             previous = row
@@ -423,16 +420,10 @@ class DistinctView(Table):
         except StopIteration:
             return
 
-        # convert field selection into field indices
-        if self.key is None:
-            indices = range(len(hdr))
-        else:
-            indices = asindices(hdr, self.key)
-
-        # now use field indices to construct a _getkey function
+        # build key-extraction function from field selection
         # N.B., this may raise an exception on short rows, depending on
         # the field selection
-        getkey = operator.itemgetter(*indices)
+        getkey = _make_getkey(hdr, self.key)
 
         INIT = object()
         if self.count:
