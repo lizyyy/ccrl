@@ -208,6 +208,29 @@ using `--keep` with the `rbenv install` command. You should specify the
 location of the source code with the `RUBY_BUILD_BUILD_PATH` environment
 variable when using `--keep` with `ruby-build`.
 
+## Troubleshooting
+
+### Reading build output
+
+During a build, ruby-build logs each command it runs with a `->` prefix, for example:
+
+```
+-> ./configure "--prefix=$TMPDIR/ruby-3.4.9" '--with-openssl-dir=/opt/homebrew'
+-> make install
+```
+
+This output is produced by the internal `print_command` function, which applies a few transformations to make the logged commands shorter and more readable:
+
+- **Path shortening.** If your `$TMPDIR` is set to something like `/var/folders/…/T`, ruby-build replaces that literal path in the output with `$TMPDIR/` so the line is easier to scan. The same applies to `$HOME`. This substitution is purely cosmetic—the actual command still uses the full path.
+- **Quoting.** Arguments are quoted according to shell rules:
+  - Arguments containing a `$` (including the substituted `$TMPDIR` or `$HOME`) are wrapped in **double quotes**: `"--prefix=$TMPDIR/ruby-3.4.9"`.
+  - Arguments containing spaces (but no `$` or single quotes) are wrapped in **single quotes**: `'--with-openssl-dir=/opt/homebrew'`.
+  - All other arguments are printed unquoted: `./configure`.
+
+If `$TMPDIR` or `$HOME` is unset or set to a very short value (one character or less, such as `/`), ruby-build skips the substitution to avoid producing confusing output.
+
+In short, the command displayed after `->` is the command that was executed, with long paths abbreviated for readability. You can copy it and paste it into a shell to reproduce the step—just remember to substitute the abbreviated variables back to their real values.
+
 ## Getting Help
 
 Please see the [ruby-build wiki][wiki] for solutions to common problems.
