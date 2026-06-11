@@ -22,6 +22,7 @@ import (
 	"github.com/trim21/errgo"
 
 	"github.com/bangumi/server/domain/gerr"
+	"github.com/bangumi/server/internal/model"
 	"github.com/bangumi/server/web/req"
 	"github.com/bangumi/server/web/res"
 )
@@ -90,4 +91,33 @@ func (h Handler) RemoveIndexSubject(c *echo.Context) error {
 		return errgo.Wrap(err, "failed to delete subject from index")
 	}
 	return nil
+}
+
+func (h Handler) ReorderIndexSubjects(c *echo.Context) error {
+	var reqData req.IndexSubjectBatchReorder
+	if err := c.Echo().JSONSerializer.Deserialize(c, &reqData); err != nil {
+		return res.JSONError(c, err)
+	}
+	if err := reqData.Validate(); err != nil {
+		return err
+	}
+	indexID, err := req.ParseID(c.Param("id"))
+	if err != nil {
+		return err
+	}
+	index, err := h.ensureIndexPermission(c, indexID)
+	if err != nil {
+		return err
+	}
+	reorders := make(map[model.SubjectID]uint32, len(reqData.Subjects))
+	for _, item := range reqData.Subjects {
+		reorders[item.SubjectID] = item.SortKey
+	}
+	if err = h.i.ReorderIndexSubjects(c.Request().Context(), index.ID, reorders); err != nil {
+		if errors.Is(err, gerr.ErrSubjectNotFound) {
+			return res.NotFound("subject not found in this index")
+		}
+		return errgo.Wrap(err, "failed to batch reorder index subjects")
+	}
+	return c.NoContent(http.StatusNoContent)
 }

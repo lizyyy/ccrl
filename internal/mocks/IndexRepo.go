@@ -443,6 +443,69 @@ func (_c *IndexRepo_DeleteIndexSubject_Call) RunAndReturn(run func(ctx context.C
 	return _c
 }
 
+// ReorderIndexSubjects provides a mock function for the type IndexRepo
+func (_mock *IndexRepo) ReorderIndexSubjects(ctx context.Context, id model.IndexID, reorders map[model.SubjectID]uint32) error {
+	ret := _mock.Called(ctx, id, reorders)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReorderIndexSubjects")
+	}
+
+	var r0 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, model.IndexID, map[model.SubjectID]uint32) error); ok {
+		r0 = returnFunc(ctx, id, reorders)
+	} else {
+		r0 = ret.Error(0)
+	}
+	return r0
+}
+
+// IndexRepo_ReorderIndexSubjects_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReorderIndexSubjects'
+type IndexRepo_ReorderIndexSubjects_Call struct {
+	*mock.Call
+}
+
+// ReorderIndexSubjects is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id model.IndexID
+//   - reorders map[model.SubjectID]uint32
+func (_e *IndexRepo_Expecter) ReorderIndexSubjects(ctx interface{}, id interface{}, reorders interface{}) *IndexRepo_ReorderIndexSubjects_Call {
+	return &IndexRepo_ReorderIndexSubjects_Call{Call: _e.mock.On("ReorderIndexSubjects", ctx, id, reorders)}
+}
+
+func (_c *IndexRepo_ReorderIndexSubjects_Call) Run(run func(ctx context.Context, id model.IndexID, reorders map[model.SubjectID]uint32)) *IndexRepo_ReorderIndexSubjects_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 model.IndexID
+		if args[1] != nil {
+			arg1 = args[1].(model.IndexID)
+		}
+		var arg2 map[model.SubjectID]uint32
+		if args[2] != nil {
+			arg2 = args[2].(map[model.SubjectID]uint32)
+		}
+		run(
+			arg0,
+			arg1,
+			arg2,
+		)
+	})
+	return _c
+}
+
+func (_c *IndexRepo_ReorderIndexSubjects_Call) Return(err error) *IndexRepo_ReorderIndexSubjects_Call {
+	_c.Call.Return(err)
+	return _c
+}
+
+func (_c *IndexRepo_ReorderIndexSubjects_Call) RunAndReturn(run func(ctx context.Context, id model.IndexID, reorders map[model.SubjectID]uint32) error) *IndexRepo_ReorderIndexSubjects_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // Get provides a mock function for the type IndexRepo
 func (_mock *IndexRepo) Get(ctx context.Context, id model.IndexID) (model.Index, error) {
 	ret := _mock.Called(ctx, id)

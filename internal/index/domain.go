@@ -46,6 +46,9 @@ type SubjectRepo interface {
 	DeleteIndexSubject(
 		ctx context.Context, id model.IndexID, subjectID model.SubjectID,
 	) error
+	ReorderIndexSubjects(
+		ctx context.Context, id model.IndexID, reorders map[model.SubjectID]uint32,
+	) error
 }
 
 type CollectRepo interface {

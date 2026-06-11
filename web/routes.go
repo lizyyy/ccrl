@@ -107,6 +107,7 @@ func AddRouters(
 		// indices subjects
 		v0.POST("/indices/:id/subjects", i.AddIndexSubject, req.JSON, mw.NeedLogin)
 		v0.PUT("/indices/:id/subjects/:subject_id", i.UpdateIndexSubject, req.JSON, mw.NeedLogin)
+		v0.PATCH("/indices/:id/subjects", i.ReorderIndexSubjects, req.JSON, mw.NeedLogin)
 		v0.DELETE("/indices/:id/subjects/:subject_id", i.RemoveIndexSubject, mw.NeedLogin)
 		// collect
 		v0.POST("/indices/:id/collect", i.CollectIndex, mw.NeedLogin)

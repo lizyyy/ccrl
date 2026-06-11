@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/trim21/htest"
 
+	"github.com/bangumi/server/domain/gerr"
 	"github.com/bangumi/server/internal/auth"
 	"github.com/bangumi/server/internal/index"
 	"github.com/bangumi/server/internal/mocks"
@@ -251,4 +252,143 @@ func TestHandler_Update_Index_Invalid_Comment(t *testing.T) {
 		Put("/v0/indices/7/subjects/5")
 
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+}
+
+func TestHandler_Reorder_Index_Subjects(t *testing.T) {
+	t.Parallel()
+
+	mockAuth := mocks.NewAuthRepo(t)
+	mockAuth.EXPECT().GetByToken(mock.Anything, mock.Anything).
+		Return(auth.UserInfo{ID: 6}, nil)
+	mockAuth.EXPECT().GetPermission(mock.Anything, mock.Anything).
+		Return(auth.Permission{}, nil)
+
+	mockIndex := mocks.NewIndexRepo(t)
+	mockIndex.EXPECT().Get(mock.Anything, uint32(7)).Return(model.Index{
+		CreatorID: 6,
+		ID:        7,
+	}, nil)
+	mockIndex.EXPECT().
+		ReorderIndexSubjects(mock.Anything, model.IndexID(7), map[model.SubjectID]uint32{5: 10, 8: 20}).
+		Return(nil)
+
+	app := test.GetWebApp(t, test.Mock{IndexRepo: mockIndex, AuthRepo: mockAuth})
+
+	resp := htest.New(t, app).
+		Header(echo.HeaderAuthorization, "Bearer token").
+		BodyJSON(map[string]any{
+			"subjects": []map[string]any{
+				{"subject_id": 5, "sort": 10},
+				{"subject_id": 8, "sort": 20},
+			},
+		}).
+		Patch("/v0/indices/7/subjects")
+
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+}
+
+func TestHandler_Reorder_Index_Subjects_NoPermission(t *testing.T) {
+	t.Parallel()
+
+	mockAuth := mocks.NewAuthRepo(t)
+	mockAuth.EXPECT().GetByToken(mock.Anything, mock.Anything).
+		Return(auth.UserInfo{ID: 6}, nil)
+	mockAuth.EXPECT().GetPermission(mock.Anything, mock.Anything).
+		Return(auth.Permission{}, nil)
+
+	mockIndex := mocks.NewIndexRepo(t)
+	mockIndex.EXPECT().Get(mock.Anything, uint32(7)).Return(model.Index{
+		CreatorID: 1,
+		ID:        7,
+	}, nil)
+
+	app := test.GetWebApp(t, test.Mock{IndexRepo: mockIndex, AuthRepo: mockAuth})
+
+	resp := htest.New(t, app).
+		Header(echo.HeaderAuthorization, "Bearer token").
+		BodyJSON(map[string]any{
+			"subjects": []map[string]any{
+				{"subject_id": 5, "sort": 10},
+			},
+		}).
+		Patch("/v0/indices/7/subjects")
+
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+}
+
+func TestHandler_Reorder_Index_Subjects_EmptyBody(t *testing.T) {
+	t.Parallel()
+
+	mockAuth := mocks.NewAuthRepo(t)
+	mockAuth.EXPECT().GetByToken(mock.Anything, mock.Anything).
+		Return(auth.UserInfo{ID: 6}, nil)
+	mockAuth.EXPECT().GetPermission(mock.Anything, mock.Anything).
+		Return(auth.Permission{}, nil)
+
+	app := test.GetWebApp(t, test.Mock{AuthRepo: mockAuth})
+
+	resp := htest.New(t, app).
+		Header(echo.HeaderAuthorization, "Bearer token").
+		BodyJSON(map[string]any{
+			"subjects": []map[string]any{},
+		}).
+		Patch("/v0/indices/7/subjects")
+
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+}
+
+func TestHandler_Reorder_Index_Subjects_DuplicateSubjectID(t *testing.T) {
+	t.Parallel()
+
+	mockAuth := mocks.NewAuthRepo(t)
+	mockAuth.EXPECT().GetByToken(mock.Anything, mock.Anything).
+		Return(auth.UserInfo{ID: 6}, nil)
+	mockAuth.EXPECT().GetPermission(mock.Anything, mock.Anything).
+		Return(auth.Permission{}, nil)
+
+	app := test.GetWebApp(t, test.Mock{AuthRepo: mockAuth})
+
+	resp := htest.New(t, app).
+		Header(echo.HeaderAuthorization, "Bearer token").
+		BodyJSON(map[string]any{
+			"subjects": []map[string]any{
+				{"subject_id": 5, "sort": 10},
+				{"subject_id": 5, "sort": 20},
+			},
+		}).
+		Patch("/v0/indices/7/subjects")
+
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
+}
+
+func TestHandler_Reorder_Index_Subjects_SubjectNotInIndex(t *testing.T) {
+	t.Parallel()
+
+	mockAuth := mocks.NewAuthRepo(t)
+	mockAuth.EXPECT().GetByToken(mock.Anything, mock.Anything).
+		Return(auth.UserInfo{ID: 6}, nil)
+	mockAuth.EXPECT().GetPermission(mock.Anything, mock.Anything).
+		Return(auth.Permission{}, nil)
+
+	mockIndex := mocks.NewIndexRepo(t)
+	mockIndex.EXPECT().Get(mock.Anything, uint32(7)).Return(model.Index{
+		CreatorID: 6,
+		ID:        7,
+	}, nil)
+	mockIndex.EXPECT().
+		ReorderIndexSubjects(mock.Anything, model.IndexID(7), mock.Anything).
+		Return(gerr.ErrSubjectNotFound)
+
+	app := test.GetWebApp(t, test.Mock{IndexRepo: mockIndex, AuthRepo: mockAuth})
+
+	resp := htest.New(t, app).
+		Header(echo.HeaderAuthorization, "Bearer token").
+		BodyJSON(map[string]any{
+			"subjects": []map[string]any{
+				{"subject_id": 999, "sort": 10},
+			},
+		}).
+		Patch("/v0/indices/7/subjects")
+
+	require.Equal(t, http.StatusNotFound, resp.StatusCode)
 }

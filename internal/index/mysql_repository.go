@@ -279,6 +279,30 @@ func (r mysqlRepo) DeleteIndexSubject(
 	return r.countSubjectTotal(ctx, id)
 }
 
+func (r mysqlRepo) ReorderIndexSubjects(
+	ctx context.Context, id model.IndexID, reorders map[model.SubjectID]uint32,
+) error {
+	_, err := r.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	return r.q.Transaction(func(tx *query.Query) error {
+		for subjectID, sort := range reorders {
+			result, err := tx.IndexSubject.WithContext(ctx).
+				Where(tx.IndexSubject.IndexID.Eq(id), tx.IndexSubject.SubjectID.Eq(subjectID)).
+				UpdateColumnSimple(tx.IndexSubject.Order.Value(sort))
+			if err != nil {
+				return errgo.Wrap(err, "failed to reorder index subject")
+			}
+			if result.RowsAffected == 0 {
+				return gerr.ErrSubjectNotFound
+			}
+		}
+		return nil
+	})
+}
+
 func (r mysqlRepo) GetIndexCollect(ctx context.Context, id model.IndexID, uid model.UserID) (*IndexCollect, error) {
 	collect, err := r.q.IndexCollect.WithContext(ctx).
 		Where(

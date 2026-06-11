@@ -14,7 +14,10 @@
 
 package req
 
-import "github.com/bangumi/server/internal/model"
+import (
+	"github.com/bangumi/server/internal/model"
+	"github.com/bangumi/server/web/res"
+)
 
 type IndexBasicInfo struct {
 	Title       string `json:"title"`
@@ -29,4 +32,27 @@ type IndexAddSubject struct {
 type IndexSubjectInfo struct {
 	SortKey uint32 `json:"sort"`
 	Comment string `json:"comment"`
+}
+
+type IndexSubjectReorderItem struct {
+	SubjectID model.SubjectID `json:"subject_id"`
+	SortKey   uint32          `json:"sort"`
+}
+
+type IndexSubjectBatchReorder struct {
+	Subjects []IndexSubjectReorderItem `json:"subjects"`
+}
+
+func (r IndexSubjectBatchReorder) Validate() error {
+	if len(r.Subjects) == 0 {
+		return res.BadRequest("subjects is required")
+	}
+	seen := make(map[model.SubjectID]struct{}, len(r.Subjects))
+	for _, item := range r.Subjects {
+		if _, ok := seen[item.SubjectID]; ok {
+			return res.BadRequest("duplicate subject_id")
+		}
+		seen[item.SubjectID] = struct{}{}
+	}
+	return nil
 }
