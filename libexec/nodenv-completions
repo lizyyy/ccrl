@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
-# Usage: nodenv completions <command> [<args>...]
+# Usage: nodenv completions [--debug] <command> [<args>...]
 
 set -e
 [ -n "$NODENV_DEBUG" ] && set -x
+
+DEBUG=""
+if [ "$1" = "--debug" ]; then
+  DEBUG=1
+  shift
+fi
 
 COMMAND="$1"
 if [ -z "$COMMAND" ]; then
@@ -12,10 +18,43 @@ fi
 
 # Provide nodenv completions
 if [ "$COMMAND" = "--complete" ]; then
+  echo --debug
   exec nodenv-commands
 fi
 
 COMMAND_PATH="$(type -P "nodenv-$COMMAND" "nodenv-sh-$COMMAND" | head -n1)"
+
+if [ -n "$DEBUG" ]; then
+  echo "command: $COMMAND"
+
+  if [ -z "$COMMAND_PATH" ]; then
+    echo "error: command not found"
+    exit 1
+  fi
+
+  echo "command_path: $COMMAND_PATH"
+
+  LIBEXEC_DIR="$(cd "$(dirname "$(type -P nodenv-commands)")" && pwd)"
+  COMMAND_DIR="$(cd "$(dirname "$COMMAND_PATH")" && pwd)"
+
+  if [ "$COMMAND_DIR" = "$LIBEXEC_DIR" ]; then
+    echo "source: builtin"
+  elif [[ "$COMMAND_PATH" = */plugins/* ]]; then
+    PLUGIN_NAME="${COMMAND_PATH#*plugins/}"
+    PLUGIN_NAME="${PLUGIN_NAME%%/*}"
+    echo "source: plugin ($PLUGIN_NAME)"
+  else
+    echo "source: external ($COMMAND_DIR)"
+  fi
+
+  if grep -iE "^([#%]|--|//) provide nodenv completions" "$COMMAND_PATH" >/dev/null 2>&1; then
+    echo "has_completions: yes"
+  else
+    echo "has_completions: no"
+    echo "reason: $COMMAND_PATH does not contain a \"Provide nodenv completions\" marker"
+  fi
+  exit 0
+fi
 
 # --help is provided automatically
 echo --help
