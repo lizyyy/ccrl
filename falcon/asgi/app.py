@@ -1420,8 +1420,16 @@ class App(falcon.app.App[_ReqT, _RespT]):
                 await err_handler(req, resp, ex, params, **kwargs)
 
             except HTTPStatus as status:
+                # NOTE: The handler may have set the response body (text,
+                #   data or media) before raising; reset it again so that
+                #   stale content does not leak into the status response.
+                #   (resp is None for WebSocket connections.)
+                if resp:
+                    resp.text = resp.data = resp.media = None
                 await self._http_status_handler(req, resp, status, params, ws=ws)
             except HTTPError as error:
+                if resp:
+                    resp.text = resp.data = resp.media = None
                 await self._http_error_handler(req, resp, error, params, ws=ws)
 
             return True

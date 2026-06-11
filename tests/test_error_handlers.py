@@ -347,3 +347,174 @@ class TestCustomError:
         res = body_client.simulate_put('/error')
         assert res.status == falcon.HTTP_719
         assert res.content == b''
+
+
+class HandlerRaisesAfterSettingBodyResource:
+    def on_get(self, req, resp):
+        raise ValueError('original error')
+
+
+_STALE_BODY_PARAMS = pytest.mark.parametrize(
+    'body_attr, body_value',
+    [
+        ('text', 'STALE-BODY'),
+        ('data', b'STALE-BODY'),
+        ('media', {'stale': 'body'}),
+    ],
+)
+
+
+class TestResponseResetWhenHandlerRaises:
+    """Regression tests for body reset when an error handler itself raises.
+
+    A custom error handler may populate ``resp`` (text, data or media) and
+    then raise an instance of :class:`~.HTTPError` or :class:`~.HTTPStatus`
+    to describe the response instead. In that case the previously-set body
+    must not leak into the composed error/status response (see
+    ``_handle_exception``).
+    """
+
+    def _make_client(self, asgi, util, body_attr, body_value, raised, serializer=None):
+        app = util.create_app(asgi=asgi)
+        app.add_route('/', HandlerRaisesAfterSettingBodyResource())
+
+        if serializer is not None:
+            app.set_error_serializer(serializer)
+
+        if asgi:
+
+            async def handler(req, resp, ex, params):
+                setattr(resp, body_attr, body_value)
+                raise raised
+
+        else:
+
+            def handler(req, resp, ex, params):
+                setattr(resp, body_attr, body_value)
+                raise raised
+
+        app.add_error_handler(ValueError, handler)
+        return testing.TestClient(app)
+
+    @_STALE_BODY_PARAMS
+    def test_httpstatus_clears_stale_body(self, asgi, util, body_attr, body_value):
+        client = self._make_client(
+            asgi, util, body_attr, body_value, falcon.HTTPStatus(falcon.HTTP_200)
+        )
+        res = client.simulate_get('/')
+        assert res.status_code == 200
+        # HTTPStatus(HTTP_200) carries no body, so any stale content set by
+        # the handler before raising must have been cleared.
+        assert res.content == b''
+
+    @_STALE_BODY_PARAMS
+    def test_httperror_noop_serializer_clears_stale_body(
+        self, asgi, util, body_attr, body_value
+    ):
+        def noop_serializer(req, resp, exception):
+            pass
+
+        client = self._make_client(
+            asgi,
+            util,
+            body_attr,
+            body_value,
+            falcon.HTTPError(falcon.HTTP_400),
+            serializer=noop_serializer,
+        )
+        res = client.simulate_get('/')
+        assert res.status_code == 400
+        # The no-op serializer writes nothing, so the body must be empty
+        # rather than retaining the handler's stale content.
+        assert res.content == b''
+
+    @_STALE_BODY_PARAMS
+    def test_httperror_default_serializer_replaces_stale_body(
+        self, asgi, util, body_attr, body_value
+    ):
+        client = self._make_client(
+            asgi,
+            util,
+            body_attr,
+            body_value,
+            falcon.HTTPError(falcon.HTTP_400, title='replaced'),
+        )
+        res = client.simulate_get('/')
+        assert res.status_code == 400
+        # The serialized error must fully replace the stale body.
+        assert res.json['title'] == 'replaced'
+        assert b'STALE-BODY' not in res.content
+        assert b'stale' not in res.content
+
+
+def _modern_handler(label, status=falcon.HTTP_200):
+    def handler(req, resp, ex, params):
+        resp.status = status
+        resp.text = label
+
+    return handler
+
+
+def _legacy_handler(label, status=falcon.HTTP_200):
+    def handler(ex, req, resp, params):  # deprecated argument order
+        resp.status = status
+        resp.text = label
+
+    return handler
+
+
+class MatchBase(Exception):
+    pass
+
+
+class MatchSub(MatchBase):
+    pass
+
+
+class TestMostSpecificHandlerWithLegacyMix:
+    """The most specific handler must win even when legacy (deprecated) and
+    modern handler signatures are mixed across the exception hierarchy.
+
+    NOTE: legacy handler signatures are only supported by the WSGI
+    ``App.add_error_handler`` (the ASGI variant requires the modern
+    signature), so these tests target the WSGI app.
+    """
+
+    def _client(self, util, register):
+        app = util.create_app(asgi=False)
+
+        class Resource:
+            def on_get(self, req, resp):
+                raise MatchSub('boom')
+
+        app.add_route('/', Resource())
+        with pytest.warns(DeprecatedWarning, match='deprecated signature'):
+            register(app)
+        return testing.TestClient(app)
+
+    def test_legacy_base_modern_sub(self, util):
+        def register(app):
+            app.add_error_handler(MatchBase, _legacy_handler('base'))
+            app.add_error_handler(MatchSub, _modern_handler('sub'))
+
+        res = self._client(util, register).simulate_get('/')
+        assert res.text == 'sub'
+
+    def test_modern_base_legacy_sub(self, util):
+        def register(app):
+            app.add_error_handler(MatchBase, _modern_handler('base'))
+            app.add_error_handler(MatchSub, _legacy_handler('sub'))
+
+        res = self._client(util, register).simulate_get('/')
+        assert res.text == 'sub'
+
+    def test_order_indifference_with_legacy(self, util):
+        # Register the subclass handler first and the base handler later;
+        # the more specific (subclass) handler must still win regardless of
+        # registration order.
+        def register(app):
+            app.add_error_handler(MatchSub, _legacy_handler('sub'))
+            app.add_error_handler(MatchBase, _modern_handler('base'))
+
+        res = self._client(util, register).simulate_get('/')
+        assert res.text == 'sub'

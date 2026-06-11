@@ -1,0 +1,10 @@
+When a custom error handler set the response body (``resp.text``,
+``resp.data`` or ``resp.media``) and then raised an instance of
+:class:`~falcon.HTTPError` or :class:`~falcon.HTTPStatus` to describe the
+response instead, the previously-set body could leak into the rendered
+error or status response (for instance, stale ``resp.text`` would shadow
+the serialized error).
+
+The response body is now reset before composing the response from the
+raised ``HTTPError`` or ``HTTPStatus`` (in both the WSGI and ASGI flavors),
+so that only the intended error or status content is returned.

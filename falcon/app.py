@@ -1269,8 +1269,13 @@ class App(Generic[_ReqT, _RespT]):
             try:
                 err_handler(req, resp, ex, params)
             except HTTPStatus as status:
+                # NOTE: The handler may have set the response body (text,
+                #   data or media) before raising; reset it again so that
+                #   stale content does not leak into the status response.
+                resp.text = resp.data = resp.media = None
                 self._compose_status_response(req, resp, status)
             except HTTPError as error:
+                resp.text = resp.data = resp.media = None
                 self._compose_error_response(req, resp, error)
 
             return True
