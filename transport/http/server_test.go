@@ -3,6 +3,7 @@ package http_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/ioutil"
 	"net/http"
 	"net/http/httptest"
@@ -390,6 +391,39 @@ func TestEnhancedError(t *testing.T) {
 	buf, _ := ioutil.ReadAll(resp.Body)
 	if want, have := `{"err":"enhanced"}`, strings.TrimSpace(string(buf)); want != have {
 		t.Errorf("Body: want %s, have %s", want, have)
+	}
+}
+
+// wrappedError wraps an inner error via fmt.Errorf("%w", ...) so the outer
+// value does NOT directly implement StatusCoder, Headerer, or json.Marshaler.
+// DefaultErrorEncoder must use errors.As to walk the Unwrap chain.
+func TestEnhancedErrorWrapped(t *testing.T) {
+	handler := httptransport.NewServer(
+		func(context.Context, interface{}) (interface{}, error) {
+			// Wrap enhancedError{} so the outer error is a plain *fmt.wrapError.
+			return nil, fmt.Errorf("service layer: %w", enhancedError{})
+		},
+		func(context.Context, *http.Request) (interface{}, error) { return struct{}{}, nil },
+		func(_ context.Context, w http.ResponseWriter, _ interface{}) error { return nil },
+	)
+
+	server := httptest.NewServer(handler)
+	defer server.Close()
+
+	resp, err := http.Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if want, have := http.StatusTeapot, resp.StatusCode; want != have {
+		t.Errorf("StatusCode: want %d, have %d (wrapped error's StatusCode() was not used)", want, have)
+	}
+	if want, have := "1", resp.Header.Get("X-Enhanced"); want != have {
+		t.Errorf("X-Enhanced: want %q, have %q (wrapped error's Headers() were not applied)", want, have)
+	}
+	buf, _ := ioutil.ReadAll(resp.Body)
+	if want, have := `{"err":"enhanced"}`, strings.TrimSpace(string(buf)); want != have {
+		t.Errorf("Body: want %s, have %s (wrapped error's MarshalJSON() was not used)", want, have)
 	}
 }
 
