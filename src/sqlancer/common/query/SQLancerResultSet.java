@@ -15,14 +15,34 @@ public class SQLancerResultSet implements Closeable {
 
     @Override
     public void close() {
+        Throwable primary = null;
         try {
             if (runnableEpilogue != null) {
                 runnableEpilogue.run();
             }
+        } catch (RuntimeException | Error e) {
+            primary = e;
+        }
+        try {
             rs.getStatement().close();
-            rs.close();
         } catch (SQLException e) {
-            throw new AssertionError(e);
+            if (primary == null) {
+                primary = new AssertionError(e);
+            }
+        } finally {
+            try {
+                rs.close();
+            } catch (SQLException e) {
+                if (primary == null) {
+                    primary = new AssertionError(e);
+                }
+            }
+        }
+        if (primary instanceof RuntimeException) {
+            throw (RuntimeException) primary;
+        }
+        if (primary instanceof Error) {
+            throw (Error) primary;
         }
     }
 
