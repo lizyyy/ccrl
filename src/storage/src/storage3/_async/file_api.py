@@ -88,10 +88,6 @@ class AsyncBucketActionsMixin:
                 message = f"Unable to parse error message: {resp.text}"
                 raise StorageApiError(message, "InternalError", 400) from err
 
-        # close the resource before returning the response
-        if files and "file" in files and isinstance(files["file"][1], BufferedReader):
-            files["file"][1].close()
-
         return response
 
     async def create_signed_upload_url(
@@ -172,6 +168,7 @@ class AsyncBucketActionsMixin:
         }
         filename = path_parts[-1]
 
+        opened_file = None
         if (
             isinstance(file, BufferedReader)
             or isinstance(file, bytes)
@@ -181,21 +178,26 @@ class AsyncBucketActionsMixin:
             _file = {"file": (filename, file, headers.pop("content-type"))}
         else:
             # str or pathlib.path received
+            opened_file = open(file, "rb")
             _file = {
                 "file": (
                     filename,
-                    open(file, "rb"),
+                    opened_file,
                     headers.pop("content-type"),
                 )
             }
-        response = await self._request(
-            "PUT",
-            final_url,
-            files=_file,
-            headers=headers,
-            data=_data,
-            query_params=query_params,
-        )
+        try:
+            response = await self._request(
+                "PUT",
+                final_url,
+                files=_file,
+                headers=headers,
+                data=_data,
+                query_params=query_params,
+            )
+        finally:
+            if opened_file is not None:
+                opened_file.close()
         data: UploadData = response.json()
 
         return UploadResponse(path=path, Key=data["Key"])
@@ -548,6 +550,7 @@ class AsyncBucketActionsMixin:
             headers["cache-control"] = f"max-age={cache_control}"
             _data.update({"cacheControl": cache_control})
 
+        opened_file = None
         if (
             isinstance(file, BufferedReader)
             or isinstance(file, bytes)
@@ -557,17 +560,22 @@ class AsyncBucketActionsMixin:
             files = {"file": (filename, file, headers.pop("content-type"))}
         else:
             # str or pathlib.path received
+            opened_file = open(file, "rb")
             files = {
                 "file": (
                     filename,
-                    open(file, "rb"),
+                    opened_file,
                     headers.pop("content-type"),
                 )
             }
 
-        response = await self._request(
-            method, ["object", self.id, *path], files=files, headers=headers, data=_data
-        )
+        try:
+            response = await self._request(
+                method, ["object", self.id, *path], files=files, headers=headers, data=_data
+            )
+        finally:
+            if opened_file is not None:
+                opened_file.close()
 
         data: UploadData = response.json()
 
