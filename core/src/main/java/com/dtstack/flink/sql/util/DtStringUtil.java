@@ -417,7 +417,10 @@ public class DtStringUtil {
 
     public static String removeStartAndEndQuota(String str) {
         String removeStart = StringUtils.removeStart(str, "'");
-        return StringUtils.removeEnd(removeStart, "'");
+        removeStart = StringUtils.removeStart(removeStart, "\"");
+        String removeEnd = StringUtils.removeEnd(removeStart, "'");
+        removeEnd = StringUtils.removeEnd(removeEnd, "\"");
+        return removeEnd;
     }
 
     /**

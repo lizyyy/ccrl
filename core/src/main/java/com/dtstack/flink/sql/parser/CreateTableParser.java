@@ -36,7 +36,13 @@ import java.util.regex.Pattern;
 
 public class CreateTableParser implements IParser {
 
-    private static final String PATTERN_STR = "(?i)create\\s+table\\s+(\\S+)\\s*\\((.+)\\)\\s*with\\s*\\((.+)\\)";
+    // (?i) case-insensitive, (?s) DOTALL so that '.' matches newlines (multiline SQL).
+    // Group 2 (column list) uses reluctant '.+?' so that the regex finds the FIRST
+    // ') WITH (' boundary instead of the last one — this prevents pathological
+    // mis-parsing when a WITH property value literally contains ') WITH ('.
+    // Group 3 (WITH properties) stays greedy '.+' so it captures up to the LAST ')',
+    // which is always the closing paren of the WITH clause.
+    private static final String PATTERN_STR = "(?is)create\\s+table\\s+(\\S+)\\s*\\((.+?)\\)\\s*with\\s*\\((.+)\\)\\s*;?\\s*$";
 
     private static final Pattern PATTERN = Pattern.compile(PATTERN_STR);
 
@@ -72,9 +78,18 @@ public class CreateTableParser implements IParser {
         Map<String, Object> propMap = Maps.newHashMap();
         for (String str : strings) {
             List<String> ss = DtStringUtil.splitIgnoreQuota(str, '=');
-            Preconditions.checkState(ss.size() == 2, str + " Format error");
-            String key = ss.get(0).trim();
-            String value = DtStringUtil.removeStartAndEndQuota(ss.get(1).trim());
+            Preconditions.checkState(ss.size() >= 2, str + " Format error");
+            String key = DtStringUtil.removeStartAndEndQuota(ss.get(0).trim());
+            // Rejoin value parts in case the value itself contained '=' characters
+            // (e.g. an unquoted JDBC URL like  url=jdbc:mysql://host?a=1&b=2 ).
+            StringBuilder valueBuilder = new StringBuilder();
+            for (int i = 1; i < ss.size(); i++) {
+                if (i > 1) {
+                    valueBuilder.append('=');
+                }
+                valueBuilder.append(ss.get(i));
+            }
+            String value = DtStringUtil.removeStartAndEndQuota(valueBuilder.toString().trim());
             propMap.put(key, value);
         }
 
