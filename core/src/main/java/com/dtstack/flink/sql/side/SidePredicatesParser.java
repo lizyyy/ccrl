@@ -120,9 +120,14 @@ public class SidePredicatesParser {
 
     private void extractPredicateInfo(SqlNode whereNode, List<PredicateInfo> predicatesInfoList) {
         SqlKind sqlKind = whereNode.getKind();
-        if (sqlKind == SqlKind.AND && ((SqlBasicCall) whereNode).getOperandList().size() == 2) {
-            extractPredicateInfo(((SqlBasicCall) whereNode).getOperands()[0], predicatesInfoList);
-            extractPredicateInfo(((SqlBasicCall) whereNode).getOperands()[1], predicatesInfoList);
+        if (sqlKind == SqlKind.AND) {
+            SqlNode[] operands = ((SqlBasicCall) whereNode).getOperands();
+            for (SqlNode operand : operands) {
+                extractPredicateInfo(operand, predicatesInfoList);
+            }
+        } else if (sqlKind == OR) {
+            // OR 子树中的谓词无法安全下推到维表，直接跳过
+            return;
         } else {
             SqlOperator operator = ((SqlBasicCall) whereNode).getOperator();
             String operatorName = operator.getName();
