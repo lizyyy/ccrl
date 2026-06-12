@@ -52,7 +52,7 @@ public class InsertSqlParser implements IParser {
     private FlinkPlanner flinkPlanner = new FlinkPlanner();
 
     // 用来标识当前解析节点的上一层节点是否为 insert 节点
-    private static Boolean parentIsInsert = false;
+    private boolean parentIsInsert = false;
 
     @Override
     public boolean verify(String sql) {
@@ -66,7 +66,7 @@ public class InsertSqlParser implements IParser {
 
     @Override
     public void parseSql(String sql, SqlTree sqlTree) throws Exception {
-
+        parentIsInsert = false;
 
         SqlNode sqlNode = flinkPlanner.getParser().parse(sql);
 
@@ -76,7 +76,7 @@ public class InsertSqlParser implements IParser {
         sqlTree.addExecSql(sqlParseResult);
     }
 
-    private static void parseNode(SqlNode sqlNode, SqlParseResult sqlParseResult){
+    private void parseNode(SqlNode sqlNode, SqlParseResult sqlParseResult){
         SqlKind sqlKind = sqlNode.getKind();
         switch (sqlKind){
             case INSERT:
@@ -158,7 +158,7 @@ public class InsertSqlParser implements IParser {
      * @param selectList select Node 的 select 字段
      * @param sqlSelect 第一层解析出来的 selectNode
      */
-    private static void rebuildSelectNode(SqlNodeList selectList, SqlSelect sqlSelect) {
+    private void rebuildSelectNode(SqlNodeList selectList, SqlSelect sqlSelect) {
         SqlNodeList sqlNodes = new SqlNodeList(selectList.getParserPosition());
 
         for (int index = 0; index < selectList.size(); index++) {
@@ -197,7 +197,7 @@ public class InsertSqlParser implements IParser {
      * @param sqlNode 需要转化的 sqlNode
      * @return 重新构造的 AsNode
      */
-    public static SqlBasicCall transformToAsNode(SqlNode sqlNode) {
+    public SqlBasicCall transformToAsNode(SqlNode sqlNode) {
         String asName = "";
         SqlParserPos pos = new SqlParserPos(sqlNode.getParserPosition().getLineNum(),
                                             sqlNode.getParserPosition().getEndColumnNum());
