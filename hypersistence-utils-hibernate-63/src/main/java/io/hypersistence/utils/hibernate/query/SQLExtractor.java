@@ -2,6 +2,7 @@ package io.hypersistence.utils.hibernate.query;
 
 import jakarta.persistence.Query;
 import org.hibernate.engine.spi.SessionFactoryImplementor;
+import org.hibernate.query.NativeQuery;
 import org.hibernate.engine.spi.SharedSessionContractImplementor;
 import org.hibernate.metamodel.mapping.MappingModelExpressible;
 import org.hibernate.query.spi.DomainQueryExecutionContext;
@@ -60,6 +61,9 @@ public class SQLExtractor {
                 return extractMutationSql(querySqm, (SqmDmlStatement) sqmStatement);
             }
             return querySqm.getQueryString();
+        }
+        if (query instanceof NativeQuery) {
+            return ((NativeQuery<?>) query).getQueryString();
         }
         throw new IllegalArgumentException("Unsupported query type: " + (query == null ? "null" : query.getClass().getName()));
     }

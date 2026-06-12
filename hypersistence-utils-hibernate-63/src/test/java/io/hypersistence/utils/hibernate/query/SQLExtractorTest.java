@@ -198,6 +198,47 @@ public class SQLExtractorTest extends AbstractPostgreSQLIntegrationTest {
         });
     }
 
+    @Test
+    public void testSelectNativeQuery() {
+        doInJPA(entityManager -> {
+            Query nativeQuery = entityManager.createNativeQuery(
+                "SELECT p.id, p.title FROM post p WHERE p.id = :id"
+            );
+
+            nativeQuery.setParameter("id", 1L);
+
+            String sql = SQLExtractor.from(nativeQuery);
+
+            assertNotNull(sql);
+
+            LOGGER.info(
+                "The native query generates the following SQL query: [\n{}\n]",
+                sql
+            );
+        });
+    }
+
+    @Test
+    public void testUpdateNativeQuery() {
+        doInJPA(entityManager -> {
+            Query nativeQuery = entityManager.createNativeQuery(
+                "UPDATE post SET title = :title WHERE id = :id"
+            );
+
+            nativeQuery.setParameter("title", "Hibernate Tips");
+            nativeQuery.setParameter("id", 1L);
+
+            String sql = SQLExtractor.from(nativeQuery);
+
+            assertNotNull(sql);
+
+            LOGGER.info(
+                "The native query generates the following SQL query: [\n{}\n]",
+                sql
+            );
+        });
+    }
+
     @Entity(name = "Post")
     @Table(name = "post")
     public static class Post {
