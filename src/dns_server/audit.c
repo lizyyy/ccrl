@@ -44,6 +44,12 @@ void _dns_server_audit_log(struct dns_server_post_context *context)
 	int ip_num = 0;
 	struct dns_request *request = context->request;
 	int has_soa = request->has_soa;
+	const int use_json = (dns_conf.audit_format == AUDIT_FORMAT_JSON);
+
+	/* JSON result array buffer: ["ip1","ip2",...] */
+	char json_results[2048] = "[";
+	int json_results_len = 1;
+	int json_results_left = sizeof(json_results) - 2; /* reserve space for trailing ']' */
 
 	if (atomic_read(&request->notified) == 1) {
 		request->query_time = get_tick_count() - request->send_tick;
@@ -82,6 +88,16 @@ void _dns_server_audit_log(struct dns_server_post_context *context)
 					snprintf(ip_msg + total_len, left_len, fmt, ipv4_addr[0], ipv4_addr[1], ipv4_addr[2], ipv4_addr[3]);
 				ip_num++;
 				has_soa = 0;
+
+				if (use_json && json_results_left > 0) {
+					int jlen = snprintf(json_results + json_results_len, json_results_left,
+										"%s\"%d.%d.%d.%d\"", (ip_num > 1) ? "," : "",
+										ipv4_addr[0], ipv4_addr[1], ipv4_addr[2], ipv4_addr[3]);
+					if (jlen > 0 && jlen < json_results_left) {
+						json_results_len += jlen;
+						json_results_left -= jlen;
+					}
+				}
 			} break;
 			case DNS_T_AAAA: {
 				unsigned char ipv6_addr[16];
@@ -103,6 +119,15 @@ void _dns_server_audit_log(struct dns_server_post_context *context)
 				len = snprintf(ip_msg + total_len, left_len, fmt, req_host);
 				ip_num++;
 				has_soa = 0;
+
+				if (use_json && json_results_left > 0) {
+					int jlen = snprintf(json_results + json_results_len, json_results_left,
+										"%s\"%s\"", (ip_num > 1) ? "," : "", req_host);
+					if (jlen > 0 && jlen < json_results_left) {
+						json_results_len += jlen;
+						json_results_left -= jlen;
+					}
+				}
 			} break;
 			case DNS_T_SOA: {
 				if (ip_num == 0) {
@@ -135,6 +160,10 @@ void _dns_server_audit_log(struct dns_server_post_context *context)
 		}
 	}
 
+	/* Close the JSON results array */
+	json_results[json_results_len] = ']';
+	json_results[json_results_len + 1] = '\0';
+
 	get_host_by_addr(req_host, sizeof(req_host), &request->addr);
 	tlog_localtime(&tm);
 
@@ -142,14 +171,29 @@ void _dns_server_audit_log(struct dns_server_post_context *context)
 		safe_strncpy(req_host, "API", MAX_IP_LEN);
 	}
 
-	if (dns_conf.audit_syslog == 0) {
-		snprintf(req_time, sizeof(req_time), "[%.4d-%.2d-%.2d %.2d:%.2d:%.2d,%.3d] ", tm.year, tm.mon, tm.mday, tm.hour,
-				 tm.min, tm.sec, tm.usec / 1000);
-	}
+	if (use_json) {
+		char timestamp[32];
+		const char *group_name = request->dns_group_name[0] != '\0' ? request->dns_group_name : DNS_SERVER_GROUP_DEFAULT;
+		snprintf(timestamp, sizeof(timestamp), "%.4d-%.2d-%.2dT%.2d:%.2d:%.2d.%.3d",
+				 tm.year, tm.mon, tm.mday, tm.hour, tm.min, tm.sec, tm.usec / 1000);
 
-	tlog_printf(dns_audit, "%s%s query %s, type %d, time %dms, speed: %.1fms, group %s, result %s\n", req_time,
-				req_host, request->domain, request->qtype, request->query_time, ((float)request->ping_time) / 10,
-				request->dns_group_name[0] != '\0' ? request->dns_group_name : DNS_SERVER_GROUP_DEFAULT, req_result);
+		tlog_printf(dns_audit,
+					"{\"timestamp\":\"%s\",\"client\":\"%s\",\"domain\":\"%s\","
+					"\"qtype\":%d,\"query_time\":%d,\"speed_time\":%.1f,"
+					"\"group\":\"%s\",\"results\":%s,\"has_soa\":%s}\n",
+					timestamp, req_host, request->domain, request->qtype,
+					request->query_time, ((float)request->ping_time) / 10,
+					group_name, json_results, has_soa ? "true" : "false");
+	} else {
+		if (dns_conf.audit_syslog == 0) {
+			snprintf(req_time, sizeof(req_time), "[%.4d-%.2d-%.2d %.2d:%.2d:%.2d,%.3d] ", tm.year, tm.mon, tm.mday, tm.hour,
+					 tm.min, tm.sec, tm.usec / 1000);
+		}
+
+		tlog_printf(dns_audit, "%s%s query %s, type %d, time %dms, speed: %.1fms, group %s, result %s\n", req_time,
+					req_host, request->domain, request->qtype, request->query_time, ((float)request->ping_time) / 10,
+					request->dns_group_name[0] != '\0' ? request->dns_group_name : DNS_SERVER_GROUP_DEFAULT, req_result);
+	}
 }
 
 static int _dns_server_audit_syslog(struct tlog_log *log, const char *buff, int bufflen)

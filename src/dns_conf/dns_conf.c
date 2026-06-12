@@ -69,6 +69,11 @@ static struct config_enum_list dns_conf_response_mode_enum[] = {
 	{"fastest-response", DNS_RESPONSE_MODE_FASTEST_RESPONSE},
 	{NULL, 0}};
 
+static struct config_enum_list dns_conf_audit_format_enum[] = {
+	{"text", AUDIT_FORMAT_TEXT},
+	{"json", AUDIT_FORMAT_JSON},
+	{NULL, 0}};
+
 struct dns_config dns_conf;
 
 struct config_enum_list *response_mode_list(void)
@@ -209,6 +214,7 @@ static struct config_item _config_item[] = {
 	CONF_INT("audit-num", &dns_conf.audit_num, 0, 1024),
 	CONF_YESNO("audit-console", &dns_conf.audit_console),
 	CONF_YESNO("audit-syslog", &dns_conf.audit_syslog),
+	CONF_ENUM("audit-format", &dns_conf.audit_format, dns_conf_audit_format_enum),
 	CONF_YESNO("acl-enable", &dns_conf.acl_enable),
 	CONF_INT_FUNC("rr-ttl", _dns_conf_group_int, group_member(dns_rr_ttl), 0, CONF_INT_MAX),
 	CONF_INT_FUNC("rr-ttl-min", _dns_conf_group_int, group_member(dns_rr_ttl_min), 0, CONF_INT_MAX),
@@ -388,6 +394,7 @@ static void _dns_conf_default_value_init(void)
 	dns_conf.audit_num = 2;
 	dns_conf.audit_file_mode = 0640;
 	dns_conf.audit_size = 1024 * 128;
+	dns_conf.audit_format = AUDIT_FORMAT_TEXT;
 	dns_conf.resolv_hostname = 1;
 	dns_conf.cachesize = -1;
 	dns_conf.cache_max_memsize = -1;
