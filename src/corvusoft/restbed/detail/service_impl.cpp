@@ -702,7 +702,11 @@ namespace restbed
             try
             {
                 const auto items = parse_request_line( stream );
-                const auto uri = Uri::parse( "http://localhost" + items.at( "path" ) );
+                const auto request_target = items.at( "path" );
+                const bool absolute_form = request_target.find( "://" ) not_eq string::npos;
+                const auto uri = absolute_form
+                    ? Uri::parse( request_target )
+                    : Uri::parse( "http://localhost" + request_target );
                 
                 session->m_pimpl->m_request->m_pimpl->m_body.clear( );
                 session->m_pimpl->m_request->m_pimpl->m_path = Uri::decode( uri.get_path( ) );
