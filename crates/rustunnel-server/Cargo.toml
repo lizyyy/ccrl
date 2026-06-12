@@ -1,0 +1,61 @@
+[package]
+name = "rustunnel-server"
+version = "0.8.1"
+edition = "2021"
+description = "Self-hosted, secure tunnel server in Rust. Exposes local HTTP/HTTPS/TCP/UDP services via TLS-encrypted WebSocket. Open-source ngrok alternative with multi-region and Prometheus metrics."
+keywords = ["tunnel", "ngrok", "self-hosted", "reverse-proxy", "webhook"]
+categories = ["network-programming", "web-programming::http-server", "command-line-utilities"]
+license = "AGPL-3.0"
+repository = "https://github.com/joaoh82/rustunnel"
+homepage = "https://rustunnel.com"
+readme = "../../README.md"
+
+[lib]
+name = "rustunnel_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rustunnel-server"
+path = "src/main.rs"
+
+[dependencies]
+rustunnel-protocol = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+dashmap = { workspace = true }
+parking_lot = { workspace = true }
+toml = { workspace = true }
+thiserror = { workspace = true }
+tokio-tungstenite = { workspace = true }
+tokio-rustls = { workspace = true }
+rustls = { workspace = true }
+rustls-pemfile = { workspace = true }
+yamux = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+futures-util = { workspace = true }
+tokio-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+http-body-util = { workspace = true }
+bytes = { workspace = true }
+tower = { workspace = true }
+axum = { workspace = true }
+sqlx = { workspace = true }
+tower-http = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+chrono = { workspace = true }
+reqwest = { workspace = true }
+clap = { workspace = true }
+instant-acme = { workspace = true }
+rcgen = { workspace = true }
+arc-swap = { workspace = true }
+x509-parser = { workspace = true }
+socket2 = { workspace = true }
+sentry = { workspace = true }
+sentry-tracing = { workspace = true }
+rand = { workspace = true }
+tokio-stream = { version = "0.1", features = ["sync"] }
