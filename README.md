@@ -281,19 +281,55 @@ There is also `N_NODE_DOWNLOAD_MIRROR` for a different mirror with same layout a
 
 ## Custom Architecture
 
-By default `n` picks the binaries matching your system architecture. For example, on a 64 bit system `n` will download 64 bit binaries.
+By default `n` downloads the binaries matching your system, detected from `uname`. For example, on a 64-bit Intel/AMD machine `n` downloads `x64` binaries, and on 64-bit ARM it downloads `arm64` binaries.
 
-On a Mac with Apple silicon:
+`n` decides which architecture to use in this priority order:
 
-- for Node.js 16 and higher, `n` defaults to arm64 binaries which run natively
-- for older versions of Node.js, `n` defaults to x64 binaries which run in Rosetta 2
+1. the `-a` or `--arch` command-line option, otherwise
+2. the `N_ARCH` environment variable, otherwise
+3. auto-detection from `uname -m`, which maps the common values:
+    - `x86_64` → `x64`
+    - `i386` / `i686` → `x86`
+    - `aarch64` / `armv8l` → `arm64`
+    - anything else (e.g. `armv6l`, `armv7l`) → used unchanged
 
-You can override the default architecture by using the `-a` or `--arch` option, or set `N_ARCH` environment variable.
+The resolved values form the download file name, `node-v<version>-<os>-<arch>.tar.<ext>` (for example `node-v20.11.0-linux-x64.tar.xz`). **The architecture you choose must be one the mirror actually publishes for that version**, otherwise the install stops with a `download preflight failed` error. To see what is available, browse the version's folder on the mirror (e.g. <https://nodejs.org/dist/latest/>) and look at which `<os>-<arch>` files exist, or run `n ls-remote`, which only lists versions available for your selected platform. If you set `N_ARCH`, `n doctor` reports it as the default arch.
 
-e.g. reinstall latest version of Node.js with x64 binaries:
+**Overriding the architecture.** Use `--arch` (or `-a`) for a single command, or export `N_ARCH` to change the default:
+
+    n --arch x64 current
+    export N_ARCH=x64
+
+Because an install overwrites the active version in place, switch architecture by removing and reinstalling:
 
     n rm current
     n --arch x64 current
+
+**Apple silicon (macOS arm64).** The native architecture is `arm64`, but Node.js only began publishing native `arm64` macOS builds at version 16. When you leave the architecture unset, `n` picks the right one for you:
+
+- Node.js 16 and later: `arm64` binaries, which run natively.
+- earlier versions: `x64` binaries, which run under Rosetta 2 (no native build exists).
+
+This automatic fallback only happens when the architecture is unset. If you explicitly request `--arch arm64` (or `N_ARCH=arm64`) for a version older than 16, the download fails because that build was never produced. Conversely, you can force `--arch x64` on any version to use the Intel build under Rosetta 2.
+
+**Older Node.js versions.** The set of published architectures has changed over the life of Node.js, so a build that exists for current releases may be missing for an old one (for example macOS `arm64` before v16, plus various 32-bit and Linux ARM variants added or dropped over time). If an old version fails to download, check that version's folder on the mirror to confirm which `<os>-<arch>` builds were actually released, and pick one of those rather than assuming the current set applies.
+
+**Alpine Linux (musl libc).** Alpine uses musl libc rather than glibc. `uname -m` on Alpine still reports `x86_64`, so `n` auto-detects `linux-x64` — but the official builds at <https://nodejs.org/dist/> are linked against glibc and will not run on Alpine. musl builds are only published by the [unofficial-builds project](https://github.com/nodejs/unofficial-builds/), so you must point `n` at that mirror and select the matching musl architecture (`x64-musl`, or `arm64-musl` on ARM):
+
+    export N_NODE_MIRROR=https://unofficial-builds.nodejs.org/download/release
+    export N_ARCH=x64-musl
+    apk add bash curl libstdc++
+    n install lts
+
+See [Custom Mirror](#custom-mirror) for more on the unofficial-builds mirror. musl builds are experimental and are not available for every Node.js version, so confirm a `linux-<arch>-musl` file exists for your target version before installing.
+
+**unofficial-builds (other platforms).** The same [unofficial-builds project](https://github.com/nodejs/unofficial-builds/) publishes binaries for some platforms the official site does not, such as 32-bit x86 (`x86`), `armv6l` (e.g. older Raspberry Pi), and the musl variants above. Point `N_NODE_MIRROR` at that mirror and set `N_ARCH` to one of the architectures it actually provides:
+
+    export N_NODE_MIRROR=https://unofficial-builds.nodejs.org/download/release
+    export N_ARCH=armv6l
+    n install lts
+
+The available architectures differ from the official site and vary by Node.js version, so check the mirror's listing for your target version before installing to avoid requesting a build that does not exist.
 
 ## Optional Environment Variables
 
