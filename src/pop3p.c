@@ -30,7 +30,7 @@ void * pop3pchild(struct clientparam* param) {
  buf[i] = 0;
  if ((se=(unsigned char *)strchr((char *)buf, '\r'))) *se = 0;
  if (strncasecmp((char *)buf, "USER ", 5)){RETURN (614);}
- if(parseconnusername((char *)buf +5, param, 0, 110)){RETURN(615);}
+ if(parseconnusername_esc((char *)buf +5, param, 0, 110)){RETURN(615);}
  param->operation = CONNECT;
  res = (*param->srv->authfunc)(param);
  if(res) {RETURN(res);}

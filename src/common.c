@@ -9,6 +9,7 @@
 
 
 #include "proxy.h"
+#include "connescape.h"
 
 
 char * copyright = COPYRIGHT;
@@ -560,6 +561,59 @@ int parseconnusername(char *username, struct clientparam *param, int extpasswd, 
 	*(sb) = conf.delimchar;
 	if(parsehostname(sb+1, param, port)) return 4;
 	return 0;
+}
+
+/*
+   Escape-aware variant of parseconnusername() for ftppr/pop3p, where FTP and
+   POP3 logins routinely contain '@' and ':'.  A backslash makes the following
+   character literal (see connescape.h), so the target username, password and
+   host can be split without ambiguity.  When the spec contains no backslash we
+   defer to parseconnusername() verbatim, keeping the historical format intact.
+*/
+int parseconnusername_esc(char *username, struct clientparam *param, int extpasswd, uint16_t port){
+	char *work;
+	struct connspec cs;
+	size_t len;
+	int ret = 0;
+
+	if(!username || !*username) return 1;
+	if(!strchr(username, '\\'))
+		return parseconnusername(username, param, extpasswd, port);
+
+	len = strlen(username);
+	if(!(work = malloc(len + 1))) return 5;
+	memcpy(work, username, len + 1);
+
+	ce_split(work, conf.delimchar, extpasswd, param->srv->needuser, &cs);
+
+	if(!cs.host && !param->hostname && param->remsock == INVALID_SOCKET){ ret = 2; goto done; }
+	if(!cs.user || !*cs.user){ ret = 3; goto done; }
+
+	if(cs.host){
+		if(parsehostname(cs.host, param, port)){ ret = 4; goto done; }
+	}
+	else if(param->hostname){
+		parsehostname((char *)param->hostname, param, port);
+	}
+
+	if(cs.puser){
+		if(param->username) free(param->username);
+		param->username = (unsigned char *)strdup(cs.puser);
+	}
+	if(cs.ppass){
+		if(param->password) free(param->password);
+		param->password = (unsigned char *)strdup(cs.ppass);
+	}
+	if(cs.pass){
+		if(param->extpassword) free(param->extpassword);
+		param->extpassword = (unsigned char *)strdup(cs.pass);
+	}
+	if(param->extusername) free(param->extusername);
+	param->extusername = (unsigned char *)strdup(cs.user);
+
+done:
+	free(work);
+	return ret;
 }
 
 

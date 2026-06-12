@@ -54,7 +54,7 @@ void * ftpprchild(struct clientparam* param) {
 		status = 1;
 	}
 	else if (!strncasecmp((char *)buf, "USER ", 5)){
-		if(parseconnusername((char *)buf +5, param, 0, 21)){RETURN(804);}
+		if(parseconnusername_esc((char *)buf +5, param, 0, 21)){RETURN(804);}
 		if(!status){
 			if((res = (*param->srv->authfunc)(param))) {RETURN(res);}
 			param->ctrlsocksrv = param->remsock;

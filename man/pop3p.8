@@ -91,6 +91,35 @@ where
 is the address of the POP3 server and
 .I username
 is the user\'s login on this POP3 server. The login itself may contain an \'@\' sign.
+.PP
+If the login contains the \'@\' separator, or a \'\fB:\fR\' that would otherwise
+be read as a password or port separator, prefix each such character with a
+backslash so that the username, password and server are split without ambiguity.
+A literal backslash is written as \'\e\e\'. For example,
+.RS
+.nf
+
+USER john\e@example.com\e@mail.example.org
+
+.fi
+.RE
+logs in as
+.I john@example.com
+on
+.IR mail.example.org ,
+while
+.RS
+.nf
+
+USER john\e@example.com
+
+.fi
+.RE
+uses
+.I john@example.com
+with the default server (see \fB\-h\fR). A login that contains no backslash is
+parsed exactly as before, so the escape syntax is fully backward compatible.
+.PP
 Only cleartext authentication is supported, because challenge-response
 authentication (APOP, CRAM-MD5, etc.) requires a challenge from the server before
 we know which server to connect to.
