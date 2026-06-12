@@ -81,46 +81,88 @@ find_package(Catch2 CONFIG QUIET)
 
 if(Catch2_FOUND)
   if(NOT TARGET Catch2::Catch2)
-    message(FATAL_ERROR "Found Catch2 at ${Catch2_DIR} but targets are missing.")
+    message(FATAL_ERROR
+      "Found Catch2 ${Catch2_VERSION} at ${Catch2_DIR}, but the imported "
+      "target Catch2::Catch2 is missing. The installation may be corrupt "
+      "or incompatible with this version of CLI11.")
   endif()
-  message(STATUS "Found Catch2 ${Catch2_VERSION}")
+  message(STATUS "Found Catch2 ${Catch2_VERSION} (system)")
 
   if(Catch2_VERSION VERSION_LESS 3)
+    # --- Catch2 v2: build our own main entry point ---
     add_library(catch_main main.cpp catch.hpp)
     target_include_directories(catch_main PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(catch_main PUBLIC Catch2::Catch2)
   else()
+    # --- Catch2 v3: use the built-in main() from Catch2WithMain ---
     add_library(catch_main ALIAS Catch2::Catch2WithMain)
     target_compile_definitions(Catch2::Catch2WithMain INTERFACE -DCLI11_CATCH3)
   endif()
 else()
-  set(catch2_url https://github.com/philsquared/Catch/releases/download/v2.13.10/catch.hpp)
+  # ---- Fallback: download Catch2 v2 single-header ----
+  set(catch2_fallback_version "2.13.10")
+  set(catch2_url
+      "https://github.com/catchorg/Catch2/releases/download/v${catch2_fallback_version}/catch.hpp")
   set(catch2_header "${CMAKE_CURRENT_BINARY_DIR}/catch2/catch.hpp")
   set(catch2_hash "3725c0f0a75f376a5005dde31ead0feb8f7da7507644c201b814443de8355170")
 
+  # Always compute the hash of any existing file so the variable is defined.
+  set(catch2_cached_hash "")
   if(EXISTS "${catch2_header}")
     file(SHA256 "${catch2_header}" catch2_cached_hash)
   endif()
 
-  if(EXISTS "${catch2_header}" AND catch2_cached_hash STREQUAL catch2_hash)
-    message(STATUS "Using cached Catch2 header")
+  if(catch2_cached_hash STREQUAL catch2_hash)
+    message(STATUS "Using cached Catch2 v${catch2_fallback_version} header")
   else()
-    message(STATUS "Catch2 not found; downloading Catch2")
+    message(STATUS
+      "Catch2 not found on system — downloading v${catch2_fallback_version}")
 
-    # FetchContent would be better, but requires newer CMake.
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/catch2")
-    file(
-      DOWNLOAD ${catch2_url} "${catch2_header}"
-      STATUS status
-      EXPECTED_HASH SHA256=${catch2_hash})
-    list(GET status 0 error)
-    if(error)
-      message(FATAL_ERROR "Could not download ${catch2_url}, and Catch2 not found on your system.")
+
+    # Remove any stale / partially-downloaded file so we start clean.
+    if(EXISTS "${catch2_header}")
+      file(REMOVE "${catch2_header}")
     endif()
+
+    file(
+      DOWNLOAD "${catch2_url}" "${catch2_header}"
+      STATUS download_status
+      EXPECTED_HASH SHA256=${catch2_hash})
+
+    list(GET download_status 0 download_error_code)
+    list(GET download_status 1 download_error_msg)
+
+    if(NOT download_error_code EQUAL 0)
+      message(FATAL_ERROR
+        "Failed to download Catch2 v${catch2_fallback_version} header.\n"
+        "  URL:   ${catch2_url}\n"
+        "  Error: ${download_error_msg} (code ${download_error_code})\n"
+        "Install Catch2 system-wide or provide internet access during CMake "
+        "configuration.")
+    endif()
+
+    # Verify the written file matches the expected hash (guards against
+    # silent corruption that file(DOWNLOAD) may not report as an error).
+    file(SHA256 "${catch2_header}" catch2_dl_hash)
+    if(NOT catch2_dl_hash STREQUAL catch2_hash)
+      file(REMOVE "${catch2_header}")
+      message(FATAL_ERROR
+        "Downloaded Catch2 header SHA256 mismatch — file is corrupted.\n"
+        "  Expected: ${catch2_hash}\n"
+        "  Got:      ${catch2_dl_hash}\n"
+        "Delete the build directory and reconfigure, or install Catch2 "
+        "system-wide.")
+    endif()
+
+    message(STATUS
+      "Downloaded Catch2 v${catch2_fallback_version} header successfully")
   endif()
+
   add_library(catch_main main.cpp catch.hpp)
-  target_include_directories(catch_main PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
-                                               "${CMAKE_CURRENT_BINARY_DIR}")
+  target_include_directories(catch_main PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
 
 # Add special target that copies the data directory for tests
