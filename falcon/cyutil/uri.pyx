@@ -60,12 +60,13 @@ cdef inline int _cy_decode_hex(unsigned char nibble1, unsigned char nibble2):
 
 
 cdef unicode _cy_decode(unsigned char* data, Py_ssize_t start, Py_ssize_t end,
-                       Py_ssize_t encoded_start, bint unquote_plus):
+                       Py_ssize_t encoded_start, bint unquote_plus,
+                       const unsigned char* errors=b'replace'):
     # PERF(vytas): encoded_start being -1 signifies that the caller
     #   (cy_parse_query_string) has already verified that no encoding
     #   characters exist in the provided substring data[start:end].
     if encoded_start < 0:
-        return data[start:end].decode()
+        return data[start:end].decode('utf-8', errors.decode('ascii'))
 
     cdef unsigned char* result
     cdef Py_ssize_t src_start = start
@@ -113,13 +114,14 @@ cdef unicode _cy_decode(unsigned char* data, Py_ssize_t start, Py_ssize_t end,
             memcpy(result + dst_start, data + src_start,
                    end - src_start)
 
-        return result[:dst_start + end - src_start].decode('utf-8', 'replace')
+        return result[:dst_start + end - src_start].decode('utf-8', errors.decode('ascii'))
 
     finally:
         PyMem_Free(result)
 
 
-cdef _cy_handle_csv(dict result, bint keep_blank, unicode key, bytes value):
+cdef _cy_handle_csv(dict result, bint keep_blank, unicode key, bytes value,
+                     const unsigned char* errors=b'replace'):
     # NOTE(kgriffs): Falcon supports a more compact form of lists, in which the
     # elements are comma-separated and assigned to a single param instance. If
     # it turns out that very few people use this, it can be deprecated at some
@@ -141,7 +143,7 @@ cdef _cy_handle_csv(dict result, bint keep_blank, unicode key, bytes value):
         #   for 'foo=1,,3' as 'foo=1&foo=&foo=3'
         #   (but only if keep_blank is set to False).
         additional_values = [
-            _cy_decode(element, 0, len(element), 0, True)
+            _cy_decode(element, 0, len(element), 0, True, errors)
             for element in value.split(b',') if keep_blank or element
         ]
 
@@ -154,7 +156,7 @@ cdef _cy_handle_csv(dict result, bint keep_blank, unicode key, bytes value):
             result[key] = additional_values
 
     else:
-        decoded = _cy_decode(value, 0, len(value), 0, True)
+        decoded = _cy_decode(value, 0, len(value), 0, True, errors)
 
         if old_value is None:
             result[key] = decoded
@@ -165,7 +167,8 @@ cdef _cy_handle_csv(dict result, bint keep_blank, unicode key, bytes value):
 
 
 cdef _cy_parse_query_string(unsigned char* data, Py_ssize_t length,
-                            bint keep_blank, bint csv):
+                            bint keep_blank, bint csv,
+                            const unsigned char* errors=b'replace'):
     cdef Py_ssize_t pos
     cdef unsigned char current
 
@@ -193,18 +196,18 @@ cdef _cy_parse_query_string(unsigned char* data, Py_ssize_t length,
             #   Keep them in sync until they are improved to share code.
             if pos > start:
                 if partition >= 0:
-                    key = _cy_decode(data, start, partition, encoded_start_key, True)
+                    key = _cy_decode(data, start, partition, encoded_start_key, True, errors)
                     if csv and encoded_start_val >= 0:
-                        _cy_handle_csv(result, keep_blank, key, data[partition+1:pos])
+                        _cy_handle_csv(result, keep_blank, key, data[partition+1:pos], errors)
                         start = pos + 1
                         encoded_start_key = -1
                         encoded_start_val = -1
                         partition = -1
                         continue
 
-                    value = _cy_decode(data, partition+1, pos, encoded_start_val, True)
+                    value = _cy_decode(data, partition+1, pos, encoded_start_val, True, errors)
                 else:
-                    key = _cy_decode(data, start, pos, encoded_start_key, True)
+                    key = _cy_decode(data, start, pos, encoded_start_key, True, errors)
                     value = EMPTY_STRING
 
                 if value is not EMPTY_STRING or keep_blank:
@@ -245,14 +248,14 @@ cdef _cy_parse_query_string(unsigned char* data, Py_ssize_t length,
     #   Keep them in sync until they are improved to share code.
     if length > start:
         if partition >= 0:
-            key = _cy_decode(data, start, partition, encoded_start_key, True)
+            key = _cy_decode(data, start, partition, encoded_start_key, True, errors)
             if csv and encoded_start_val >= 0:
-                _cy_handle_csv(result, keep_blank, key, data[partition+1:length])
+                _cy_handle_csv(result, keep_blank, key, data[partition+1:length], errors)
                 return result
 
-            value = _cy_decode(data, partition+1, length, encoded_start_val, True)
+            value = _cy_decode(data, partition+1, length, encoded_start_val, True, errors)
         else:
-            key = _cy_decode(data, start, length, encoded_start_key, True)
+            key = _cy_decode(data, start, length, encoded_start_key, True, errors)
             value = EMPTY_STRING
 
         if value is not EMPTY_STRING or keep_blank:
@@ -366,16 +369,21 @@ cdef _cy_encode(unsigned char* data, Py_ssize_t length, Py_ssize_t encoded_lengt
 
 
 def parse_query_string(unicode query_string not None, bint keep_blank=False,
-                       bint csv=False):
+                       bint csv=False, *, errors='replace'):
     cdef bytes byte_string = query_string.encode('utf-8')
     cdef unsigned char* data = byte_string
-    return _cy_parse_query_string(data, len(byte_string), keep_blank, csv)
+    cdef bytes errors_bytes = errors.encode('ascii')
+    return _cy_parse_query_string(data, len(byte_string), keep_blank, csv,
+                                 errors_bytes)
 
 
-def decode(unicode encoded_uri not None, bint unquote_plus=True):
+def decode(unicode encoded_uri not None, bint unquote_plus=True,
+           errors='replace'):
     cdef bytes byte_string = encoded_uri.encode('utf-8')
     cdef unsigned char* data = byte_string
-    return _cy_decode(data, 0, len(byte_string), 0, unquote_plus)
+    cdef bytes errors_bytes = errors.encode('ascii')
+    return _cy_decode(data, 0, len(byte_string), 0, unquote_plus,
+                     errors_bytes)
 
 
 def encode(unicode uri not None):

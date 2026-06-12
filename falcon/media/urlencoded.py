@@ -59,7 +59,10 @@ class URLEncodedFormHandler(BaseHandler):
             # catch malicious input.
             body_str = body.decode('ascii')
             return parse_query_string(
-                body_str, keep_blank=self._keep_blank, csv=self._csv
+                body_str,
+                keep_blank=self._keep_blank,
+                csv=self._csv,
+                errors='strict',
             )
         except Exception as err:
             raise errors.MediaMalformedError('URL-encoded') from err

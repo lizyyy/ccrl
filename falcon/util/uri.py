@@ -233,7 +233,7 @@ Returns:
 """
 
 
-def _join_tokens_bytearray(tokens: list[bytes]) -> str:
+def _join_tokens_bytearray(tokens: list[bytes], errors: str = 'replace') -> str:
     decoded_uri = bytearray(tokens[0])
     for token in tokens[1:]:
         token_partial = token[:2]
@@ -244,10 +244,10 @@ def _join_tokens_bytearray(tokens: list[bytes]) -> str:
             decoded_uri += b'%' + token
 
     # Convert back to str
-    return decoded_uri.decode('utf-8', 'replace')
+    return decoded_uri.decode('utf-8', errors)
 
 
-def _join_tokens_list(tokens: list[bytes]) -> str:
+def _join_tokens_list(tokens: list[bytes], errors: str = 'replace') -> str:
     decoded = tokens[:1]
     # PERF(vytas): Do not copy list: a simple bool flag is fastest on PyPy JIT.
     skip = True
@@ -264,7 +264,7 @@ def _join_tokens_list(tokens: list[bytes]) -> str:
             decoded.append(b'%' + token)
 
     # Convert back to str
-    return b''.join(decoded).decode('utf-8', 'replace')
+    return b''.join(decoded).decode('utf-8', errors)
 
 
 # PERF(vytas): The best method to join many byte strings depends on the Python
@@ -279,7 +279,9 @@ def _join_tokens_list(tokens: list[bytes]) -> str:
 _join_tokens = _join_tokens_list if PYPY else _join_tokens_bytearray
 
 
-def decode(encoded_uri: str, unquote_plus: bool = True) -> str:
+def decode(
+    encoded_uri: str, unquote_plus: bool = True, errors: str = 'replace'
+) -> str:
     """Decode percent-encoded characters in a URI or query string.
 
     This function models the behavior of `urllib.parse.unquote_plus`,
@@ -294,6 +296,11 @@ def decode(encoded_uri: str, unquote_plus: bool = True) -> str:
             spaces (default ``True``). Typically you should set this
             to ``False`` when decoding any part of a URI other than the
             query string.
+        errors (str): Specifies how percent-decoded byte sequences that are
+            not valid UTF-8 should be handled. The default ``'replace'``
+            silently replaces them with the Unicode replacement character
+            (U+FFFD). Set to ``'strict'`` to raise a
+            :class:`UnicodeDecodeError` instead.
 
     Returns:
         str: A decoded URL. If the URL contains escaped non-ASCII
@@ -332,15 +339,19 @@ def decode(encoded_uri: str, unquote_plus: bool = True) -> str:
                 reencoded_uri += b'%' + token
 
         # Convert back to str
-        return reencoded_uri.decode('utf-8', 'replace')
+        return reencoded_uri.decode('utf-8', errors)
 
     # NOTE(vytas): Decode percent-encoded bytestring fragments and join them
     # back to a string using the platform-dependent method.
-    return _join_tokens(tokens)
+    return _join_tokens(tokens, errors)
 
 
 def parse_query_string(
-    query_string: str, keep_blank: bool = False, csv: bool = False
+    query_string: str,
+    keep_blank: bool = False,
+    csv: bool = False,
+    *,
+    errors: str = 'replace',
 ) -> dict[str, str | list[str]]:
     """Parse a query string into a dict.
 
@@ -377,6 +388,9 @@ def parse_query_string(
             `parse_qs_csv` at its default value (``False``) will cause the
             framework to treat commas as literal characters in each occurring
             parameter value.
+        errors (str): Specifies how percent-decoded byte sequences that are
+            not valid UTF-8 should be handled (default ``'replace'``).
+            Passed through to :func:`decode`.
 
     Returns:
         dict: A dictionary of (*name*, *value*) pairs, one per query
@@ -402,7 +416,7 @@ def parse_query_string(
         # Note(steffgrez): Falcon first decode name parameter for handle
         # utf8 character.
         if is_encoded:
-            k = decode(k)
+            k = decode(k, errors=errors)
 
         # NOTE(steffgrez): Falcon decode value at the last moment. So query
         # parser won't mix up between percent-encoded comma (as value) and
@@ -425,10 +439,10 @@ def parse_query_string(
                     # some elements are empty strings, such that the result
                     # will be the same for 'foo=1,,3' as 'foo=1&foo=&foo=3'.
                     additional_values = [
-                        decode(element) for element in values if element
+                        decode(element, errors=errors) for element in values if element
                     ]
                 else:
-                    additional_values = [decode(element) for element in values]
+                    additional_values = [decode(element, errors=errors) for element in values]
 
                 if isinstance(old_value, list):
                     old_value.extend(additional_values)
@@ -438,7 +452,7 @@ def parse_query_string(
 
             else:
                 if is_encoded:
-                    v = decode(v)
+                    v = decode(v, errors=errors)
 
                 if isinstance(old_value, list):
                     old_value.append(v)
@@ -458,11 +472,11 @@ def parse_query_string(
                     # NOTE(kgriffs): Normalize the result in the case that
                     # some elements are empty strings, such that the result
                     # will be the same for 'foo=1,,3' as 'foo=1&foo=&foo=3'.
-                    params[k] = [decode(element) for element in values if element]
+                    params[k] = [decode(element, errors=errors) for element in values if element]
                 else:
-                    params[k] = [decode(element) for element in values]
+                    params[k] = [decode(element, errors=errors) for element in values]
             elif is_encoded:
-                params[k] = decode(v)
+                params[k] = decode(v, errors=errors)
             else:
                 params[k] = v
 
