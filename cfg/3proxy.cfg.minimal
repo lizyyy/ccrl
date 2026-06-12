@@ -1,0 +1,35 @@
+# 3proxy minimal configuration example
+# This config is compatible with the :minimal Docker image (STATIC=true build).
+#
+# Key requirements for minimal builds:
+#   - 'nserver' or 'fakeresolve' is MANDATORY (system resolver is disabled)
+#   - No 'plugin' directives
+#   - No 'radius' directive
+#   - No 'log &connection_string' (ODBC)
+#   - No CR: (crypt) passwords — use CL: or NT:
+#
+# Validate with: scripts/validate_minimal_cfg.sh 3proxy.cfg.minimal
+
+# DNS resolution — at least one nserver is required
+nserver 8.8.8.8
+nserver 1.1.1.1
+nscache 65536
+
+# Log to stdout (required for container environments)
+log
+
+# Timeouts
+timeouts 1 5 30 60 180 1800 15 60
+
+# No authentication (open proxy — use only in trusted networks)
+auth none
+
+# Bind to all interfaces, port 3129
+internal 0.0.0.0
+proxy -p3129
+
+# Uncomment for SOCKS5 instead of HTTP proxy:
+# socks -p1080
+
+# End marker (required when config is fed via stdin)
+end

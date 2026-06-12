@@ -537,10 +537,27 @@ int WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int 
 #endif
 
   freeconf(&conf);
+
+  /*
+   * Print build feature summary so operators can immediately see
+   * which capabilities are available (especially important when
+   * running minimal / statically-linked builds).
+   */
+  print_build_features();
+
   res = readconfig(fp);
   conf.version++;
 
   if(res) RETURN(res);
+
+  /*
+   * Post-config validation: detect common misconfigurations caused by
+   * using a full-build config with a limited build (e.g. missing nserver
+   * when NOSTDRESOLVE is set).
+   */
+  res = validate_post_config();
+  if(res) RETURN(res);
+
   if(!writable){fclose(fp); fp = NULL;}
 
 #ifdef _WIN32

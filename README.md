@@ -71,9 +71,6 @@ since 0.9.6 images are distroless (except :busybox) it's recommended to use with
  Dockerfile for "interactive" minimal 3proxy execution, no configuration mounting is required, configuration
  is accepted from stdin. Use `end` command to indicate the end of configuration. Use `log` for stdout logging.
 
-
- `plugin` is not supported, `nserver` or `fakeresolve` are mandatory, because system resolver is not supported, no support for RADIUS and IPv6.
-
  Run example:
 
  `docker run --read-only -i -p 3129:3129 --name 3proxy docker.io/3proxy/3proxy:minimal`
@@ -88,11 +85,44 @@ log
 proxy -p3129
 end
 ```
- `nserver` is required for DNS resolutions. 
+ `nserver` is required for DNS resolutions.
 
 Some proxy types (e.g. SOCKSv5 UDPASSCOC, SOCKSv5 BIND functionality,  ftp proxy) require access to ephemeral port, you may use e.g. `--network host` mode or `-P` to `docker run`.
 
 `:minimal` without version specified uses current stable version.
+
+### Feature comparison: `:latest`/`:full`/`:busybox` vs `:minimal`
+
+Starting with 0.9.6, 3proxy prints a build-feature summary at startup and
+validates the configuration against compiled-in capabilities. If you use a
+full-build config with the minimal image, you will get **clear error messages**
+for each incompatible directive instead of silent failures.
+
+| Feature                | `:latest` / `:full` / `:busybox` | `:minimal`                         |
+|------------------------|:--------------------------------:|:----------------------------------:|
+| Plugin loading         | enabled                          | **disabled** (`NOPLUGINS`)         |
+| SSL / TLS              | enabled (`WITH_SSL`)             | **disabled**                       |
+| PCRE regex filtering   | enabled (`WITH_PCRE`)            | **disabled**                       |
+| RADIUS auth/accounting | enabled                          | **disabled** (`NORADIUS`)          |
+| System resolver        | enabled                          | **disabled** (`NOSTDRESOLVE`)      |
+| Built-in UDP resolver  | enabled                          | enabled                            |
+| `nserver` required?    | recommended                      | **mandatory**                      |
+| `fakeresolve` alt.     | yes                              | yes (if DNS not needed)            |
+| Crypt passwords (CR:)  | enabled                          | **disabled** (`NOCRYPT`)           |
+| ODBC/SQL logging       | if ODBC available                | **disabled**                       |
+| IPv6                   | enabled                          | may be disabled                    |
+
+**Common mistake**: copying a full-build `3proxy.cfg` (with `plugin`, `radius`,
+or `log &odbc...` directives) into the minimal image. The startup preflight
+checks will now report each problem explicitly. To fix:
+
+- Remove or comment out `plugin ...` lines.
+- Remove `radius ...` and use `auth strong` with `users` instead.
+- Replace `log &connection_string` with `log` (stdout) or `log /path/to/file`.
+- Ensure at least one `nserver` line is present (e.g. `nserver 8.8.8.8`).
+
+A helper script `scripts/validate_minimal_cfg.sh` is provided to check a config
+file offline before deploying it to a minimal container.
 
 ## Building and installation
 

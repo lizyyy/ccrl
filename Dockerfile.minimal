@@ -5,9 +5,25 @@
 #
 # This is busybox based docker with only 3proxy static executable.
 #
-# Limitations for minimal version:
-# no support for plugins and system resolver.
-# 'nserver' or 'fakeresolve' are mandatory in configuration.
+# ============================================================
+# MINIMAL BUILD — feature limitations (STATIC=true)
+# ============================================================
+# The following features are DISABLED at compile time:
+#
+#   NOPLUGINS      - no plugin loading (plugin directive will error)
+#   NOSTDRESOLVE   - system gethostbyname() resolver disabled;
+#                    'nserver' or 'fakeresolve' is MANDATORY
+#   NOCRYPT        - crypt(3) password hashes (CR:) not supported
+#   NORADIUS       - RADIUS auth/accounting not available (no OpenSSL)
+#   no WITH_SSL    - no TLS/SSL, no NT password hashes, no ssl_plugin
+#   no WITH_PCRE   - no regex filtering, no pcre_plugin
+#   no WITH_ODBC   - no ODBC/SQL logging
+#   no IPv6        - may be disabled depending on toolchain
+#
+# If you copy a full-build config into this image, 3proxy will now
+# print clear errors at startup for any incompatible directive
+# (plugin, radius, log &odbc, etc.) instead of silently failing.
+# ============================================================
 #
 # Build:
 #
@@ -15,7 +31,7 @@
 #
 # Run example:
 #
-# podman run --read-only -i -p 3129:3129 --name 3proxy 3proxy.minimal  
+# podman run --read-only -i -p 3129:3129 --name 3proxy 3proxy.minimal
 #or
 # podman start -ai 3proxy
 #<nserver 8.8.8.8

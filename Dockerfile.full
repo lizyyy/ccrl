@@ -2,6 +2,22 @@
 #
 # Examples are for podman, for docker change 'podman' to 'docker'
 #
+# ============================================================
+# FULL BUILD — feature summary (LIBSTATIC=true)
+# ============================================================
+# The following features are ENABLED:
+#
+#   WITH_SSL    - TLS/SSL, NT password hashes, ssl_plugin (built-in)
+#   WITH_PCRE   - regex filtering, pcre_plugin (built-in)
+#   Plugins     - StringsPlugin, TrafficPlugin, TransparentPlugin,
+#                 FilePlugin (loaded via 'plugin' directive)
+#   RADIUS      - RADIUS auth/accounting (requires OpenSSL)
+#   Resolver    - system gethostbyname() + built-in UDP resolver
+#   Crypt       - crypt(3) password hashes (CR:) supported
+#
+# Compare with Dockerfile.minimal which disables most of these.
+# ============================================================
+#
 #to build:
 # podman build -f Dockerfile.full -t 3proxy.full .
 #to run:

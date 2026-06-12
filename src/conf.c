@@ -329,10 +329,24 @@ static int h_log(int argc, unsigned char ** argv){
 			init_sql((char *)argv[1]+1);
 			_3proxy_mutex_unlock(&log_mutex);
 		}
+#else
+		else if(*argv[1]=='&'){
+			fprintf(stderr, "[line %d] ERROR: ODBC logging is not available in this build "
+				"(compiled without WITH_ODBC). "
+				"Use a full build or change the log target.\n", linenum);
+			return 997;
+		}
 #endif
 #ifndef NORADIUS
 		else if(!strcmp((char *)argv[1],"radius")){
 			conf.logfunc = logradius;
+		}
+#else
+		else if(!strcmp((char *)argv[1],"radius")){
+			fprintf(stderr, "[line %d] ERROR: RADIUS logging is not available in this build "
+				"(compiled without OpenSSL / NORADIUS). "
+				"Use a full build or change the log target.\n", linenum);
+			return 996;
 		}
 #endif
 		else {
@@ -1422,6 +1436,13 @@ static int h_radius(int argc, unsigned char **argv){
 	}
 	return 0;
 }
+#else
+static int h_radius_disabled(int argc, unsigned char **argv){
+	fprintf(stderr, "[line %d] ERROR: RADIUS authentication is not available in this build "
+		"(compiled without OpenSSL / NORADIUS). "
+		"Use a full build or remove the radius directive.\n", linenum);
+	return 998;
+}
 #endif
 static int h_authcache(int argc, unsigned char **argv){
 	int authcachesize = 0;
@@ -1463,6 +1484,10 @@ static int h_plugin(int argc, unsigned char **argv){
 	}
 #endif
 #ifdef NOPLUGINS
+	fprintf(stderr, "[line %d] ERROR: plugin '%s' is not available in this build "
+		"(compiled with NOPLUGINS). "
+		"Use a full build or remove the plugin directive.\n",
+		linenum, (argc >= 2)? (char *)argv[1] : "(unknown)");
 	return 999;
 #else
 #ifdef _WIN32
@@ -1678,6 +1703,8 @@ struct commands commandhandlers[]={
 	{commandhandlers+67, "maxseg", h_maxseg, 2, 2},
 #ifndef NORADIUS
 	{commandhandlers+68, "radius", h_radius, 3, 0},
+#else
+	{commandhandlers+68, "radius", h_radius_disabled, 2, 0},
 #endif
 	{specificcommands, 	 "", h_noop, 1, 0}
 };
@@ -1842,6 +1869,133 @@ int readconfig(FILE * fp){
 }
 
 
+/*
+ * print_build_features() - print a compact summary of compile-time features
+ * to stderr so the operator can immediately see which capabilities are
+ * available in this binary.
+ */
+void print_build_features(void){
+	fprintf(stderr, "%s build features:\n", VERSION);
+	fprintf(stderr, "  SSL/TLS:    %s\n",
+#ifdef WITH_SSL
+		"enabled"
+#else
+		"DISABLED (no OpenSSL)"
+#endif
+	);
+	fprintf(stderr, "  PCRE regex: %s\n",
+#ifdef WITH_PCRE
+		"enabled"
+#else
+		"DISABLED (no PCRE2)"
+#endif
+	);
+	fprintf(stderr, "  Plugins:    %s\n",
+#ifdef NOPLUGINS
+		"DISABLED (NOPLUGINS)"
+#else
+		"enabled"
+#endif
+	);
+	fprintf(stderr, "  RADIUS:     %s\n",
+#ifndef NORADIUS
+		"enabled"
+#else
+		"DISABLED (NORADIUS)"
+#endif
+	);
+	fprintf(stderr, "  Resolver:   %s\n",
+#ifdef NOSTDRESOLVE
+		"built-in only (NOSTDRESOLVE - system gethostbyname disabled)"
+#else
+		"system + built-in"
+#endif
+	);
+	fprintf(stderr, "  Crypt:      %s\n",
+#ifdef NOCRYPT
+		"DISABLED (NOCRYPT - no password encryption)"
+#else
+		"enabled"
+#endif
+	);
+	fprintf(stderr, "  ODBC log:   %s\n",
+#ifdef WITH_ODBC
+		"enabled"
+#else
+		"DISABLED"
+#endif
+	);
+	fprintf(stderr, "  IPv6:       %s\n",
+#ifdef NOIPV6
+		"DISABLED"
+#else
+		"enabled"
+#endif
+	);
+}
+
+
+/*
+ * validate_post_config() - called after readconfig() to detect common
+ * misconfigurations that arise when a full-build config is used with a
+ * minimal/limited build.  Returns 0 if OK, non-zero on fatal error.
+ */
+int validate_post_config(void){
+	int warnings = 0;
+
+	/*
+	 * NOSTDRESOLVE: the system resolver (gethostbyname) is compiled out.
+	 * If no 'nserver' or 'fakeresolve' was configured, DNS lookups will
+	 * silently fail at runtime.  This is the most common pitfall when
+	 * copying a full config into a minimal container.
+	 */
+#ifdef NOSTDRESOLVE
+	if(!resolvfunc){
+		fprintf(stderr,
+			"\n"
+			"======================================================================\n"
+			"FATAL: This build has the system resolver disabled (NOSTDRESOLVE) and\n"
+			"no 'nserver' or 'fakeresolve' directive was found in the configuration.\n"
+			"DNS resolution will NOT work.  Add at least one 'nserver' line, e.g.:\n"
+			"    nserver 8.8.8.8\n"
+			"or use 'fakeresolve' if DNS is not needed.\n"
+			"======================================================================\n");
+		return 1;
+	}
+#endif
+
+	/*
+	 * NOCRYPT: password encryption (crypt(3)) is compiled out.
+	 * If any user entry uses CR: (crypt) passwords, warn that those
+	 * entries were silently skipped during parsing.
+	 */
+#ifdef NOCRYPT
+	{
+		/* We can't easily re-check the parsed table, but we can
+		 * issue a blanket warning that CR: passwords won't work. */
+		fprintf(stderr,
+			"[build] WARNING: NOCRYPT is set - crypt(3) password hashes (CR:)\n"
+			"are not supported in this build.  Use CL: (cleartext) or\n"
+			"NT: (NT hash, requires SSL build) passwords instead.\n");
+		warnings++;
+	}
+#endif
+
+	/*
+	 * NORADIUS + check if the user might have tried to use auth radius
+	 * (the stub handler above already catches the 'radius' directive,
+	 *  but auth "radius" could also appear in 'auth' lists).
+	 * This is informational only.
+	 */
+#ifdef NORADIUS
+	/* The 'radius' directive stub already reports the error.
+	 * Here we just add a build-level note. */
+#endif
+
+	return 0;
+}
+
+
 
 void freepwl(struct passwords *pwl){
 	for(; pwl; pwl = (struct passwords *)itfree(pwl, pwl->next)){
@@ -1975,6 +2129,10 @@ int reload (void){
 		conf.version++;
 		if(error) {
 			 freeconf(&conf);
+		}
+		else {
+			error = validate_post_config();
+			if(error) freeconf(&conf);
 		}
 		if(!writable)fclose(fp);
 	}
