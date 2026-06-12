@@ -256,28 +256,73 @@ Display diagnostics to help resolve problems:
 
 ## Custom Mirror
 
-If you would like to use a different Node.js mirror which has the same layout as the default <https://nodejs.org/dist/>, you can define `N_NODE_MIRROR`.
+`n` uses two mirror variables to control where Node.js binaries are downloaded from.
+
+### `N_NODE_MIRROR` — standard releases
+
+Used for normal version requests such as `lts`, `latest`, or a specific version like `16.19.0`.
+The default is <https://nodejs.org/dist/>. The mirror must have the same directory layout
+as the default (an `index.tab` file and versioned subdirectories containing tarballs).
+
+    export N_NODE_MIRROR=https://npmmirror.com/mirrors/node
+
+The legacy, unprefixed variable `NODE_MIRROR` is still recognised as a fallback when
+`N_NODE_MIRROR` is not set. The resolution order is:
+
+    N_NODE_MIRROR  →  NODE_MIRROR  →  https://nodejs.org/dist
+
+### `N_NODE_DOWNLOAD_MIRROR` — nightly, rc, and other pre-release builds
+
+Used automatically when the requested version belongs to a pre-release download
+folder. The default is <https://nodejs.org/download>.
+
+The recognised folder names are:
+
+- `nightly`
+- `next-nightly`
+- `rc`
+- `release`
+- `test`
+- `v8-canary`
+
+When you run a command like `n install nightly` or `n install rc/10`, `n` switches
+from `N_NODE_MIRROR` to `${N_NODE_DOWNLOAD_MIRROR}/<folder>` for that operation.
+Standard version requests (e.g. `lts`, `18.17.0`) always use `N_NODE_MIRROR` instead.
+
+    export N_NODE_DOWNLOAD_MIRROR=https://npmmirror.com/mirrors/node
+
+### Examples
 
 One example is for users in China who can define:
 
     export N_NODE_MIRROR=https://npmmirror.com/mirrors/node
+    export N_NODE_DOWNLOAD_MIRROR=https://npmmirror.com/mirrors/node
 
-Another example is the Node.js [unofficial-builds project](https://github.com/nodejs/unofficial-builds/) which has downloads for some platforms not made available officially, such as armv6l (Raspberry Pi) and 32-bit x86.
+Another example is the Node.js [unofficial-builds project](https://github.com/nodejs/unofficial-builds/)
+which has downloads for some platforms not made available officially, such as armv6l (Raspberry Pi) and 32-bit x86.
 
     export N_NODE_MIRROR=https://unofficial-builds.nodejs.org/download/release
 
-You may need to specify the architecture explicitly if not autodetected by `n`, such as using `musl` `libc` on Alpine. You can do that with `N_ARCH` or `--arch`:
+You may need to specify the architecture explicitly if not autodetected by `n`,
+such as using `musl` `libc` on Alpine. You can do that with `N_ARCH` or `--arch`:
 
     export N_NODE_MIRROR=https://unofficial-builds.nodejs.org/download/release
     export N_ARCH=x64-musl
     apk add bash curl libstdc++
     n install lts
 
-If the custom mirror requires authentication you can add the [url-encoded](https://urlencode.org) username and password into the URL. e.g.
+### Authenticated mirrors
+
+If the custom mirror requires authentication you can add the
+[url-encoded](https://urlencode.org) username and password into the URL:
 
     export N_NODE_MIRROR=https://encoded-username:encoded-password@host:port/path
 
-There is also `N_NODE_DOWNLOAD_MIRROR` for a different mirror with same layout as the default <https://nodejs.org/download>.
+The password is masked in all output produced by `n`. Anywhere a mirror URL is
+printed — fetch logs, error messages, and `n doctor` diagnostics — the password
+portion is replaced with `****`:
+
+    https://encoded-username:****@host:port/path/...
 
 ## Custom Architecture
 
@@ -319,8 +364,8 @@ You can be explicit to get the desired behaviour whatever the environment variab
 
 In brief:
 
-- `N_NODE_MIRROR`: see [Custom Mirror](#custom-mirror)
-- `N_NODE_DOWNLOAD_MIRROR`: see [Custom Mirror](#custom-mirror)
+- `N_NODE_MIRROR`: mirror for standard Node.js releases (default `https://nodejs.org/dist`). The legacy `NODE_MIRROR` is used as a fallback if `N_NODE_MIRROR` is not set. See [Custom Mirror](#custom-mirror).
+- `N_NODE_DOWNLOAD_MIRROR`: mirror for nightly, rc, and other pre-release builds (default `https://nodejs.org/download`). See [Custom Mirror](#custom-mirror).
 - support for [NO_COLOR](https://no-color.org) and [CLICOLOR=0](https://bixense.com/clicolors) for controlling use of ANSI color codes
 - `N_MAX_REMOTE_MATCHES` to change the default `ls-remote` maximum of 20 matching versions
 - `N_PRESERVE_NPM`: see [Preserving npm](#preserving-npm)
