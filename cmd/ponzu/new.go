@@ -34,35 +34,69 @@ over the network.`,
 	},
 }
 
-// name2path transforns a project name to an absolute path
+// name2path transforms a project name into an absolute path within a GOPATH's
+// src directory. The project name may be:
+//   - "." for the current working directory
+//   - an absolute path, which is validated as-is
+//   - a relative import path such as "github.com/user/proj", which is placed
+//     under the first GOPATH's src (the historical Ponzu behavior)
+//
+// In every case the resolved path must live inside one of the $GOPATH/src
+// directories. It returns the absolute path together with os.ErrExist if the
+// path already exists, or a nil error if the path is free to be created.
 func name2path(projectName string) (string, error) {
-	gopath, err := getGOPATH()
+	gopaths, err := getGOPATHs()
 	if err != nil {
 		return "", err
 	}
-	gosrc := filepath.Join(gopath, "src")
 
-	path := projectName
-	// support current directory
-	if path == "." {
+	var path string
+	switch {
+	case projectName == ".":
 		path, err = os.Getwd()
 		if err != nil {
 			return "", err
 		}
-	} else {
-		path = filepath.Join(gosrc, path)
+	case filepath.IsAbs(projectName):
+		// an absolute path is taken verbatim; joining it onto $GOPATH/src
+		// (as the old code did) would nest it incorrectly
+		path = projectName
+	default:
+		// a relative import path is created under the primary GOPATH's src,
+		// preserving the legacy 'ponzu new github.com/user/proj' workflow
+		path = filepath.Join(gopaths[0], "src", projectName)
 	}
 
-	// make sure path is inside $GOPATH/src
-	srcrel, err := filepath.Rel(gosrc, path)
-	if err != nil {
-		return "", err
+	// resolve symlinks so the comparison below is stable even when the working
+	// directory or GOPATH is reached through a symlink
+	path = resolveSymlinks(path)
+
+	// the resolved path must be inside one of the configured $GOPATH/src dirs
+	inside := false
+	for _, gp := range gopaths {
+		gosrc := resolveSymlinks(filepath.Join(gp, "src"))
+
+		rel, relErr := filepath.Rel(gosrc, path)
+		if relErr != nil {
+			continue
+		}
+		if rel == "." {
+			return "", fmt.Errorf("path '%s' must not be %s itself", path, filepath.Join("$GOPATH", "src"))
+		}
+		// a relative path that has to climb out of gosrc (".." or "../...") is
+		// not inside it; try the next GOPATH entry
+		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		inside = true
+		break
 	}
-	if len(srcrel) >= 2 && srcrel[:2] == ".." {
-		return "", fmt.Errorf("path '%s' must be inside '%s'", projectName, gosrc)
-	}
-	if srcrel == "." {
-		return "", fmt.Errorf("path '%s' must not be %s", path, filepath.Join("GOPATH", "src"))
+	if !inside {
+		srcs := make([]string, len(gopaths))
+		for i, gp := range gopaths {
+			srcs[i] = filepath.Join(gp, "src")
+		}
+		return "", fmt.Errorf("path '%s' must be inside a GOPATH src directory (%s)", path, strings.Join(srcs, ", "))
 	}
 
 	_, err = os.Stat(path)
@@ -70,12 +104,9 @@ func name2path(projectName string) (string, error) {
 		return "", err
 	}
 	if err == nil {
-		err = os.ErrExist
-	} else if os.IsNotExist(err) {
-		err = nil
+		return path, os.ErrExist
 	}
-
-	return path, err
+	return path, nil
 }
 
 func newProjectInDir(path string) error {
@@ -124,9 +155,9 @@ func createProjectInDir(path string) error {
 	repo := ponzuRepo
 	local := filepath.Join(gopath, "src", filepath.Join(repo...))
 	network := "https://" + strings.Join(repo, "/") + ".git"
-	if !strings.HasPrefix(path, gopath) {
-		path = filepath.Join(gopath, path)
-	}
+	// path is already an absolute, validated location returned by name2path
+	// (or os.Getwd for upgrades), so it must not be re-joined onto gopath:
+	// doing so corrupted absolute paths and paths inside a secondary GOPATH.
 
 	// create the directory or overwrite it
 	err = os.MkdirAll(path, os.ModeDir|os.ModePerm)
