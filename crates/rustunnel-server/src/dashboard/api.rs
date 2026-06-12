@@ -1811,11 +1811,19 @@ async fn openapi_spec() -> impl IntoResponse {
                     "operationId": "getTunnelHistory",
                     "security": [{ "bearerAuth": [] }],
                     "parameters": [
-                        { "name": "limit",    "in": "query", "schema": { "type": "integer", "default": 50 } },
-                        { "name": "offset",   "in": "query", "schema": { "type": "integer", "default": 0 } },
-                        { "name": "protocol", "in": "query", "schema": { "type": "string", "enum": ["http","tcp"] } }
+                        { "name": "limit",    "in": "query", "schema": { "type": "integer", "default": 50, "minimum": 1, "maximum": 500 } },
+                        { "name": "offset",   "in": "query", "schema": { "type": "integer", "default": 0, "minimum": 0 } },
+                        { "name": "protocol", "in": "query", "schema": { "type": "string", "enum": ["http","https","tcp","udp","p2p"] } },
+                        { "name": "token_id", "in": "query", "schema": { "type": "string" } },
+                        { "name": "active",   "in": "query", "schema": { "type": "boolean" } },
+                        { "name": "sort_by",  "in": "query", "schema": { "type": "string", "default": "started", "enum": ["started","duration","protocol"] } },
+                        { "name": "sort_dir", "in": "query", "schema": { "type": "string", "default": "desc", "enum": ["asc","desc"] } }
                     ],
-                    "responses": { "200": { "description": "{ total, entries[] }" } }
+                    "responses": {
+                        "200": { "description": "{ total, entries[] }" },
+                        "400": { "description": "Invalid query parameter (limit, offset, sort_by, sort_dir, or protocol)" },
+                        "401": { "description": "Unauthorized" }
+                    }
                 }
             }
         },
@@ -1833,13 +1841,26 @@ async fn openapi_spec() -> impl IntoResponse {
 
 // ── tunnel history ────────────────────────────────────────────────────────────
 
+/// Hard ceiling for `?limit=` — prevents unbounded queries on large
+/// `tunnel_log` tables (DoS vector).
+const HISTORY_MAX_LIMIT: i64 = 500;
+
+/// Protocols accepted by the `?protocol=` filter.
+const HISTORY_VALID_PROTOCOLS: &[&str] = &["http", "https", "tcp", "udp", "p2p"];
+
+/// Columns accepted by the `?sort_by=` parameter.
+const HISTORY_VALID_SORT_BY: &[&str] = &["started", "duration", "protocol"];
+
+/// Directions accepted by the `?sort_dir=` parameter.
+const HISTORY_VALID_SORT_DIR: &[&str] = &["asc", "desc"];
+
 #[derive(Deserialize)]
 struct HistoryQuery {
     #[serde(default = "default_history_limit")]
     limit: i64,
     #[serde(default)]
     offset: i64,
-    /// Filter by protocol: "http" or "tcp".
+    /// Filter by protocol: "http", "https", "tcp", "udp", or "p2p".
     protocol: Option<String>,
     /// Filter by API token ID.
     token_id: Option<String>,
@@ -1850,6 +1871,82 @@ struct HistoryQuery {
     sort_by: String,
     /// Sort direction: "desc" (default) or "asc".
     #[serde(default = "default_sort_dir")]
+    sort_dir: String,
+}
+
+impl HistoryQuery {
+    /// Validate and normalise the query parameters.
+    ///
+    /// On success, returns the (possibly clamped) `(limit, offset)` and
+    /// lowercased `sort_by` / `sort_dir` / `protocol` values.
+    /// On failure, returns a human-readable error message suitable for
+    /// a `400 Bad Request` response.
+    fn validate(self) -> Result<ValidatedHistoryQuery, String> {
+        // limit
+        if self.limit < 1 {
+            return Err("limit must be >= 1".into());
+        }
+        if self.limit > HISTORY_MAX_LIMIT {
+            return Err(format!("limit must be <= {HISTORY_MAX_LIMIT}"));
+        }
+
+        // offset
+        if self.offset < 0 {
+            return Err("offset must be >= 0".into());
+        }
+
+        // sort_by (case-insensitive, normalise to lowercase)
+        let sort_by = self.sort_by.to_lowercase();
+        if !HISTORY_VALID_SORT_BY.contains(&sort_by.as_str()) {
+            return Err(format!(
+                "sort_by must be one of: {}",
+                HISTORY_VALID_SORT_BY.join(", ")
+            ));
+        }
+
+        // sort_dir (case-insensitive, normalise to lowercase)
+        let sort_dir = self.sort_dir.to_lowercase();
+        if !HISTORY_VALID_SORT_DIR.contains(&sort_dir.as_str()) {
+            return Err(format!(
+                "sort_dir must be one of: {}",
+                HISTORY_VALID_SORT_DIR.join(", ")
+            ));
+        }
+
+        // protocol (case-insensitive, normalise to lowercase)
+        let protocol = match self.protocol {
+            Some(p) => {
+                let p = p.to_lowercase();
+                if !HISTORY_VALID_PROTOCOLS.contains(&p.as_str()) {
+                    return Err(format!(
+                        "protocol must be one of: {}",
+                        HISTORY_VALID_PROTOCOLS.join(", ")
+                    ));
+                }
+                Some(p)
+            }
+            None => None,
+        };
+
+        Ok(ValidatedHistoryQuery {
+            limit: self.limit,
+            offset: self.offset,
+            protocol,
+            token_id: self.token_id,
+            active: self.active,
+            sort_by,
+            sort_dir,
+        })
+    }
+}
+
+struct ValidatedHistoryQuery {
+    limit: i64,
+    offset: i64,
+    protocol: Option<String>,
+    token_id: Option<String>,
+    active: Option<bool>,
+    sort_by: String,
     sort_dir: String,
 }
 
@@ -1880,21 +1977,28 @@ async fn tunnel_history(
         return e.into_response();
     }
 
-    let proto = q.protocol.as_deref();
-    let token_id = q.token_id.as_deref();
+    let vq = match q.validate() {
+        Ok(vq) => vq,
+        Err(msg) => {
+            return (StatusCode::BAD_REQUEST, Json(ErrBody { error: msg })).into_response();
+        }
+    };
+
+    let proto = vq.protocol.as_deref();
+    let token_id = vq.token_id.as_deref();
 
     let (entries, total) = tokio::join!(
         db::list_tunnel_history(
             &state.db.pg,
-            q.limit,
-            q.offset,
+            vq.limit,
+            vq.offset,
             proto,
             token_id,
-            q.active,
-            &q.sort_by,
-            &q.sort_dir,
+            vq.active,
+            &vq.sort_by,
+            &vq.sort_dir,
         ),
-        db::count_tunnel_history(&state.db.pg, proto, token_id, q.active),
+        db::count_tunnel_history(&state.db.pg, proto, token_id, vq.active),
     );
 
     match (entries, total) {
