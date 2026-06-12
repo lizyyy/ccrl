@@ -415,3 +415,82 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
             }
         }
     }
+
+## 回调通知自定义 Header
+
+notify 模块可以在发出的 HTTP 回调请求（`on_publish`、`on_play`、`on_record_done` 等）中附带自定义 HTTP header，用于向后端鉴权服务传递认证令牌、客户端标识或其他元数据。
+
+### 指令
+
+    notify_header <名称> <值>;
+
+* **上下文：** `rtmp`、`server`、`application`、`recorder`
+* 可以声明多条 `notify_header` 指令，所有 header 会随每个回调一起发出。
+* header 会从父级上下文继承（在 `server` 中声明的 header 对所有子 `application` 块可见）。
+* header 值支持 RTMP 会话变量：`$app`、`$flashver`、`$swfurl`、`$tcurl`、`$pageurl`、`$addr`（客户端 IP）。
+* 保留 header 名称 —— `Host`、`Content-Type`、`Content-Length`、`Connection` —— 在配置解析时会被拒绝。
+* 值中如果包含字面量 `\r` / `\n` 将被拒绝，以防止 HTTP header 注入攻击。
+
+### 示例
+
+```nginx
+rtmp {
+    server {
+        listen 1935;
+
+        # 本 server 所有回调的固定 token
+        notify_header "X-Auth-Token" "my-secret-token";
+
+        # 动态值：回调时解析为客户端 IP
+        notify_header "X-Client-IP" "$addr";
+
+        application live {
+            live on;
+
+            on_publish http://auth.internal:8080/on_publish;
+            on_play    http://auth.internal:8080/on_play;
+            on_record_done http://auth.internal:8080/on_record_done;
+
+            # application 级别的 header
+            notify_header "X-App" "$app";
+        }
+    }
+}
+```
+
+### 使用本地回调服务验证
+
+使用一个简单的 Python HTTP 服务器来检查回调端点收到的 header：
+
+```python
+# callback_inspect.py
+from http.server import HTTPServer, BaseHTTPRequestHandler
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(length).decode()
+        print(f"\n=== {self.command} {self.path} ===")
+        print("Headers:")
+        for k, v in self.headers.items():
+            print(f"  {k}: {v}")
+        print(f"Body: {body}")
+        self.send_response(200)
+        self.end_headers()
+
+    do_GET = do_POST
+
+HTTPServer(('0.0.0.0', 8080), Handler).serve_forever()
+```
+
+步骤：
+
+1. 启动检查服务：`python3 callback_inspect.py`
+2. nginx 配置中添加：
+   ```nginx
+   notify_header "X-Auth-Token" "test123";
+   notify_header "X-Client-IP"  "$addr";
+   on_publish http://127.0.0.1:8080/on_publish;
+   ```
+3. 推流：`ffmpeg -re -i input.mp4 -c copy -f flv rtmp://localhost/live/test`
+4. 观察检查服务输出 —— 自定义 header（`X-Auth-Token`、`X-Client-IP`）应出现在标准 header 旁边。

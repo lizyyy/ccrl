@@ -25,6 +25,12 @@ typedef ngx_int_t (*ngx_rtmp_netcall_handle_pt)(ngx_rtmp_session_t *s,
 #define NGX_RTMP_NETCALL_HTTP_POST  1
 
 
+typedef struct {
+    ngx_str_t                     name;
+    ngx_str_t                     value;
+} ngx_rtmp_netcall_header_t;
+
+
 /* If handle is NULL then netcall is created detached
  * which means it's completely independent of RTMP
  * session and its result is never visible to anyone.
@@ -54,7 +60,7 @@ ngx_chain_t * ngx_rtmp_netcall_http_format_session(ngx_rtmp_session_t *s,
         ngx_pool_t *pool);
 ngx_chain_t * ngx_rtmp_netcall_http_format_request(ngx_int_t method,
         ngx_str_t *host, ngx_str_t *uri, ngx_chain_t *args, ngx_chain_t *body,
-        ngx_pool_t *pool, ngx_str_t *content_type);
+        ngx_pool_t *pool, ngx_str_t *content_type, ngx_array_t *headers);
 ngx_chain_t * ngx_rtmp_netcall_http_skip_header(ngx_chain_t *in);
 
 

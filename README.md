@@ -416,3 +416,82 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             }
         }
     }
+
+## Notify Custom Headers
+
+The notify module can attach custom HTTP headers to outbound callback requests (`on_publish`, `on_play`, `on_record_done`, etc.). This is useful for passing authentication tokens, client identification, or any other metadata to backend services.
+
+### Directive
+
+    notify_header <name> <value>;
+
+* **Context:** `rtmp`, `server`, `application`, `recorder`
+* Multiple `notify_header` directives can be declared; all headers are sent with every callback.
+* Headers are inherited from parent contexts (a header declared in `server` is visible in all child `application` blocks).
+* Header values support RTMP session variables: `$app`, `$flashver`, `$swfurl`, `$tcurl`, `$pageurl`, `$addr` (client IP).
+* Reserved header names — `Host`, `Content-Type`, `Content-Length`, `Connection` — are rejected at config time.
+* Literal `\r` / `\n` in values are rejected to prevent HTTP header injection.
+
+### Example
+
+```nginx
+rtmp {
+    server {
+        listen 1935;
+
+        # fixed token for all callbacks in this server
+        notify_header "X-Auth-Token" "my-secret-token";
+
+        # dynamic: resolved to the client IP at callback time
+        notify_header "X-Client-IP" "$addr";
+
+        application live {
+            live on;
+
+            on_publish http://auth.internal:8080/on_publish;
+            on_play    http://auth.internal:8080/on_play;
+            on_record_done http://auth.internal:8080/on_record_done;
+
+            # application-level header
+            notify_header "X-App" "$app";
+        }
+    }
+}
+```
+
+### Verifying with a Local Callback Service
+
+Use a simple Python HTTP server to inspect the headers received by the callback endpoint:
+
+```python
+# callback_inspect.py
+from http.server import HTTPServer, BaseHTTPRequestHandler
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(length).decode()
+        print(f"\n=== {self.command} {self.path} ===")
+        print("Headers:")
+        for k, v in self.headers.items():
+            print(f"  {k}: {v}")
+        print(f"Body: {body}")
+        self.send_response(200)
+        self.end_headers()
+
+    do_GET = do_POST
+
+HTTPServer(('0.0.0.0', 8080), Handler).serve_forever()
+```
+
+Steps:
+
+1. Start the inspector: `python3 callback_inspect.py`
+2. Configure nginx with:
+   ```nginx
+   notify_header "X-Auth-Token" "test123";
+   notify_header "X-Client-IP"  "$addr";
+   on_publish http://127.0.0.1:8080/on_publish;
+   ```
+3. Publish a stream: `ffmpeg -re -i input.mp4 -c copy -f flv rtmp://localhost/live/test`
+4. Observe the inspector output — custom headers (`X-Auth-Token`, `X-Client-IP`) should appear alongside the standard headers.

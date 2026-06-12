@@ -1006,7 +1006,8 @@ ngx_rtmp_play_remote_create(ngx_rtmp_session_t *s, void *arg, ngx_pool_t *pool)
 
     return ngx_rtmp_netcall_http_format_request(NGX_RTMP_NETCALL_HTTP_GET,
                                                 &pe->url->host, &uri,
-                                                NULL, NULL, pool, &text_plain);
+                                                NULL, NULL, pool, &text_plain,
+                                                NULL);
 }
 
 
