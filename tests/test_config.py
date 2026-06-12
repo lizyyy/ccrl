@@ -538,6 +538,59 @@ prepend_sys_path = [
             ],
         )
 
+    @testing.combinations(
+        "version_locations",
+        "prepend_sys_path",
+        argnames="param_name",
+    )
+    @testing.variation(
+        "bad_type", ["all_int", "all_bool", "mixed_with_int"]
+    )
+    def test_toml_list_non_string_items(
+        self,
+        pyproject_only_env,
+        param_name,
+        bad_type: testing.Variation,
+    ):
+        cfg = pyproject_only_env
+        with cfg._toml_file_path.open("w") as file_:
+            if bad_type.all_int:
+                list_value = "[1, 2]"
+                expected_type = "int"
+                expected_index = 0
+            elif bad_type.all_bool:
+                list_value = "[true, false]"
+                expected_type = "bool"
+                expected_index = 0
+            elif bad_type.mixed_with_int:
+                list_value = '["valid/path", 42]'
+                expected_type = "int"
+                expected_index = 1
+            else:
+                bad_type.fail()
+
+            file_.write(
+                f"""
+[tool.alembic]
+script_location = "%(here)s/scripts"
+
+{param_name} = {list_value}
+"""
+            )
+        if "toml_alembic_config" in cfg.__dict__:
+            cfg.__dict__.pop("toml_alembic_config")
+
+        with expect_raises_message(
+            util.CommandError,
+            f"TOML configuration key '{param_name}' is expected to "
+            f"contain a list of strings, but item at index "
+            f"{expected_index} is of type '{expected_type}'",
+        ):
+            if param_name == "version_locations":
+                cfg.get_version_locations_list()
+            else:
+                cfg.get_prepend_sys_paths_list()
+
     def test_write_hooks(self, pyproject_only_env):
 
         cfg = pyproject_only_env

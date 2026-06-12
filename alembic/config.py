@@ -500,11 +500,37 @@ class Config:
                 value = value % (self.toml_args)
             elif isinstance(value, list):
                 if value and isinstance(value[0], dict):
+                    for i, dv in enumerate(value):
+                        if not isinstance(dv, dict):
+                            raise util.CommandError(
+                                f"TOML configuration key {name!r} "
+                                f"is expected to contain a list of "
+                                f"tables, but item at index {i} is "
+                                f"of type '{type(dv).__name__}'"
+                            )
+                        for k, v in dv.items():
+                            if not isinstance(v, str):
+                                raise util.CommandError(
+                                    f"TOML configuration key "
+                                    f"{name!r} contains a non-string"
+                                    f" value for sub-key {k!r} in "
+                                    f"item at index {i}: expected "
+                                    f"string, got "
+                                    f"'{type(v).__name__}'"
+                                )
                     value = [
                         {k: v % (self.toml_args) for k, v in dv.items()}
                         for dv in value
                     ]
                 else:
+                    for i, v in enumerate(value):
+                        if not isinstance(v, str):
+                            raise util.CommandError(
+                                f"TOML configuration key {name!r} "
+                                f"is expected to contain a list of "
+                                f"strings, but item at index {i} is"
+                                f" of type '{type(v).__name__}'"
+                            )
                     value = cast(
                         "list[str]", [v % (self.toml_args) for v in value]
                     )
