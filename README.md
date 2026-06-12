@@ -317,15 +317,19 @@ You can be explicit to get the desired behaviour whatever the environment variab
     n install --use-xz nightly
     n install --no-use-xz latest
 
-In brief:
+In brief, the optional environment variables understood by `n`:
 
+- `N_PREFIX`: install location, see above
+- `N_CACHE_PREFIX`: separate location for the downloads cache, see above
 - `N_NODE_MIRROR`: see [Custom Mirror](#custom-mirror)
 - `N_NODE_DOWNLOAD_MIRROR`: see [Custom Mirror](#custom-mirror)
-- support for [NO_COLOR](https://no-color.org) and [CLICOLOR=0](https://bixense.com/clicolors) for controlling use of ANSI color codes
-- `N_MAX_REMOTE_MATCHES` to change the default `ls-remote` maximum of 20 matching versions
+- `N_ARCH`: see [Custom Architecture](#custom-architecture)
+- `N_USE_XZ`: prefer xz compressed downloads when supported, see above
+- `N_MAX_REMOTE_MATCHES`: change the default `ls-remote` maximum of 20 matching versions
 - `N_PRESERVE_NPM`: see [Preserving npm](#preserving-npm)
 - `N_PRESERVE_COREPACK`: see [Preserving npm](#preserving-npm)
-- `N_ARCH`: see [Custom Architecture](#custom-architecture)
+- support for [NO_COLOR](https://no-color.org) and [CLICOLOR / CLICOLOR_FORCE](https://bixense.com/clicolors) for controlling use of ANSI color codes (`NO_COLOR=1` or `CLICOLOR=0` to disable, `CLICOLOR_FORCE=1` to force)
+- `http_proxy` / `https_proxy` (including proxy authentication): see [Proxy Server](./docs/proxy-server.md)
 
 ## How It Works
 
