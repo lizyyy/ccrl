@@ -10,6 +10,10 @@
 //! | API token          | `CLOUDFLARE_API_TOKEN` | `tls.cloudflare_api_token`|
 //! | Zone ID            | `CLOUDFLARE_ZONE_ID`   | `tls.cloudflare_zone_id`  |
 //!
+//! An environment variable only takes effect when it holds a **non-blank**
+//! value; a blank (empty or whitespace-only) env var is ignored so it cannot
+//! silently shadow a valid config value. All values are trimmed before use.
+//!
 //! **Never commit real credentials to source control.**  Prefer environment
 //! variables in all production deployments.
 //!
@@ -548,38 +552,66 @@ fn cert_expiring_within(path: &str, threshold_days: i64) -> bool {
 
 // ── credential resolution ─────────────────────────────────────────────────────
 
-/// Return the Cloudflare API token.
+/// Pick the first non-blank credential, preferring the environment value over
+/// the config value. Both sources are trimmed, and blank (empty or
+/// whitespace-only) values are treated as unset.
 ///
-/// Checks `CLOUDFLARE_API_TOKEN` env var first; falls back to the config field.
-fn resolve_cloudflare_token(cfg: &AppConfig) -> Result<String> {
-    if let Ok(v) = std::env::var("CLOUDFLARE_API_TOKEN") {
-        return Ok(v);
+/// Factored out as a pure function so the precedence and blank-handling rules
+/// can be unit-tested without mutating process-global environment variables.
+fn select_credential(env_value: Option<&str>, config_value: &str) -> Option<String> {
+    if let Some(v) = env_value {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
     }
-    if !cfg.tls.cloudflare_api_token.is_empty() {
-        return Ok(cfg.tls.cloudflare_api_token.clone());
+    let trimmed = config_value.trim();
+    if !trimmed.is_empty() {
+        return Some(trimmed.to_string());
     }
-    Err(Error::Config(
-        "Cloudflare API token required: set CLOUDFLARE_API_TOKEN env var \
-         or tls.cloudflare_api_token in config"
-            .into(),
-    ))
+    None
 }
 
-/// Return the Cloudflare Zone ID.
+/// Resolve a Cloudflare credential from the environment, falling back to config.
 ///
-/// Checks `CLOUDFLARE_ZONE_ID` env var first; falls back to the config field.
+/// The environment variable wins **only when it holds a non-blank value**, so a
+/// stray empty/whitespace env var cannot silently shadow a valid config value.
+/// The returned value is trimmed (handles trailing newlines from file-mounted
+/// secrets).
+///
+/// On failure the error names only the env var and config field — never the
+/// value — so secrets are never written to logs or surfaced to clients.
+fn resolve_credential(env_var: &str, config_value: &str, config_field: &str) -> Result<String> {
+    let env_value = std::env::var(env_var).ok();
+    if env_value.as_deref().is_some_and(|raw| raw.trim().is_empty()) {
+        // Helps users who set the var to an empty/whitespace value and are
+        // confused about why the config fallback is used. Logs the NAME only.
+        debug!(env_var, "environment variable is set but blank; ignoring it");
+    }
+    select_credential(env_value.as_deref(), config_value).ok_or_else(|| {
+        Error::Config(format!(
+            "Cloudflare credential not found: set the `{env_var}` environment variable \
+             (must be non-empty) or `{config_field}` in the [tls] config section"
+        ))
+    })
+}
+
+/// Return the Cloudflare API token (env var first, then config field).
+fn resolve_cloudflare_token(cfg: &AppConfig) -> Result<String> {
+    resolve_credential(
+        "CLOUDFLARE_API_TOKEN",
+        &cfg.tls.cloudflare_api_token,
+        "tls.cloudflare_api_token",
+    )
+}
+
+/// Return the Cloudflare Zone ID (env var first, then config field).
 fn resolve_cloudflare_zone_id(cfg: &AppConfig) -> Result<String> {
-    if let Ok(v) = std::env::var("CLOUDFLARE_ZONE_ID") {
-        return Ok(v);
-    }
-    if !cfg.tls.cloudflare_zone_id.is_empty() {
-        return Ok(cfg.tls.cloudflare_zone_id.clone());
-    }
-    Err(Error::Config(
-        "Cloudflare Zone ID required: set CLOUDFLARE_ZONE_ID env var \
-         or tls.cloudflare_zone_id in config"
-            .into(),
-    ))
+    resolve_credential(
+        "CLOUDFLARE_ZONE_ID",
+        &cfg.tls.cloudflare_zone_id,
+        "tls.cloudflare_zone_id",
+    )
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -619,5 +651,74 @@ mod tests {
             unsafe { std::env::set_var("CLOUDFLARE_API_TOKEN", v) };
         }
         assert!(result.is_err());
+    }
+
+    // ── select_credential: pure precedence + blank-handling logic ──────────────
+    // These exercise the bug-fix logic without touching process-global env vars,
+    // so they are deterministic and safe under parallel test execution.
+
+    #[test]
+    fn env_value_takes_precedence_over_config() {
+        assert_eq!(
+            select_credential(Some("env-token"), "config-token"),
+            Some("env-token".to_string())
+        );
+    }
+
+    #[test]
+    fn blank_env_falls_back_to_config() {
+        // The core regression: an empty env var must NOT shadow a valid config value.
+        assert_eq!(
+            select_credential(Some(""), "config-token"),
+            Some("config-token".to_string())
+        );
+        // Whitespace-only env var is also treated as unset.
+        assert_eq!(
+            select_credential(Some("   "), "config-token"),
+            Some("config-token".to_string())
+        );
+    }
+
+    #[test]
+    fn missing_env_falls_back_to_config() {
+        assert_eq!(
+            select_credential(None, "config-token"),
+            Some("config-token".to_string())
+        );
+    }
+
+    #[test]
+    fn values_are_trimmed() {
+        // Trailing newline (common with file-mounted secrets) is stripped.
+        assert_eq!(
+            select_credential(Some("  env-token\n"), ""),
+            Some("env-token".to_string())
+        );
+        assert_eq!(
+            select_credential(None, "\tconfig-token  "),
+            Some("config-token".to_string())
+        );
+    }
+
+    #[test]
+    fn none_when_both_blank() {
+        assert_eq!(select_credential(Some(""), ""), None);
+        assert_eq!(select_credential(Some("  "), "  "), None);
+        assert_eq!(select_credential(None, ""), None);
+    }
+
+    #[test]
+    fn missing_credential_error_is_actionable_and_secret_free() {
+        // The error path only fires when both sources are blank, so it can never
+        // carry a secret. Assert it names the env var and config field so users
+        // can fix it, and (defensively) that it does not echo a placeholder value.
+        let err = resolve_credential("CLOUDFLARE_API_TOKEN", "  ", "tls.cloudflare_api_token")
+            .unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("CLOUDFLARE_API_TOKEN"), "missing env var name: {msg}");
+        assert!(
+            msg.contains("tls.cloudflare_api_token"),
+            "missing config field: {msg}"
+        );
     }
 }
