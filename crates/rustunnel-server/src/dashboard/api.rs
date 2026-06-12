@@ -166,10 +166,18 @@ async fn require_auth(
     }
 
     match db::verify_token(&state.db.pg, auth).await {
-        Ok(Some(t)) => match t.user_id {
-            Some(uid) => Ok(AuthScope::User(uid)),
-            None => Ok(AuthScope::Token(t.id)),
-        },
+        Ok(Some(t)) => {
+            // Reject suspended/expired tokens before granting any scope — the
+            // same `status`/`expires_at` rule the control plane enforces at the
+            // WebSocket handshake (see `Token::auth_rejection_reason`).
+            if let Some(reason) = t.auth_rejection_reason() {
+                return Err(unauthorized(reason));
+            }
+            match t.user_id {
+                Some(uid) => Ok(AuthScope::User(uid)),
+                None => Ok(AuthScope::Token(t.id)),
+            }
+        }
         Ok(None) => Err(unauthorized("invalid token")),
         Err(e) => {
             warn!("token verification DB error: {e}");

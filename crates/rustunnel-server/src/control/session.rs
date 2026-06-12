@@ -25,14 +25,16 @@ use uuid::Uuid;
 
 use rustunnel_protocol::{decode_frame, encode_frame, ControlFrame, TunnelProtocol};
 
-use chrono::Utc;
-
 use crate::audit::{AuditEvent, AuditTx};
 use crate::config::ServerConfig;
 use crate::control::mux::MuxSession;
 use crate::core::{ControlMessage, TunnelCore};
 use crate::db::{self, models::Token, Db};
 use crate::error::{Error, Result};
+
+// NOTE: token status/expiry rules live on `Token::auth_rejection_reason`
+// (crate::db::models) so the control plane and dashboard enforce them
+// identically.
 
 // ── constants ─────────────────────────────────────────────────────────────────
 
@@ -212,34 +214,47 @@ where
 
     // Resolve auth and capture the full DB token record for limit enforcement.
     // Admin token → None; DB token → Some(Token).
+    //
+    // `auth_error` is the reason to report to the client (and the audit log)
+    // when authentication fails; `None` means authenticated. DB tokens whose
+    // `status`/`expires_at` reject them (see `Token::auth_rejection_reason`)
+    // are turned away *here* rather than only later at RegisterTunnel, so a
+    // suspended or expired token never gets a session in the first place.
     let db_token: Option<Token>;
-    let authed: bool;
+    let auth_error: Option<&'static str>;
 
     if !config.auth.require_auth {
-        // Auth disabled — still try to resolve the DB token for tracking.
+        // Auth disabled — accept any token, but still resolve a matching DB
+        // token for tracking when one happens to exist.
         db_token = db::verify_token(&db.pg, &token).await.ok().flatten();
-        authed = true;
+        auth_error = None;
     } else if token == config.auth.admin_token {
         db_token = None;
-        authed = true;
+        auth_error = None;
     } else {
         match db::verify_token(&db.pg, &token).await {
-            Ok(Some(t)) => {
-                db_token = Some(t);
-                authed = true;
-            }
+            Ok(Some(t)) => match t.auth_rejection_reason() {
+                Some(reason) => {
+                    db_token = None;
+                    auth_error = Some(reason);
+                }
+                None => {
+                    db_token = Some(t);
+                    auth_error = None;
+                }
+            },
             _ => {
                 db_token = None;
-                authed = false;
+                auth_error = Some("invalid token");
             }
         }
     }
 
-    if !authed {
+    if let Some(message) = auth_error {
         let _ = send_frame(
             &mut ws,
             &ControlFrame::AuthError {
-                message: "invalid token".into(),
+                message: message.to_string(),
             },
         )
         .await;
@@ -248,7 +263,7 @@ where
             success: false,
             token_id: None,
         });
-        return Err(Error::Auth("invalid token".into()));
+        return Err(Error::Auth(message.to_string()));
     }
 
     let token_id = token.clone();
@@ -541,36 +556,27 @@ where
             };
 
             // ── Token limit enforcement ────────────────────────────────────
-            // status is always checked; limit/expiry checks are skipped for
-            // unlimited tokens and for tokens with no user_id (direct/admin/legacy tokens).
-            // Tunnel limit is enforced at the user level from the plan, not per-token,
-            // so creating multiple tokens cannot be used to bypass the plan limit.
+            // status/expiry are already rejected at the auth handshake for
+            // `require_auth` sessions; we re-check here via the same predicate
+            // so the rules still hold when auth is disabled and a DB token
+            // happened to resolve. The plan tunnel-limit and custom-subdomain
+            // checks below are skipped for unlimited tokens and for tokens with
+            // no user_id (direct/admin/legacy tokens). Tunnel limit is enforced
+            // at the user level from the plan, not per-token, so creating
+            // multiple tokens cannot be used to bypass the plan limit.
             if let Some(token) = db_token {
-                if token.status != "active" {
+                if let Some(reason) = token.auth_rejection_reason() {
                     send_frame(
                         ws,
                         &ControlFrame::TunnelError {
                             request_id,
-                            message: "token is suspended or revoked".into(),
+                            message: reason.to_string(),
                         },
                     )
                     .await?;
                     return Ok(());
                 }
                 if !token.unlimited {
-                    if let Some(exp) = token.expires_at {
-                        if Utc::now() > exp {
-                            send_frame(
-                                ws,
-                                &ControlFrame::TunnelError {
-                                    request_id,
-                                    message: "token has expired".into(),
-                                },
-                            )
-                            .await?;
-                            return Ok(());
-                        }
-                    }
                     // Enforce the user's plan tunnel limit globally across all their tokens.
                     // Bypassed for tokens with no user_id (direct/admin/legacy tokens).
                     if let Some(user_id) = token.user_id {

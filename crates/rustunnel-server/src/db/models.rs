@@ -36,6 +36,33 @@ pub struct Token {
     pub unlimited: bool,
 }
 
+impl Token {
+    /// Reason this token must be rejected at authentication time, or `None`
+    /// if it is currently valid.
+    ///
+    /// Shared by every auth path (the control-plane WebSocket handshake and
+    /// the dashboard HTTP API) so the rules stay consistent:
+    /// - `status` must be `"active"`; any other value
+    ///   (`"suspended"` / `"revoked"` / `"banned"`) is rejected. Enforced
+    ///   even for `unlimited` tokens.
+    /// - A past `expires_at` rejects the token — **unless** `unlimited` is
+    ///   `true`, which bypasses expiry. This matches the `tokens.unlimited`
+    ///   contract documented in migration 0006.
+    pub fn auth_rejection_reason(&self) -> Option<&'static str> {
+        if self.status != "active" {
+            return Some("token is suspended or revoked");
+        }
+        if !self.unlimited {
+            if let Some(exp) = self.expires_at {
+                if Utc::now() > exp {
+                    return Some("token has expired");
+                }
+            }
+        }
+        None
+    }
+}
+
 /// One lifecycle record per tunnel registration.
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct TunnelLog {
@@ -164,5 +191,87 @@ impl CapturedRequest {
     /// Synthetic UUID from the id string field.
     pub fn uuid(&self) -> Option<Uuid> {
         self.id.parse().ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Duration;
+
+    /// Build a `Token` with only the fields that `auth_rejection_reason`
+    /// inspects; everything else is filler.
+    fn token(status: &str, expires_at: Option<DateTime<Utc>>, unlimited: bool) -> Token {
+        Token {
+            id: "id".into(),
+            token_hash: "hash".into(),
+            label: "label".into(),
+            created_at: Utc::now(),
+            last_used_at: None,
+            scope: None,
+            user_id: None,
+            expires_at,
+            tier: None,
+            tunnel_limit: None,
+            status: status.into(),
+            unlimited,
+        }
+    }
+
+    #[test]
+    fn active_token_is_accepted() {
+        // No expiry.
+        assert_eq!(token("active", None, false).auth_rejection_reason(), None);
+        // Future expiry is still valid.
+        assert_eq!(
+            token("active", Some(Utc::now() + Duration::hours(1)), false).auth_rejection_reason(),
+            None
+        );
+    }
+
+    #[test]
+    fn suspended_token_is_rejected() {
+        assert_eq!(
+            token("suspended", None, false).auth_rejection_reason(),
+            Some("token is suspended or revoked")
+        );
+    }
+
+    #[test]
+    fn revoked_or_banned_token_is_rejected() {
+        // Any non-"active" status is rejected with the same reason.
+        for status in ["revoked", "banned", "disabled"] {
+            assert_eq!(
+                token(status, None, false).auth_rejection_reason(),
+                Some("token is suspended or revoked"),
+                "status {status:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn expired_token_is_rejected() {
+        assert_eq!(
+            token("active", Some(Utc::now() - Duration::hours(1)), false).auth_rejection_reason(),
+            Some("token has expired")
+        );
+    }
+
+    #[test]
+    fn unlimited_token_bypasses_expiry() {
+        // Expired, but `unlimited` bypasses the expiry check.
+        assert_eq!(
+            token("active", Some(Utc::now() - Duration::hours(1)), true).auth_rejection_reason(),
+            None
+        );
+    }
+
+    #[test]
+    fn unlimited_does_not_bypass_status() {
+        // `status` is enforced even for unlimited tokens.
+        assert_eq!(
+            token("suspended", Some(Utc::now() + Duration::hours(1)), true).auth_rejection_reason(),
+            Some("token is suspended or revoked")
+        );
     }
 }
