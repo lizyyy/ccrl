@@ -32,6 +32,8 @@ struct dns_server_groups *_dns_conf_get_group(const char *group_name);
 
 const char *_dns_conf_get_group_name(const char *group_name);
 
+int _config_server_group_proxy(void *data, int argc, char *argv[]);
+
 struct dns_conf_group *_config_rule_group_get(const char *group_name);
 
 struct dns_conf_group *dns_server_get_rule_group(const char *group_name);

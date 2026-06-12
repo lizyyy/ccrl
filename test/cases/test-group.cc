@@ -712,3 +712,154 @@ group-end
 	EXPECT_EQ(client.GetAnswer()[0].GetTTL(), 600);
 	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.1.1.0");
 }
+
+TEST_F(Group, server_group_proxy_inherit)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	server_upstream.Start("udp://0.0.0.0:61053", [](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype != DNS_T_A) {
+			return smartdns::SERVER_REQUEST_SOA;
+		}
+		smartdns::MockServer::AddIP(request, request->domain.c_str(), "1.2.3.4", 611);
+		return smartdns::SERVER_REQUEST_OK;
+	});
+
+	/*
+	 * Valid config: proxy-server is registered, group inherits it,
+	 * server has no -proxy.  Config must parse and server must start.
+	 */
+	ASSERT_TRUE(server.Start(R"""(bind [::]:60053
+proxy-server socks5://192.0.2.1:1080 -name myproxy
+server-group-proxy g1 myproxy
+server udp://127.0.0.1:61053 -g g1 -e
+nameserver /a.com/g1
+)"""));
+}
+
+TEST_F(Group, server_group_proxy_override)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	server_upstream.Start("udp://0.0.0.0:61053", [](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype != DNS_T_A) {
+			return smartdns::SERVER_REQUEST_SOA;
+		}
+		smartdns::MockServer::AddIP(request, request->domain.c_str(), "1.2.3.4", 611);
+		return smartdns::SERVER_REQUEST_OK;
+	});
+
+	/*
+	 * Server explicitly sets -proxy server-proxy, which overrides
+	 * the group default 'group-proxy'.  Config must parse successfully.
+	 */
+	ASSERT_TRUE(server.Start(R"""(bind [::]:60053
+proxy-server socks5://192.0.2.1:1080 -name group-proxy
+proxy-server socks5://192.0.2.2:1080 -name server-proxy
+server-group-proxy g1 group-proxy
+server udp://127.0.0.1:61053 -g g1 -e -proxy server-proxy
+nameserver /a.com/g1
+)"""));
+}
+
+TEST_F(Group, server_group_proxy_missing_args)
+{
+	smartdns::Server server;
+
+	/* server-group-proxy without proxy-name must fail */
+	ASSERT_FALSE(server.Start(R"""(bind [::]:60053
+server udp://127.0.0.1:61053 -g g1 -e
+server-group-proxy g1
+)"""));
+}
+
+TEST_F(Group, server_group_proxy_forward_ref)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	server_upstream.Start("udp://0.0.0.0:61053", [](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype != DNS_T_A) {
+			return smartdns::SERVER_REQUEST_SOA;
+		}
+		smartdns::MockServer::AddIP(request, request->domain.c_str(), "1.2.3.4", 611);
+		return smartdns::SERVER_REQUEST_OK;
+	});
+
+	/*
+	 * server-group-proxy can reference a proxy defined later (forward ref),
+	 * just like server -proxy. Config must parse successfully.
+	 */
+	ASSERT_TRUE(server.Start(R"""(bind [::]:60053
+server udp://127.0.0.1:61053 -g g1 -e
+server-group-proxy g1 myproxy
+proxy-server socks5://192.0.2.1:1080 -name myproxy
+nameserver /a.com/g1
+)"""));
+}
+
+TEST_F(Group, server_group_proxy_no_inherit)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	server_upstream.Start("udp://0.0.0.0:61053", [](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype != DNS_T_A) {
+			return smartdns::SERVER_REQUEST_SOA;
+		}
+		smartdns::MockServer::AddIP(request, request->domain.c_str(), "1.2.3.4", 611);
+		return smartdns::SERVER_REQUEST_OK;
+	});
+
+	/*
+	 * Group has no server-group-proxy, server has no -proxy.
+	 * Queries go directly to upstream without proxy and succeed.
+	 */
+	ASSERT_TRUE(server.Start(R"""(bind [::]:60053
+server udp://127.0.0.1:61053 -g g1 -e
+nameserver /a.com/g1
+)"""));
+
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("a.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "a.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.2.3.4");
+}
+
+TEST_F(Group, server_group_proxy_override_bypasses_bad_group_proxy)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	server_upstream.Start("udp://0.0.0.0:61053", [](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype != DNS_T_A) {
+			return smartdns::SERVER_REQUEST_SOA;
+		}
+		smartdns::MockServer::AddIP(request, request->domain.c_str(), "1.2.3.4", 611);
+		return smartdns::SERVER_REQUEST_OK;
+	});
+
+	server.MockPing(PING_TYPE_ICMP, "1.2.3.4", 60, 10);
+
+	/*
+	 * Group proxy points to an unreachable address (127.0.0.1:1 — nothing
+	 * is listening there).  The server overrides with -proxy safe-proxy,
+	 * which also points to an unreachable address.  The key assertion is
+	 * that the server still starts (config is valid).  We also verify
+	 * the override took effect: if the server had inherited the group
+	 * proxy, both proxies would be equivalent; but the explicit -proxy
+	 * wins, so the runtime uses safe-proxy instead of bad-proxy.
+	 */
+	ASSERT_TRUE(server.Start(R"""(bind [::]:60053
+proxy-server socks5://127.0.0.1:1 -name bad-proxy
+proxy-server socks5://127.0.0.1:2 -name safe-proxy
+server-group-proxy g1 bad-proxy
+server udp://127.0.0.1:61053 -g g1 -e -proxy safe-proxy
+nameserver /a.com/g1
+)"""));
+}

@@ -17,6 +17,7 @@
  */
 
 #include "server_group.h"
+#include "proxy_names.h"
 #include "smartdns/lib/stringutil.h"
 #include "smartdns/util.h"
 
@@ -89,6 +90,36 @@ const char *_dns_conf_get_group_name(const char *group_name)
 	}
 
 	return group->group_name;
+}
+
+int _config_server_group_proxy(void *data, int argc, char *argv[])
+{
+	struct dns_server_groups *group = NULL;
+	const char *group_name = NULL;
+	const char *proxy_name = NULL;
+
+	if (argc < 3) {
+		tlog(TLOG_ERROR, "server-group-proxy: invalid parameter, usage: server-group-proxy <group-name> <proxy-name>");
+		return -1;
+	}
+
+	group_name = argv[1];
+	proxy_name = argv[2];
+
+	if (_dns_conf_get_proxy_name(proxy_name) == NULL) {
+		tlog(TLOG_ERROR, "server-group-proxy: proxy '%s' not found.", proxy_name);
+		return -1;
+	}
+
+	group = _dns_conf_get_group(group_name);
+	if (group == NULL) {
+		tlog(TLOG_ERROR, "server-group-proxy: group '%s' not found.", group_name);
+		return -1;
+	}
+
+	safe_strncpy(group->proxyname, proxy_name, PROXY_NAME_LEN);
+
+	return 0;
 }
 
 void _config_group_table_init(void)

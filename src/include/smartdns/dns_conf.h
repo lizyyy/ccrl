@@ -291,6 +291,7 @@ struct dns_group_rule {
 struct dns_server_groups {
 	struct hlist_node node;
 	char group_name[DNS_GROUP_NAME_LEN];
+	char proxyname[PROXY_NAME_LEN];
 	int server_num;
 	struct dns_servers *servers[DNS_MAX_SERVERS];
 };

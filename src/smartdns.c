@@ -260,6 +260,35 @@ static int _smartdns_prepare_server_flags(struct client_dns_server_flags *flags,
 	return 0;
 }
 
+static void _smartdns_inherit_group_proxy(void)
+{
+	unsigned long i = 0;
+	int j = 0;
+	struct dns_server_groups *group = NULL;
+	struct dns_servers *server = NULL;
+
+	hash_for_each(dns_group_table.group, i, group, node)
+	{
+		if (group->proxyname[0] == '\0') {
+			continue;
+		}
+
+		for (j = 0; j < group->server_num; j++) {
+			server = group->servers[j];
+			if (server == NULL) {
+				continue;
+			}
+
+			/* server's own -proxy takes precedence */
+			if (server->proxyname[0] != '\0') {
+				continue;
+			}
+
+			safe_strncpy(server->proxyname, group->proxyname, PROXY_NAME_LEN);
+		}
+	}
+}
+
 static int _smartdns_add_servers(void)
 {
 	unsigned long i = 0;
@@ -268,6 +297,9 @@ static int _smartdns_add_servers(void)
 	struct dns_server_groups *group = NULL;
 	struct dns_servers *server = NULL;
 	struct client_dns_server_flags flags;
+
+	/* inherit group default proxy for servers without -proxy */
+	_smartdns_inherit_group_proxy();
 
 	for (i = 0; i < (unsigned int)dns_conf.server_num; i++) {
 		if (_smartdns_prepare_server_flags(&flags, &dns_conf.servers[i]) != 0) {

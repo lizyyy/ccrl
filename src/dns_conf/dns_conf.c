@@ -165,6 +165,7 @@ static struct config_item _config_item[] = {
 	CONF_CUSTOM("https-record", _config_https_record, NULL),
 	CONF_CUSTOM("txt-record", _config_txt_record, NULL),
 	CONF_CUSTOM("proxy-server", _config_proxy_server, NULL),
+	CONF_CUSTOM("server-group-proxy", _config_server_group_proxy, NULL),
 	CONF_YESNO_FUNC("ipset-timeout", _dns_conf_group_yesno, group_member(ipset_nftset.ipset_timeout_enable)),
 	CONF_CUSTOM("ipset", _config_ipset, NULL),
 	CONF_CUSTOM("ipset-no-speed", _config_ipset_no_speed, NULL),
