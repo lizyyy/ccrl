@@ -156,7 +156,8 @@ public class SQLQueryAdapter extends Query<SQLConnection> implements Serializabl
         Throwable ex = e;
 
         while (ex != null) {
-            if (expectedErrors.errorIsExpected(ex.getMessage())) {
+            String message = ex.getMessage();
+            if (message != null && expectedErrors.errorIsExpected(message)) {
                 return;
             } else {
                 ex = ex.getCause();
