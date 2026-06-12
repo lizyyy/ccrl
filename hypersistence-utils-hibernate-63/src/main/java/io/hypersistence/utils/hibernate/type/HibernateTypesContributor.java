@@ -57,21 +57,31 @@ public class HibernateTypesContributor implements TypeContributor {
         if(Boolean.FALSE.equals(enableTypesContributor)) {
             return;
         }
-        @SuppressWarnings("unchecked")
         Predicate<UserType> typeFilter = (Predicate<UserType>) configurationService.getSetting(TYPES_CONTRIBUTOR_FILTER, value -> {
             if(value instanceof Predicate) {
                 return value;
             }
             if(value instanceof Class) {
-                return ReflectionUtils.newInstance((Class) value);
+                return resolvePredicateClass((Class<?>) value);
             }
             if(value instanceof String) {
-                return ReflectionUtils.newInstance(
-                    ReflectionUtils.getClass((String) value)
-                );
+                String className = (String) value;
+                Class<?> clazz;
+                try {
+                    clazz = ReflectionUtils.getClass(className);
+                } catch (Exception e) {
+                    throw new HibernateException(
+                        String.format(
+                            "The class [%s] provided via the [%s] setting could not be found!",
+                            className, TYPES_CONTRIBUTOR_FILTER
+                        ),
+                        e
+                    );
+                }
+                return resolvePredicateClass(clazz);
             }
             throw new HibernateException(
-                String.format("The value of the [%s] setting is not supported!", TYPES_CONTRIBUTOR_FILTER)
+                String.format("The value [%s] of the [%s] setting is not supported!", value, TYPES_CONTRIBUTOR_FILTER)
             );
         });
         if(typeFilter == null) {
@@ -119,5 +129,28 @@ public class HibernateTypesContributor implements TypeContributor {
         }
 
         return this;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Predicate<UserType> resolvePredicateClass(Class<?> clazz) {
+        if (!Predicate.class.isAssignableFrom(clazz)) {
+            throw new HibernateException(
+                String.format(
+                    "The class [%s] provided via the [%s] setting does not implement java.util.function.Predicate!",
+                    clazz.getName(), TYPES_CONTRIBUTOR_FILTER
+                )
+            );
+        }
+        try {
+            return (Predicate<UserType>) ReflectionUtils.newInstance(clazz);
+        } catch (Exception e) {
+            throw new HibernateException(
+                String.format(
+                    "The class [%s] provided via the [%s] setting could not be instantiated!",
+                    clazz.getName(), TYPES_CONTRIBUTOR_FILTER
+                ),
+                e
+            );
+        }
     }
 }
