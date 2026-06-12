@@ -120,9 +120,12 @@ public class SidePredicatesParser {
 
     private void extractPredicateInfo(SqlNode whereNode, List<PredicateInfo> predicatesInfoList) {
         SqlKind sqlKind = whereNode.getKind();
-        if (sqlKind == SqlKind.AND && ((SqlBasicCall) whereNode).getOperandList().size() == 2) {
-            extractPredicateInfo(((SqlBasicCall) whereNode).getOperands()[0], predicatesInfoList);
-            extractPredicateInfo(((SqlBasicCall) whereNode).getOperands()[1], predicatesInfoList);
+        if (sqlKind == SqlKind.AND) {
+            for (SqlNode operand : ((SqlBasicCall) whereNode).getOperandList()) {
+                extractPredicateInfo(operand, predicatesInfoList);
+            }
+        } else if (sqlKind == SqlKind.OR) {
+            return;
         } else {
             SqlOperator operator = ((SqlBasicCall) whereNode).getOperator();
             String operatorName = operator.getName();
