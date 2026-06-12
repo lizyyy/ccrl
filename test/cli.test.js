@@ -202,6 +202,50 @@ test.serial('Pass empty Array to semantic-release API for list option set to "fa
   t.is(exitCode, 0);
 });
 
+test.serial("Ignore empty values in comma-separated list options", async (t) => {
+  const argv = ["", "", "--branches", "main,next,", "--plugins", "plugin-a,,plugin-b"];
+  const index = await td.replaceEsm("../index.js");
+  process.argv = argv;
+  const cli = (await import("../cli.js")).default;
+
+  const exitCode = await cli();
+
+  td.verify(
+    index.default({
+      branches: ["main", "next"],
+      b: ["main", "next"],
+      plugins: ["plugin-a", "plugin-b"],
+      p: ["plugin-a", "plugin-b"],
+      _: [],
+      $0: "",
+    })
+  );
+
+  t.is(exitCode, 0);
+});
+
+test.serial("Ignore empty values when list options are repeated and combined with commas", async (t) => {
+  const argv = ["", "", "--branches", "main", "--branches", "next,", "--plugins", "plugin-a,", "--plugins", ",plugin-b"];
+  const index = await td.replaceEsm("../index.js");
+  process.argv = argv;
+  const cli = (await import("../cli.js")).default;
+
+  const exitCode = await cli();
+
+  td.verify(
+    index.default({
+      branches: ["main", "next"],
+      b: ["main", "next"],
+      plugins: ["plugin-a", "plugin-b"],
+      p: ["plugin-a", "plugin-b"],
+      _: [],
+      $0: "",
+    })
+  );
+
+  t.is(exitCode, 0);
+});
+
 test.serial("Do not set properties in option for which arg is not in command line", async (t) => {
   const run = stub().resolves(true);
   const argv = ["", "", "-b", "master"];
