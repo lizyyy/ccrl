@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>3proxy Traffic Counters JSON API</title>
+<meta charset="utf-8">
+<style>
+body { font-family: sans-serif; max-width: 900px; margin: 2em auto; padding: 0 1em; }
+pre { background: #f4f4f4; padding: 1em; overflow-x: auto; border: 1px solid #ddd; }
+code { background: #f4f4f4; padding: 0.1em 0.3em; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid #ddd; padding: 0.5em; text-align: left; }
+th { background: #f0f0f0; }
+h2 { margin-top: 2em; }
+.note { background: #fff3cd; border: 1px solid #ffc107; padding: 0.5em 1em; margin: 1em 0; }
+</style>
+</head>
+<body>
+
+<h1>Traffic Counters JSON Export API</h1>
+
+<h2>Overview</h2>
+<p>
+3proxy provides a read-only JSON endpoint to export traffic counter data
+for integration with monitoring systems (Prometheus, Grafana, Zabbix, etc.).
+This complements the existing HTML counter view (<code>/C</code>) and the
+XML services export (<code>/S</code>).
+</p>
+
+<h2>Endpoint</h2>
+<pre>
+GET /J
+</pre>
+<p>
+Accessed via the admin interface on the configured admin port.
+Requires the same HTTP Basic authentication as the rest of the web admin.
+</p>
+
+<h2>Authentication and Authorization</h2>
+<p>
+The <code>/J</code> endpoint uses the same authentication and ACL model
+as the rest of the admin interface:
+</p>
+<ul>
+<li>Configured with the standard <code>auth</code>, <code>allow</code>,
+    and <code>admin</code> directives.</li>
+<li>HTTP Basic authentication is required.</li>
+<li>When the admin service runs in limited mode (<code>-s</code> flag)
+    or the request is redirected, only counters whose ACL matches the
+    authenticated user are returned &mdash; identical to the <code>/C</code>
+    HTML view.</li>
+<li>The endpoint is <strong>read-only</strong>. It does not support
+    enabling/disabling counters (use <code>/CS&lt;n&gt;</code> and
+    <code>/CD&lt;n&gt;</code> via the HTML interface for that).</li>
+</ul>
+
+<h2>Response Format</h2>
+<p>
+Content-Type: <code>application/json; charset=utf-8</code>
+</p>
+
+<h3>Schema</h3>
+<pre>
+{
+  "version": 1,
+  "generated": "&lt;ISO 8601 UTC timestamp&gt;",
+  "counters": [
+    {
+      "action": "countall",
+      "number": 1,
+      "comment": "Campus total",
+      "active": true,
+      "disabled": false,
+      "traffic_bytes": 1234567890,
+      "limit_bytes": 104857600,
+      "traffic_mb": 1177.3,
+      "limit_mb": 100,
+      "rotation": "daily",
+      "cleared": "2026-06-12T00:00:00Z",
+      "updated": "2026-06-12T10:30:00Z",
+      "acl": {
+        "users": ["user1", "user2"],
+        "src": ["192.168.1.0-192.168.1.255"],
+        "dst": ["*"],
+        "ports": ["80", "443", "8080-8088"]
+      }
+    }
+  ]
+}
+</pre>
+
+<h3>Field Reference</h3>
+<table>
+<tr><th>Field</th><th>Type</th><th>Description</th></tr>
+<tr><td><code>version</code></td><td>integer</td>
+    <td>API schema version (currently 1).</td></tr>
+<tr><td><code>generated</code></td><td>string|null</td>
+    <td>ISO 8601 UTC timestamp of when the response was generated.</td></tr>
+<tr><td><code>counters</code></td><td>array</td>
+    <td>List of all configured traffic counters.</td></tr>
+<tr><td><code>action</code></td><td>string</td>
+    <td>Counter action type: <code>countin</code>, <code>countout</code>,
+    <code>countall</code>, <code>nocountin</code>, <code>nocountout</code>,
+    <code>nocountall</code>.</td></tr>
+<tr><td><code>number</code></td><td>integer</td>
+    <td>Counter number (1-based). 0 for counters without a number.</td></tr>
+<tr><td><code>comment</code></td><td>string|null</td>
+    <td>Human-readable counter description.</td></tr>
+<tr><td><code>active</code></td><td>boolean</td>
+    <td>Whether the counter is currently active (not disabled).</td></tr>
+<tr><td><code>disabled</code></td><td>boolean</td>
+    <td>Whether the counter has been administratively disabled.</td></tr>
+<tr><td><code>traffic_bytes</code></td><td>integer</td>
+    <td>Current accumulated traffic in bytes.</td></tr>
+<tr><td><code>limit_bytes</code></td><td>integer</td>
+    <td>Traffic limit in bytes (0 = unlimited).</td></tr>
+<tr><td><code>traffic_mb</code></td><td>number</td>
+    <td>Current traffic in megabytes (with one decimal place).</td></tr>
+<tr><td><code>limit_mb</code></td><td>integer</td>
+    <td>Traffic limit in megabytes.</td></tr>
+<tr><td><code>rotation</code></td><td>string</td>
+    <td>Rotation period: <code>none</code>, <code>minutely</code>,
+    <code>hourly</code>, <code>daily</code>, <code>weekly</code>,
+    <code>monthly</code>, <code>annually</code>, <code>never</code>.</td></tr>
+<tr><td><code>cleared</code></td><td>string|null</td>
+    <td>ISO 8601 UTC timestamp of the last counter rotation.</td></tr>
+<tr><td><code>updated</code></td><td>string|null</td>
+    <td>ISO 8601 UTC timestamp of the last traffic update.</td></tr>
+<tr><td><code>acl.users</code></td><td>array</td>
+    <td>Matched usernames, or <code>["*"]</code> for any.</td></tr>
+<tr><td><code>acl.src</code></td><td>array</td>
+    <td>Source IP ranges, or <code>["*"]</code> for any.</td></tr>
+<tr><td><code>acl.dst</code></td><td>array</td>
+    <td>Destination IP ranges, or <code>["*"]</code> for any.</td></tr>
+<tr><td><code>acl.ports</code></td><td>array</td>
+    <td>Port ranges (e.g. <code>"8080-8088"</code>), or <code>["*"]</code>.</td></tr>
+</table>
+
+<h2>Example Configuration</h2>
+<pre>
+# 3proxy.cfg
+users "admin:CL:secret" "monitor:CL:readonly"
+
+counter "/var/lib/3proxy/counters.3cf" D "/var/log/3proxy/traf"
+
+countall "1/Total traffic" D 10240 *
+countout "2/Web traffic" D 1000 user1,user2 * * 80,443
+countin  "3/Downloads" M 5000 * * * 80,443,8080
+
+auth strong
+flush
+allow admin,monitor
+internal 127.0.0.1
+admin
+</pre>
+
+<h2>Monitoring Integration Examples</h2>
+
+<h3>Simple shell check</h3>
+<pre>
+curl -s -u admin:secret http://127.0.0.1:8080/J | \
+  python3 -c "
+import json, sys
+data = json.load(sys.stdin)
+for c in data['counters']:
+    if c['limit_bytes'] > 0:
+        pct = c['traffic_bytes'] * 100 / c['limit_bytes']
+        print(f\"{c['comment']:30s} {pct:6.1f}%  ({c['traffic_bytes']}/{c['limit_bytes']} bytes)\")
+"
+</pre>
+
+<h3>Prometheus textfile collector</h3>
+<pre>
+#!/bin/sh
+# /usr/local/bin/3proxy-metrics.sh
+OUTFILE=/var/lib/prometheus/node-exporter/3proxy.prom
+curl -s -u admin:secret http://127.0.0.1:8080/J | \
+python3 -c "
+import json, sys
+data = json.load(sys.stdin)
+print('# HELP 3proxy_traffic_bytes Total traffic counted (bytes)')
+print('# TYPE 3proxy_traffic_bytes counter')
+for c in data['counters']:
+    n = c['number']
+    if n == 0: continue
+    label = c['comment'] or f'counter_{n}'
+    print(f'3proxy_traffic_bytes{{id=\"{n}\",name=\"{label}\"}} {c[\"traffic_bytes\"]}')
+print('# HELP 3proxy_limit_bytes Traffic counter limit (bytes)')
+print('# TYPE 3proxy_limit_bytes gauge')
+for c in data['counters']:
+    n = c['number']
+    if n == 0 or c['limit_bytes'] == 0: continue
+    label = c['comment'] or f'counter_{n}'
+    print(f'3proxy_limit_bytes{{id=\"{n}\",name=\"{label}\"}} {c[\"limit_bytes\"]}')
+print('# HELP 3proxy_counter_active Whether counter is active')
+print('# TYPE 3proxy_counter_active gauge')
+for c in data['counters']:
+    n = c['number']
+    if n == 0: continue
+    label = c['comment'] or f'counter_{n}'
+    print(f'3proxy_counter_active{{id=\"{n}\",name=\"{label}\"}} {1 if c[\"active\"] else 0}')
+" > "$OUTFILE.tmp" && mv "$OUTFILE.tmp" "$OUTFILE"
+</pre>
+
+<h3>Zabbix external check</h3>
+<p>
+Use a UserParameter in <code>zabbix_agentd.conf</code>:
+</p>
+<pre>
+UserParameter=3proxy.counter[*],curl -s -u admin:secret http://127.0.0.1:8080/J | python3 -c "import json,sys; d=json.load(sys.stdin); [print(c['traffic_bytes']) for c in d['counters'] if c['number']==$1]"
+</pre>
+
+<h2>Thread Safety and Consistency</h2>
+<p>
+The <code>/J</code> handler acquires the counter mutex
+(<code>tc_mutex</code>) before iterating the counter list, ensuring
+a consistent snapshot. The lock is held only for the duration of
+the iteration and is released before the HTTP response is flushed.
+</p>
+
+<h2>Counter File Compatibility</h2>
+<p>
+The JSON endpoint is purely read-only and does not modify the counter
+file format in any way. The binary counter file
+(<code>3CF\0</code> header + <code>counter_record</code> entries)
+and the text report file format remain unchanged.
+</p>
+
+<h2>See Also</h2>
+<ul>
+<li><code>/C</code> &mdash; HTML counter view (same data, browser-friendly)</li>
+<li><code>/S</code> &mdash; XML export of running services</li>
+<li><code>counter</code> directive in <code>3proxy.cfg(5)</code></li>
+</ul>
+
+</body>
+</html>

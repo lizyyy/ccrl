@@ -131,6 +131,27 @@ pause and continue the 3proxy service, for example:
 .PP
 Web admin service can also be used to reload configuration. Use
 wget to automate this task.
+.PP
+Web admin service provides the following URLs:
+.RS
+.TP
+.B /C
+HTML view of traffic counters.
+.TP
+.B /J
+Read-only JSON export of traffic counters for monitoring integration.
+.TP
+.B /S
+XML export of running services and connected clients.
+.TP
+.B /R
+Trigger configuration reload.
+.TP
+.B /F
+View and optionally edit configuration file (if
+.B writable
+is set).
+.RE
 .SH FILES
 .TP
 .I "/usr/local/3proxy/3proxy.cfg (3proxy.cfg)"

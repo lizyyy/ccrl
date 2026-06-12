@@ -210,6 +210,7 @@ char * admin_stringtable[]={
 	"<h2>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"
 	"&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;</h2>\r\n"
 	"<A HREF=\'/C'>Counters</A><br>\r\n"
+	"<A HREF=\'/J'>Counters (JSON)</A><br>\r\n"
 	"<A HREF=\'/R'>Reload</A><br>\r\n"
 	"<A HREF=\'/S'>Running Services</A><br>\r\n"
 	"<A HREF=\'/F'>Config</A>\r\n"
@@ -300,6 +301,13 @@ char * admin_stringtable[]={
 
 	"</table>\r\n",
 
+	"HTTP/1.0 200 OK\r\n"
+	"Connection: close\r\n"
+	"Cache-Control: no-cache\r\n"
+	"Content-type: application/json; charset=utf-8\r\n"
+	"Content-disposition: inline; filename=counters.json\r\n"
+	"\r\n",
+
 	NULL
 };
 
@@ -311,6 +319,7 @@ char * admin_stringtable[]={
 #define tail admin_stringtable[5]
 #define counters admin_stringtable[6]
 #define counterstail admin_stringtable[7]
+#define jsonheader admin_stringtable[8]
 
 
 static int printportlist(char *buf, int bufsize, struct portlist* pl, char * delim){
@@ -353,6 +362,102 @@ static int printuserlist(char *buf, int bufsize, struct userlist* ul, char * del
 
 
 int printiple(char *buf, struct iplist* ipl);
+
+/* ---- JSON export helpers (read-only /J endpoint) ---- */
+
+static const char *rotation_names[] = {
+	"none",      /* NONE */
+	"minutely",  /* MINUTELY */
+	"hourly",    /* HOURLY */
+	"daily",     /* DAILY */
+	"weekly",    /* WEEKLY */
+	"monthly",   /* MONTHLY */
+	"annually",  /* ANNUALLY */
+	"never"      /* NEVER */
+};
+
+static void printjsonstr(struct printparam* pp, const char *s){
+	char esc[8];
+	if(!s){ printstr(pp, "null"); return; }
+	stdpr(pp, "\"", 1);
+	for(; *s; s++){
+		unsigned char c = (unsigned char)*s;
+		switch(c){
+			case '"':  stdpr(pp, "\\\"", 2); break;
+			case '\\': stdpr(pp, "\\\\", 2); break;
+			case '\n': stdpr(pp, "\\n", 2); break;
+			case '\r': stdpr(pp, "\\r", 2); break;
+			case '\t': stdpr(pp, "\\t", 2); break;
+			case '\b': stdpr(pp, "\\b", 2); break;
+			case '\f': stdpr(pp, "\\f", 2); break;
+			default:
+				if(c < 0x20){
+					sprintf(esc, "\\u%04x", c);
+					stdpr(pp, esc, 6);
+				} else {
+					stdpr(pp, (char*)&c, 1);
+				}
+		}
+	}
+	stdpr(pp, "\"", 1);
+}
+
+static void printjsoniplist(struct printparam* pp, struct iplist* ipl){
+	char ipbuf[128];
+	int first = 1;
+	stdpr(pp, "[", 1);
+	for(; ipl; ipl = ipl->next){
+		int len = printiple(ipbuf, ipl);
+		/* printiple appends ", " when ipl->next is set; strip it */
+		if(len >= 2 && ipbuf[len-2] == ',' && ipbuf[len-1] == ' ')
+			len -= 2;
+		ipbuf[len] = 0;
+		if(!first) stdpr(pp, ",", 1);
+		printjsonstr(pp, ipbuf);
+		first = 0;
+	}
+	if(!ipl && first) printstr(pp, "\"*\"");
+	stdpr(pp, "]", 1);
+}
+
+static void printjsonuserlist(struct printparam* pp, struct userlist* ul){
+	int first = 1;
+	stdpr(pp, "[", 1);
+	for(; ul; ul = ul->next){
+		if(!first) stdpr(pp, ",", 1);
+		printjsonstr(pp, (char*)ul->user);
+		first = 0;
+	}
+	if(!ul && first) printstr(pp, "\"*\"");
+	stdpr(pp, "]", 1);
+}
+
+static void printjsonportlist(struct printparam* pp, struct portlist* pl){
+	char pbuf[32];
+	int first = 1;
+	stdpr(pp, "[", 1);
+	for(; pl; pl = pl->next){
+		if(!first) stdpr(pp, ",", 1);
+		if(pl->startport != pl->endport)
+			sprintf(pbuf, "%hu-%hu", pl->startport, pl->endport);
+		else
+			sprintf(pbuf, "%hu", pl->startport);
+		printjsonstr(pp, pbuf);
+		first = 0;
+	}
+	if(!pl && first) printstr(pp, "\"*\"");
+	stdpr(pp, "]", 1);
+}
+
+static void printisotime(struct printparam* pp, time_t t){
+	struct tm *tm;
+	char buf[32];
+	if(!t){ printstr(pp, "null"); return; }
+	tm = gmtime(&t);
+	if(!tm){ printstr(pp, "null"); return; }
+	strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", tm);
+	printjsonstr(pp, buf);
+}
 
 static int printiplist(char *buf, int bufsize, struct iplist* ipl, char * delim){
 	int printed = 0;
@@ -447,10 +552,11 @@ void * adminchild(struct clientparam* param) {
  }
  if(limited || param->redirected){
 	if(*req == 'C') req[1] = 0;
+	else if(*req == 'J') req[1] = 0;
 	else *req = 0;
  }
  sprintf(buf, ok, conf.stringtable?(char *)conf.stringtable[2]:"3proxy", conf.stringtable?(char *)conf.stringtable[2]:"3[APA3A] tiny proxy", conf.stringtable?(char *)conf.stringtable[3]:"");
- if(*req != 'S') printstr(&pp, buf);
+ if(*req != 'S' && *req != 'J') printstr(&pp, buf);
  switch(*req){
 	case 'C':
 		printstr(&pp, counters);
@@ -536,7 +642,86 @@ void * adminchild(struct clientparam* param) {
 		}
 		printstr(&pp, counterstail);
 		break;
-		
+
+	case 'J':
+		{
+			struct trafcount *cp;
+			int first = 1;
+			char numbuf[64];
+
+			printstr(&pp, jsonheader);
+			printstr(&pp, "{\"version\":1,\"generated\":");
+			printisotime(&pp, conf.time ? conf.time : time(NULL));
+			printstr(&pp, ",\"counters\":[");
+
+			_3proxy_mutex_lock(&tc_mutex);
+			for(cp = conf.trafcounter; cp; cp = cp->next){
+				if(cp->ace && (limited || param->redirected)){
+					if(!ACLmatches(cp->ace, param)) continue;
+				}
+				if(!first) printstr(&pp, ",");
+				first = 0;
+
+				printstr(&pp, "{\"action\":");
+				printjsonstr(&pp, cp->ace ? aceaction(cp->ace->action) : "-");
+
+				printstr(&pp, ",\"number\":");
+				sprintf(numbuf, "%u", cp->number);
+				printstr(&pp, numbuf);
+
+				printstr(&pp, ",\"comment\":");
+				printjsonstr(&pp, cp->comment);
+
+				printstr(&pp, ",\"active\":");
+				printstr(&pp, cp->disabled ? "false" : "true");
+
+				printstr(&pp, ",\"disabled\":");
+				printstr(&pp, cp->disabled ? "true" : "false");
+
+				printstr(&pp, ",\"traffic_bytes\":");
+				sprintf(numbuf, "%"PRIu64, cp->traf64);
+				printstr(&pp, numbuf);
+
+				printstr(&pp, ",\"limit_bytes\":");
+				sprintf(numbuf, "%"PRIu64, cp->traflim64);
+				printstr(&pp, numbuf);
+
+				printstr(&pp, ",\"traffic_mb\":");
+				sprintf(numbuf, "%"PRIu64".%"PRIu64,
+					cp->traf64 / (1024 * 1024),
+					(((cp->traf64 / 16) * 10) / (64 * 1024)) % 10);
+				printstr(&pp, numbuf);
+
+				printstr(&pp, ",\"limit_mb\":");
+				sprintf(numbuf, "%"PRIu64, cp->traflim64 / (1024 * 1024));
+				printstr(&pp, numbuf);
+
+				printstr(&pp, ",\"rotation\":");
+				printjsonstr(&pp, (cp->type <= NEVER) ? rotation_names[cp->type] : "unknown");
+
+				printstr(&pp, ",\"cleared\":");
+				printisotime(&pp, cp->cleared);
+
+				printstr(&pp, ",\"updated\":");
+				printisotime(&pp, cp->updated);
+
+				/* ACL details */
+				printstr(&pp, ",\"acl\":{\"users\":");
+				printjsonuserlist(&pp, cp->ace ? cp->ace->users : NULL);
+				printstr(&pp, ",\"src\":");
+				printjsoniplist(&pp, cp->ace ? cp->ace->src : NULL);
+				printstr(&pp, ",\"dst\":");
+				printjsoniplist(&pp, cp->ace ? cp->ace->dst : NULL);
+				printstr(&pp, ",\"ports\":");
+				printjsonportlist(&pp, cp->ace ? cp->ace->ports : NULL);
+				printstr(&pp, "}}");
+			}
+			_3proxy_mutex_unlock(&tc_mutex);
+
+			printstr(&pp, "]}\n");
+		}
+		break;
+
 	case 'R':
 		conf.needreload = 1;
 		printstr(&pp, "<h3>Reload scheduled</h3>");
@@ -606,7 +791,7 @@ void * adminchild(struct clientparam* param) {
 		printstr(&pp, (char *)conf.stringtable[WEBBANNERS]);
 		break;
  }
- if(*req != 'S') printstr(&pp, tail);
+ if(*req != 'S' && *req != 'J') printstr(&pp, tail);
 
 CLEANRET:
 
