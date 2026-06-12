@@ -3,7 +3,6 @@ package io.hypersistence.utils.hibernate.type.basic;
 import org.hibernate.HibernateException;
 
 import java.io.Serializable;
-import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.Objects;
@@ -49,7 +48,7 @@ public class Inet implements Serializable {
     public InetAddress toInetAddress() {
         try {
             String host = address.replaceAll("\\/.*$", "");
-            return Inet4Address.getByName(host);
+            return InetAddress.getByName(host);
         } catch (UnknownHostException e) {
             throw new HibernateException(
                 new IllegalArgumentException(e)
