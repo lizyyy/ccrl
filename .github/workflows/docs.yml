@@ -22,9 +22,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: mattnotmitt/doxygen-action@v1
+      - uses: mattnotmitt/doxygen-action@v1.9.8
         with:
           doxyfile-path: ./docs/Doxyfile
+
+      - name: Print Doxygen version
+        run: doxygen --version 2>/dev/null || echo "doxygen not in PATH"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -38,17 +41,25 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 16
+          node-version: 18
 
       - uses: awalsh128/cache-apt-pkgs-action@v1
         with:
           packages: calibre calibre-bin libxss1 libasound2
-          version: 1
+          version: 2
 
       - name: Install JS requirements
         working-directory: book
         run: |
-          npm install
+          npm ci
+
+      - name: Print tool versions
+        working-directory: book
+        run: |
+          node --version
+          npm --version
+          npx gitbook --version
+          calibre --version 2>/dev/null || echo "calibre not found"
 
       - name: Build book
         working-directory: book
