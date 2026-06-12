@@ -713,7 +713,8 @@ def current(
                 util.obfuscate_url_pw(context.connection.engine.url),
             )
         if check_heads and (
-            set(context.get_current_heads()) != set(script.get_heads())
+            set(context.get_current_heads())
+            != set(script.get_heads(consider_depends_on=True))
         ):
             raise util.DatabaseNotAtHead(
                 "Database is not on all head revisions"

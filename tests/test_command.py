@@ -414,6 +414,95 @@ class CurrentTest(_BufMixin, TestBase):
         command.stamp(self.cfg, ())
 
 
+class CurrentDependsOnTest(_BufMixin, TestBase):
+    """Test current --check-heads with depends_on branches where
+    heads != _real_heads.
+
+    Fixture graph::
+
+        Branch A: a1 → a2 → a3          (head + real head)
+        Branch T: t1 → t2               (head only, NOT real head)
+        Branch B: b1 → b2(dep t2) → b3  (head + real head)
+
+    get_heads() returns {a3, t2, b3}.
+    get_heads(consider_depends_on=True) returns {a3, b3}.
+    """
+
+    @classmethod
+    def setup_class(cls):
+        cls.bind = _sqlite_file_db(scope="class")
+        cls.env = env = staging_env()
+        cls.cfg = _sqlite_testing_config()
+        cls.a1 = env.generate_revision("a1", "a1")
+        cls.a2 = env.generate_revision("a2", "a2")
+        cls.a3 = env.generate_revision("a3", "a3")
+        cls.t1 = env.generate_revision("t1", "t1", head="base")
+        cls.t2 = env.generate_revision("t2", "t2", head="t1")
+        cls.b1 = env.generate_revision("b1", "b1", head="base")
+        cls.b2 = env.generate_revision(
+            "b2", "b2", head="b1", depends_on="t2"
+        )
+        cls.b3 = env.generate_revision("b3", "b3", head="b2")
+
+    @classmethod
+    def teardown_class(cls):
+        clear_staging_env()
+
+    @contextmanager
+    def _assert_lines(self, revs):
+        self.cfg.stdout = buf = self._buf_fixture()
+
+        yield
+
+        lines = {
+            re.match(r"(^.\w)", elem).group(1)
+            for elem in re.split(
+                "\n", buf.getvalue().decode("ascii", "replace").strip()
+            )
+            if elem
+        }
+
+        eq_(lines, set(revs))
+
+    def test_check_heads_success_depends_on(self):
+        command.stamp(self.cfg, ())
+        command.stamp(
+            self.cfg, (self.a3.revision, self.b3.revision)
+        )
+        with self._assert_lines(["a3", "b3"]):
+            command.current(self.cfg, check_heads=True)
+
+    @testing.combinations(
+        ["a3"],
+        ["b3"],
+        ["t2"],
+        ["a3", "t2"],
+        ["b3", "t2"],
+        argnames="revs",
+    )
+    def test_check_heads_fail_depends_on(self, revs):
+        command.stamp(self.cfg, ())
+        command.stamp(
+            self.cfg, tuple(getattr(self, rev).revision for rev in revs)
+        )
+        assert_raises_message(
+            util.DatabaseNotAtHead,
+            "Database is not on all head revisions",
+            command.current,
+            self.cfg,
+            check_heads=True,
+        )
+        command.stamp(self.cfg, ())
+
+    def test_plain_current_depends_on(self):
+        command.stamp(self.cfg, ())
+        command.stamp(
+            self.cfg, (self.a3.revision, self.b3.revision)
+        )
+        with self._assert_lines(["a3", "b3"]):
+            command.current(self.cfg)
+
+
 class RevisionTest(TestBase):
     def setUp(self):
         self.env = staging_env()
