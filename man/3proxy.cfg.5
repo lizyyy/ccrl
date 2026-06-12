@@ -175,10 +175,18 @@ options for proxy-to-client (\fB-oc\fR), proxy-to-server (\fB-os\fR), proxy list
 Options like TCP_CORK, TCP_NODELAY, TCP_DEFER_ACCEPT, TCP_QUICKACK, TCP_TIMESTAMPS, USE_TCP_FASTOPEN, SO_REUSEADDR, SO_REUSEPORT, SO_PORT_SCALABILITY, SO_REUSE_UNICASTPORT, SO_KEEPALIVE, SO_DONTROUTE may be supported depending on OS.
 .br
 .B -H
-(for all services) Expect HAProxy PROXY protocol v1 header on incoming connection.
-This allows the proxy to receive real client IP address from HAProxy or other
-load balancer that supports the PROXY protocol. The header must be sent before
-any protocol-specific data.
+(for all services) Expect HAProxy PROXY protocol header on incoming connection.
+Both version 1 (text) and version 2 (binary) headers are supported and
+auto-detected by the first byte of the stream. This allows the proxy to
+receive the real client IP address from HAProxy or any other load balancer
+that speaks the PROXY protocol (e.g. AWS NLB/ALB, NGINX, GLB).
+The header must be sent before any protocol-specific data.
+For v2, the PROXY command (0x01) overwrites the client and local addresses
+with those from the header; the LOCAL command (0x00, used for health checks)
+is consumed and silently ignored, keeping the original accept() addresses.
+If no PROXY header is detected the connection is treated as a plain
+(non-proxied) connection, so the same listener can serve both PROXY-protocol
+and direct clients.
 .br
 .B -g(\fIGRACE_TRAFF\fB,\fIGRACE_NUM\fB,\fIGRACE_DELAY\fR)
 delay GRACE_DELAY milliseconds before polling if average polling size is below GRACE_TRAFF bytes and GRACE_NUM read operations in a single direction are detected within 1 second. Useful to minimize polling

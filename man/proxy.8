@@ -79,6 +79,13 @@ syslog is used for logging.
 .B -S
 Increase or decrease stack size. You may want to try something like -S8192 if you experience 3proxy
 crashes.
+.TP
+.B -H
+Expect HAProxy PROXY protocol (v1 text or v2 binary) header on incoming
+connections.  The real client address from the header replaces the load
+balancer address for logging, ACL matching, and Forwarded/X-Forwarded-For
+headers.  Connections without a PROXY header are still accepted as plain
+connections.
 .SH CLIENTS
 You should use a client with HTTP proxy support or configure a router to redirect
 HTTP traffic to the proxy (transparent proxy). Configure the client to connect to

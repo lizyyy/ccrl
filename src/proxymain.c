@@ -11,6 +11,43 @@
 #include <sched.h>
 #endif
 
+/*
+ * PROXY protocol v2 binary header signature (12 bytes).
+ * See https://www.haproxy.org/download/2.9/doc/proxy-protocol.txt
+ */
+static const unsigned char pp2_signature[12] = {
+	0x0D, 0x0A, 0x0D, 0x0A, 0x00, 0x0D, 0x0A, 0x51,
+	0x55, 0x49, 0x54, 0x0A
+};
+
+/* Read exactly 'len' bytes from the client socket into 'buf'.
+ * Returns 0 on success, -1 on timeout / EOF / error.
+ * Uses the per-service socket operations and STRING_S timeout.
+ */
+static int pp2_readexact(void *p, unsigned char *buf, int len){
+	struct clientparam *cp = (struct clientparam *)p;
+	struct pollfd fds;
+	int n = 0, res;
+	int to = conf.timeouts[STRING_S] * 1000;
+	while(n < len){
+		fds.fd = cp->clisock;
+		fds.events = POLLIN;
+		fds.revents = 0;
+		res = cp->srv->so._poll(cp->sostate, &fds, 1, to);
+		if(res < 0 && (errno == EAGAIN || errno == EINTR)) continue;
+		if(res < 1) return -1;
+		res = cp->srv->so._recv(cp->sostate, cp->clisock,
+			(char *)buf + n, len - n, 0);
+		if(res < 0){
+			if(errno == EAGAIN || errno == EINTR) continue;
+			return -1;
+		}
+		if(res == 0) return -1;
+		n += res;
+	}
+	return 0;
+}
+
 #define param ((struct clientparam *) p)
 #ifdef _WIN32
 DWORD WINAPI threadfunc(LPVOID p) {
@@ -78,35 +115,149 @@ void * threadfunc (void *p) {
 #endif
 
 	if(param->srv->haproxy){
-	    char buf[128];
-	    int i;
-	    i = sockgetlinebuf(param, CLIENT, (unsigned char *)buf, sizeof(buf)-1, '\n', conf.timeouts[STRING_S]);
-	    if(i > 12 && !strncasecmp(buf, "PROXY TCP", 9)){
-		char *token, *token2=NULL;
-		unsigned short u1=0, u2=0;
-		buf[i] = 0;
-		token = strchr(buf, ' ');
-		if(token) token = strchr(token+1, ' ');
-		if(token) token++;
-		if(token) token2 = strchr(token+1, ' ');
-		if(token2) {
-		    *token2 = 0;
-		    getip46(46, (unsigned char*) token, (struct sockaddr *)&param->sincr);
-		    token = token2+1;
-		    token2 = strchr(token, ' ');
+	    int firstbyte;
+	    firstbyte = sockgetcharcli(param, conf.timeouts[STRING_S], 0);
+	    if(firstbyte == 'P'){
+		/*
+		 * PROXY protocol v1 (text):
+		 * "PROXY TCP4|TCP6 src dst sport dport\r\n"
+		 * First byte 'P' already consumed; read rest of the line.
+		 */
+		char buf[128];
+		int i = 0, c;
+		buf[i++] = 'P';
+		while(i < (int)sizeof(buf)-1 &&
+		      (c = sockgetcharcli(param, conf.timeouts[STRING_S], 0)) != EOF){
+		    buf[i++] = c;
+		    if(c == '\n') break;
 		}
-		if(token2) {
-		    *token2 = 0;
-		    getip46(46, (unsigned char *) token, (struct sockaddr *)&param->sincl);
-		    token = token2+1;
-		    token2 = strchr(token, ' ');
+		if(i > 12 && !strncasecmp(buf, "PROXY TCP", 9)){
+		    char *token, *token2=NULL;
+		    unsigned short u1=0, u2=0;
+		    buf[i] = 0;
+		    token = strchr(buf, ' ');
+		    if(token) token = strchr(token+1, ' ');
+		    if(token) token++;
+		    if(token) token2 = strchr(token+1, ' ');
+		    if(token2) {
+			*token2 = 0;
+			getip46(46, (unsigned char*) token, (struct sockaddr *)&param->sincr);
+			token = token2+1;
+			token2 = strchr(token, ' ');
+		    }
+		    if(token2) {
+			*token2 = 0;
+			getip46(46, (unsigned char *) token, (struct sockaddr *)&param->sincl);
+			token = token2+1;
+			token2 = strchr(token, ' ');
+		    }
+		    if(token){
+			sscanf(token,"%hu%hu", &u1, &u2);
+			if(u1) *SAPORT(&param->sincr) = htons(u1);
+			if(u2) *SAPORT(&param->sincl) = htons(u2);
+		    }
 		}
-		if(token){
-		    sscanf(token,"%hu%hu", &u1, &u2);
-		    if(u1) *SAPORT(&param->sincr) = htons(u1);
-		    if(u2) *SAPORT(&param->sincl) = htons(u2);
-		}
+		/* Reset client read buffer so the protocol handler
+		 * starts fresh on the actual request data.
+		 */
+		param->cliinbuf = param->clioffset = 0;
 	    }
+	    else if(firstbyte == 0x0D){
+		/*
+		 * Possible PROXY protocol v2 (binary).
+		 * First byte of 12-byte signature already consumed;
+		 * verify the remaining 11 bytes.
+		 */
+		unsigned char sig[11], hdr[4];
+		unsigned char addrbuf[232]; /* max: 2*(16+16+2+2)+16 TLVs */
+		int ver_cmd, fam, alen;
+
+		if(pp2_readexact(p, sig, 11) != 0) goto pp2_done;
+		if(memcmp(sig, pp2_signature + 1, 11) != 0) goto pp2_done;
+
+		/* Bytes 12-15: ver|cmd, proto, len_hi, len_lo */
+		if(pp2_readexact(p, hdr, 4) != 0) goto pp2_done;
+		ver_cmd = hdr[0];
+		fam     = hdr[1];
+		alen    = ((int)hdr[2] << 8) | hdr[3];
+
+		/* Must be version 2 */
+		if((ver_cmd >> 4) != 2) goto pp2_done;
+
+		/* LOCAL command (0x0): health-check probe.
+		 * Skip address data; keep original accept() addresses.
+		 */
+		if((ver_cmd & 0x0F) == 0x0){
+		    if(alen > 0 && alen <= (int)sizeof(addrbuf))
+			pp2_readexact(p, addrbuf, alen);
+		    goto pp2_done;
+		}
+
+		/* Only PROXY command (0x1) is meaningful */
+		if((ver_cmd & 0x0F) != 0x1) goto pp2_done;
+
+		if(alen <= 0 || alen > (int)sizeof(addrbuf)) goto pp2_done;
+		if(pp2_readexact(p, addrbuf, alen) != 0) goto pp2_done;
+
+		switch(fam){
+#ifndef NOIPV6
+		  case 0x21: { /* AF_INET  + SOCK_STREAM (TCPv4) */
+		    struct sockaddr_in *src, *dst;
+		    if(alen < 12) break;
+		    memset(&param->sincr, 0, sizeof(param->sincr));
+		    memset(&param->sincl, 0, sizeof(param->sincl));
+		    src = (struct sockaddr_in *)&param->sincr;
+		    dst = (struct sockaddr_in *)&param->sincl;
+		    *SAFAMILY(&param->sincr) = AF_INET;
+		    *SAFAMILY(&param->sincl) = AF_INET;
+		    memcpy(&src->sin_addr, addrbuf, 4);
+		    memcpy(&dst->sin_addr, addrbuf + 4, 4);
+		    src->sin_port = htons((addrbuf[8]  << 8) | addrbuf[9]);
+		    dst->sin_port = htons((addrbuf[10] << 8) | addrbuf[11]);
+		    break;
+		  }
+		  case 0x22: { /* AF_INET6 + SOCK_STREAM (TCPv6) */
+		    struct sockaddr_in6 *src6, *dst6;
+		    if(alen < 36) break;
+		    memset(&param->sincr, 0, sizeof(param->sincr));
+		    memset(&param->sincl, 0, sizeof(param->sincl));
+		    src6 = (struct sockaddr_in6 *)&param->sincr;
+		    dst6 = (struct sockaddr_in6 *)&param->sincl;
+		    *SAFAMILY(&param->sincr) = AF_INET6;
+		    *SAFAMILY(&param->sincl) = AF_INET6;
+		    memcpy(&src6->sin6_addr, addrbuf, 16);
+		    memcpy(&dst6->sin6_addr, addrbuf + 16, 16);
+		    src6->sin6_port = htons((addrbuf[32] << 8) | addrbuf[33]);
+		    dst6->sin6_port = htons((addrbuf[34] << 8) | addrbuf[35]);
+		    break;
+		  }
+#else
+		  case 0x21: { /* AF_INET + SOCK_STREAM (TCPv4, no-IPv6 build) */
+		    if(alen < 12) break;
+		    memset(&param->sincr, 0, sizeof(param->sincr));
+		    memset(&param->sincl, 0, sizeof(param->sincl));
+		    *SAFAMILY(&param->sincr) = AF_INET;
+		    *SAFAMILY(&param->sincl) = AF_INET;
+		    memcpy(SAADDR(&param->sincr), addrbuf, 4);
+		    memcpy(SAADDR(&param->sincl), addrbuf + 4, 4);
+		    *SAPORT(&param->sincr) = htons((addrbuf[8]  << 8) | addrbuf[9]);
+		    *SAPORT(&param->sincl) = htons((addrbuf[10] << 8) | addrbuf[11]);
+		    break;
+		  }
+#endif
+		  default:
+		    /* Unknown family (UNIX, UDP, etc.) – leave addresses unchanged */
+		    break;
+		}
+pp2_done:
+		/* Reset client read buffer so the protocol handler
+		 * starts fresh on the actual request data.
+		 */
+		param->cliinbuf = param->clioffset = 0;
+	    }
+	    /* else: not a PROXY header – plain connection, let protocol handler
+	     * deal with the first byte via normal buffered reads.
+	     */
 	}
 	((struct clientparam *) p)->srv->pf((struct clientparam *)p);
  }
