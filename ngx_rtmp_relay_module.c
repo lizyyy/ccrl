@@ -32,6 +32,8 @@ static ngx_rtmp_relay_ctx_t * ngx_rtmp_relay_create_connection(
        ngx_rtmp_relay_target_t *target);
 static void ngx_rtmp_relay_eval_ctx_str(void *ctx, ngx_rtmp_eval_t *e,
        ngx_str_t *ret);
+static ngx_int_t ngx_rtmp_relay_mask_url(ngx_pool_t *pool, ngx_str_t *url,
+       ngx_str_t *masked);
 
 /*                _____
  * =push=        |     |---publish--->
@@ -258,6 +260,14 @@ ngx_rtmp_relay_static_pull_reconnect(ngx_event_t *ev)
         return;
     }
 
+    /* connection failed, schedule reconnect and update state */
+    if (rs->target->state) {
+        rs->target->state->state = NGX_RTMP_RELAY_STATE_RECONNECTING;
+        rs->target->state->next_reconnect_time =
+            ngx_current_msec + racf->pull_reconnect;
+        rs->target->state->last_status_time = ngx_current_msec;
+    }
+
     ngx_add_timer(ev, racf->pull_reconnect);
 }
 
@@ -318,6 +328,16 @@ ngx_rtmp_relay_push_reconnect(ngx_event_t *ev)
                 &ctx->name, &target->app, &target->play_path,
                 &target->url.url, &s->args);
 
+        /* update state: push reconnect failed */
+        if (target->state) {
+            target->state->state = NGX_RTMP_RELAY_STATE_RECONNECTING;
+            target->state->error_code = NGX_ERROR;
+            ngx_str_set(&target->state->error_msg, "push reconnect failed");
+            target->state->next_reconnect_time =
+                ngx_current_msec + racf->push_reconnect;
+            target->state->last_status_time = ngx_current_msec;
+        }
+
         if (!ctx->push_evt.timer_set) {
             ngx_add_timer(&ctx->push_evt, racf->push_reconnect);
         }
@@ -359,6 +379,120 @@ ngx_rtmp_relay_copy_str(ngx_pool_t *pool, ngx_str_t *dst, ngx_str_t *src)
 }
 
 
+static ngx_int_t
+ngx_rtmp_relay_mask_url(ngx_pool_t *pool, ngx_str_t *url, ngx_str_t *masked)
+{
+    u_char     *p, *q, *last, *dst;
+    size_t      len;
+    ngx_str_t   key;
+
+    /* sensitive parameter names */
+    static ngx_str_t sensitive_keys[] = {
+        ngx_string("token"),
+        ngx_string("key"),
+        ngx_string("pass"),
+        ngx_string("password"),
+        ngx_string("secret"),
+        ngx_string("auth"),
+        ngx_null_string
+    };
+
+    if (url->len == 0) {
+        masked->len = 0;
+        masked->data = NULL;
+        return NGX_OK;
+    }
+
+    /* find query string start */
+    p = ngx_strlchr(url->data, url->data + url->len, '?');
+    if (p == NULL) {
+        /* no query string, copy as-is */
+        return ngx_rtmp_relay_copy_str(pool, masked, url);
+    }
+
+    /* allocate buffer for masked URL (same size is sufficient since we
+     * replace values with *** which is at most 3 chars, but the original
+     * value could be longer, so we need at most the same space) */
+    masked->data = ngx_palloc(pool, url->len);
+    if (masked->data == NULL) {
+        return NGX_ERROR;
+    }
+
+    /* copy everything before and including '?' */
+    len = p - url->data + 1;
+    ngx_memcpy(masked->data, url->data, len);
+    dst = masked->data + len;
+
+    /* process query string parameters */
+    p++;  /* skip '?' */
+    last = url->data + url->len;
+
+    while (p < last) {
+        ngx_uint_t  i;
+        ngx_flag_t  is_sensitive;
+
+        /* find '=' */
+        q = ngx_strlchr(p, last, '=');
+        if (q == NULL) {
+            /* no '=', copy rest as-is */
+            ngx_memcpy(dst, p, last - p);
+            dst += last - p;
+            break;
+        }
+
+        /* extract key name */
+        key.data = p;
+        key.len = q - p;
+
+        /* copy key and '=' */
+        ngx_memcpy(dst, p, key.len + 1);
+        dst += key.len + 1;
+
+        p = q + 1;  /* skip '=' */
+
+        /* find end of value (next '&' or end of string) */
+        q = ngx_strlchr(p, last, '&');
+        if (q == NULL) {
+            q = last;
+        }
+
+        /* check if key is sensitive */
+        is_sensitive = 0;
+
+        for (i = 0; sensitive_keys[i].len > 0; i++) {
+            if (key.len == sensitive_keys[i].len &&
+                ngx_strncasecmp(key.data, sensitive_keys[i].data, key.len) == 0)
+            {
+                is_sensitive = 1;
+                break;
+            }
+        }
+
+        if (is_sensitive) {
+            /* mask the value */
+            *dst++ = '*';
+            *dst++ = '*';
+            *dst++ = '*';
+        } else {
+            /* copy value as-is */
+            ngx_memcpy(dst, p, q - p);
+            dst += q - p;
+        }
+
+        p = q;
+
+        /* copy '&' if present */
+        if (p < last && *p == '&') {
+            *dst++ = '&';
+            p++;
+        }
+    }
+
+    masked->len = dst - masked->data;
+    return NGX_OK;
+}
+
+
 static ngx_rtmp_relay_ctx_t *
 ngx_rtmp_relay_create_connection(ngx_rtmp_conf_ctx_t *cctx, ngx_str_t *name,
         ngx_rtmp_relay_target_t *target)
@@ -382,6 +516,13 @@ ngx_rtmp_relay_create_connection(ngx_rtmp_conf_ctx_t *cctx, ngx_str_t *name,
 
     ngx_log_debug0(NGX_LOG_DEBUG_RTMP, racf->log, 0,
                    "relay: create remote context");
+
+    /* update relay state: connecting */
+    if (target && target->state) {
+        target->state->state = NGX_RTMP_RELAY_STATE_CONNECTING;
+        target->state->last_status_time = ngx_current_msec;
+        ngx_str_null(&target->state->error_msg);
+    }
 
     pool = NULL;
     pool = ngx_create_pool(4096, racf->log);
@@ -582,9 +723,28 @@ ngx_rtmp_relay_create_connection(ngx_rtmp_conf_ctx_t *cctx, ngx_str_t *name,
 #endif
 
     ngx_rtmp_client_handshake(rs, 1);
+
+    /* update relay state: connected */
+    if (target && target->state) {
+        target->state->state = NGX_RTMP_RELAY_STATE_CONNECTED;
+        target->state->error_code = 0;
+        ngx_str_null(&target->state->error_msg);
+        target->state->retry_count = 0;
+        target->state->next_reconnect_time = 0;
+        target->state->last_status_time = ngx_current_msec;
+    }
+
     return rctx;
 
 clear:
+    /* update relay state: connection failed */
+    if (target && target->state) {
+        target->state->state = NGX_RTMP_RELAY_STATE_DISCONNECTED;
+        target->state->error_code = NGX_ERROR;
+        ngx_str_set(&target->state->error_msg, "connection failed");
+        target->state->last_status_time = ngx_current_msec;
+    }
+
     if (pool) {
         ngx_destroy_pool(pool);
     }
@@ -820,6 +980,14 @@ ngx_rtmp_relay_publish(ngx_rtmp_session_t *s, ngx_rtmp_publish_t *v)
                 &name, &target->app, &target->play_path,
                 &target->url.url, &s->args);
 
+        /* update state: initial push failed */
+        if (target->state) {
+            target->state->state = NGX_RTMP_RELAY_STATE_DISCONNECTED;
+            target->state->error_code = NGX_ERROR;
+            ngx_str_set(&target->state->error_msg, "push creation failed");
+            target->state->last_status_time = ngx_current_msec;
+        }
+
         /* ctx == NULL && s->relay == 0, BOOM! */
         ctx = ngx_rtmp_get_module_ctx(s, ngx_rtmp_relay_module);
         if (ctx && !ctx->push_evt.timer_set) {
@@ -873,6 +1041,14 @@ ngx_rtmp_relay_play(ngx_rtmp_session_t *s, ngx_rtmp_play_t *v)
                 "playpath='%V' url='%V' args='%V'",
                 &name, &target->app, &target->play_path,
                 &target->url.url, &s->args);
+
+        /* update state: pull failed */
+        if (target->state) {
+            target->state->state = NGX_RTMP_RELAY_STATE_DISCONNECTED;
+            target->state->error_code = NGX_ERROR;
+            ngx_str_set(&target->state->error_msg, "pull creation failed");
+            target->state->last_status_time = ngx_current_msec;
+        }
     }
 
 next:
@@ -1590,7 +1766,21 @@ ngx_rtmp_relay_close(ngx_rtmp_session_t *s)
     }
 
     if (s->static_relay) {
+        ngx_rtmp_relay_target_t    *pt;
+
         ngx_add_timer(ctx->static_evt, racf->pull_reconnect);
+
+        /* update state: static pull reconnecting */
+        pt = ctx->data;
+        if (pt && pt->state) {
+            pt->state->state = NGX_RTMP_RELAY_STATE_RECONNECTING;
+            pt->state->error_code = s->status;
+            ngx_str_set(&pt->state->error_msg, "static pull disconnected");
+            pt->state->retry_count++;
+            pt->state->next_reconnect_time =
+                ngx_current_msec + racf->pull_reconnect;
+            pt->state->last_status_time = ngx_current_msec;
+        }
     }
 
     if (ctx->publish == NULL) {
@@ -1614,7 +1804,21 @@ ngx_rtmp_relay_close(ngx_rtmp_session_t *s)
         if (s->relay && ctx->tag == &ngx_rtmp_relay_module &&
             !ctx->publish->push_evt.timer_set)
         {
+            ngx_rtmp_relay_target_t    *pt;
+
             ngx_add_timer(&ctx->publish->push_evt, racf->push_reconnect);
+
+            /* update state: push reconnecting */
+            pt = ctx->data;
+            if (pt && pt->state) {
+                pt->state->state = NGX_RTMP_RELAY_STATE_RECONNECTING;
+                pt->state->error_code = s->status;
+                ngx_str_set(&pt->state->error_msg, "push disconnected");
+                pt->state->retry_count++;
+                pt->state->next_reconnect_time =
+                    ngx_current_msec + racf->push_reconnect;
+                pt->state->last_status_time = ngx_current_msec;
+            }
         }
 
 #ifdef NGX_DEBUG
@@ -1858,6 +2062,26 @@ ngx_rtmp_relay_push_pull(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
     }
 
     *t = target;
+
+    /* initialize relay state tracker */
+    target->state = ngx_pcalloc(cf->pool, sizeof(ngx_rtmp_relay_state_t));
+    if (target->state == NULL) {
+        return NGX_CONF_ERROR;
+    }
+
+    target->state->state = NGX_RTMP_RELAY_STATE_DISCONNECTED;
+    target->state->error_code = 0;
+    target->state->error_msg.len = 0;
+    target->state->error_msg.data = NULL;
+    target->state->last_status_time = 0;
+    target->state->next_reconnect_time = 0;
+    target->state->retry_count = 0;
+
+    if (ngx_rtmp_relay_mask_url(cf->pool, &target->url.url,
+                                 &target->state->masked_url) != NGX_OK)
+    {
+        return NGX_CONF_ERROR;
+    }
 
     return NGX_CONF_OK;
 }

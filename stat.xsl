@@ -105,6 +105,7 @@
     <xsl:apply-templates select="live"/>
     <xsl:apply-templates select="play"/>
     <xsl:apply-templates select="recorders"/>
+    <xsl:apply-templates select="relay"/>
 </xsl:template>
 
 <xsl:template match="live">
@@ -217,6 +218,69 @@
                 <xsl:with-param name="value" select="notify"/>
             </xsl:call-template>
         </td>
+    </tr>
+</xsl:template>
+
+<xsl:template match="relay">
+    <tr bgcolor="#aaaaaa">
+        <td colspan="2">Relay</td>
+        <td>
+            <a href="">
+                <xsl:attribute name="onclick">
+                    var d=document.getElementById('<xsl:value-of select="../../port"/>-<xsl:value-of select="../../server_index"/>-<xsl:value-of select="../name"/>-relay');
+                    d.style.display=d.style.display=='none'?'':'none';
+                    return false;
+                </xsl:attribute>
+                <i>details</i>
+            </a>
+        </td>
+    </tr>
+    <tr style="display:none">
+        <xsl:attribute name="id"><xsl:value-of select="../../port"/>-<xsl:value-of select="../../server_index"/>-<xsl:value-of select="../name"/>-relay</xsl:attribute>
+        <td colspan="16">
+            <table cellspacing="1" cellpadding="5">
+                <tr>
+                    <th>Type</th>
+                    <th>URL</th>
+                    <th>App</th>
+                    <th>Name</th>
+                    <th>Status</th>
+                    <th>Error Code</th>
+                    <th>Error Message</th>
+                    <th>Retries</th>
+                    <th>Last Status</th>
+                    <th>Next Reconnect</th>
+                </tr>
+                <xsl:apply-templates select="pushes/target"/>
+                <xsl:apply-templates select="pulls/target"/>
+                <xsl:apply-templates select="static_pulls/target"/>
+            </table>
+        </td>
+    </tr>
+</xsl:template>
+
+<xsl:template match="pushes/target | pulls/target | static_pulls/target">
+    <tr bgcolor="#cccccc">
+        <td><xsl:value-of select="type"/></td>
+        <td><xsl:value-of select="url"/></td>
+        <td><xsl:value-of select="app"/></td>
+        <td><xsl:value-of select="name"/></td>
+        <td>
+            <xsl:attribute name="style">
+                <xsl:choose>
+                    <xsl:when test="status='connected'">background-color:#90ee90;</xsl:when>
+                    <xsl:when test="status='connecting'">background-color:#ffd700;</xsl:when>
+                    <xsl:when test="status='reconnecting'">background-color:#ffa500;</xsl:when>
+                    <xsl:when test="status='disconnected'">background-color:#ff6347;color:white;</xsl:when>
+                </xsl:choose>
+            </xsl:attribute>
+            <xsl:value-of select="status"/>
+        </td>
+        <td><xsl:value-of select="error_code"/></td>
+        <td><xsl:value-of select="error_message"/></td>
+        <td><xsl:value-of select="retry_count"/></td>
+        <td><xsl:value-of select="last_status_time"/></td>
+        <td><xsl:value-of select="next_reconnect_time"/></td>
     </tr>
 </xsl:template>
 

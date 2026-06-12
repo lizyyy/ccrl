@@ -36,6 +36,7 @@ Donate if you like this module. Many thanks to you!
 |        Timer for access log        |           √           |         x         |                                                |
 |       JSON style statistics        |           √           |         x         |                                                |
 |     Statistics for recordings      |           √           |         x         |                                                |
+|    Relay status observability      |           √           |         x         |  Push/pull status, errors, reconnect time      |
 |     Independent of endianness      |           √           |    See remarks    |   Partially supported in branch `big-endian`   |
 
 ## Compatibility
@@ -416,3 +417,92 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             }
         }
     }
+
+## Relay Status Observability
+
+The `/stat` endpoint can display the connection status of each relay target (push/pull), including failure reasons and next reconnect time. This is enabled by the `relay` option in `rtmp_stat`:
+
+    rtmp_stat all;       # includes relay (all = global + live + clients + record + relay)
+    # or
+    rtmp_stat relay;     # relay only
+
+### Relay Status Fields
+
+| Field               | Description                                                    |
+| :------------------ | :------------------------------------------------------------- |
+| `type`              | `push`, `pull`, or `static_pull`                               |
+| `url`               | Target URL (sensitive query params masked as `***`)            |
+| `app`               | Application name                                               |
+| `name`              | Stream name filter (empty if not set)                          |
+| `status`            | `connected`, `connecting`, `reconnecting`, or `disconnected`   |
+| `error_code`        | Numeric error code (0 if no error)                             |
+| `error_message`     | Human-readable error description                               |
+| `last_status_time`  | Timestamp of last status change (milliseconds since epoch)     |
+| `next_reconnect_time` | Scheduled reconnect time (ms since epoch, 0 if not applicable) |
+| `retry_count`       | Number of reconnection attempts                                |
+
+### Sensitive URL Parameters
+
+The following query parameter names are automatically masked with `***` in stat output:
+`token`, `key`, `pass`, `password`, `secret`, `auth`.
+
+Example: `rtmp://server.com/live?token=abc123` → `rtmp://server.com/live?token=***`
+
+### JSON Output Example
+
+    curl -s http://localhost/stat | python3 -m json.tool
+
+    "relay": {
+        "pushes": [{
+            "type": "push",
+            "url": "rtmp://backup.example.com/live",
+            "app": "live",
+            "name": "",
+            "status": "connected",
+            "error_code": 0,
+            "error_message": "",
+            "last_status_time": 1703024450000,
+            "next_reconnect_time": 0,
+            "retry_count": 0
+        }],
+        "static_pulls": [{
+            "type": "static_pull",
+            "url": "rtmp://source.com/live?token=***",
+            "app": "live",
+            "name": "stream1",
+            "status": "reconnecting",
+            "error_code": -1,
+            "error_message": "connection refused",
+            "last_status_time": 1703024453000,
+            "next_reconnect_time": 1703024456000,
+            "retry_count": 5
+        }]
+    }
+
+### Testing with an Unreachable Upstream
+
+To verify that relay status transitions work correctly, configure a push to an unreachable address:
+
+    application test {
+        live on;
+        # RFC 5737 TEST-NET (guaranteed unreachable)
+        push rtmp://192.0.2.1:1935/unreachable;
+        push_reconnect 2s;
+    }
+
+    location /stat {
+        rtmp_stat all;
+        rtmp_stat_format json;
+    }
+
+Then:
+
+1. Start streaming: `ffmpeg -re -i input.mp4 -c copy -f flv rtmp://localhost/test/stream1`
+2. Poll the stat endpoint: `watch -n1 'curl -s http://localhost/stat | python3 -m json.tool'`
+3. Observe state transitions:
+   - Initially: `status: "connecting"`
+   - After connection failure: `status: "disconnected"`, `error_code: -1`
+   - After `push_reconnect` interval: `status: "reconnecting"`, `retry_count` increments
+   - Cycle repeats: `connecting` → `disconnected` → `reconnecting` ...
+4. Replace the URL with a reachable server to see `status: "connected"` and `retry_count: 0`
+

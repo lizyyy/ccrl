@@ -16,6 +16,7 @@
 #include "ngx_rtmp_play_module.h"
 #include "ngx_rtmp_codec_module.h"
 #include "ngx_rtmp_record_module.h"
+#include "ngx_rtmp_relay_module.h"
 
 
 static ngx_int_t ngx_rtmp_stat_init_process(ngx_cycle_t *cycle);
@@ -35,6 +36,7 @@ static time_t                       start_time;
 #define NGX_RTMP_STAT_CLIENTS       0x04
 #define NGX_RTMP_STAT_PLAY          0x08
 #define NGX_RTMP_STAT_RECORD        0x10
+#define NGX_RTMP_STAT_RELAY         0x20
 
 #define NGX_RTMP_STAT_FORMAT_XML    0x01
 #define NGX_RTMP_STAT_FORMAT_JSON   0x02
@@ -58,6 +60,7 @@ static ngx_conf_bitmask_t           ngx_rtmp_stat_masks[] = {
     { ngx_string("live"),           NGX_RTMP_STAT_LIVE          },
     { ngx_string("clients"),        NGX_RTMP_STAT_CLIENTS       },
     { ngx_string("record"),         NGX_RTMP_STAT_RECORD        },
+    { ngx_string("relay"),          NGX_RTMP_STAT_RELAY         },
     { ngx_null_string,              0 }
 };
 
@@ -1417,6 +1420,225 @@ ngx_rtmp_stat_application_recorders(ngx_http_request_t *r, ngx_chain_t ***lll,
 
 
 static void
+ngx_rtmp_stat_relay_targets(ngx_http_request_t *r, ngx_chain_t ***lll,
+        ngx_array_t *targets, const char *type_name, ngx_uint_t *first)
+{
+    ngx_rtmp_relay_target_t   **t, *target;
+    ngx_uint_t                  i;
+    u_char                      buf[NGX_INT64_LEN + 4];
+    ngx_rtmp_stat_loc_conf_t   *slcf;
+    static const char          *state_names[] = {
+        "disconnected", "connecting", "connected", "reconnecting"
+    };
+
+    slcf = ngx_http_get_module_loc_conf(r, ngx_rtmp_stat_module);
+    t = targets->elts;
+
+    for (i = 0; i < targets->nelts; i++, t++) {
+        target = *t;
+        if (target->state == NULL) {
+            continue;
+        }
+
+        if (slcf->format & NGX_RTMP_STAT_FORMAT_XML) {
+            NGX_RTMP_STAT_L("<target>\r\n");
+            NGX_RTMP_STAT_L("<type>");
+            NGX_RTMP_STAT_CS(type_name);
+            NGX_RTMP_STAT_L("</type>\r\n");
+
+            NGX_RTMP_STAT_L("<url>");
+            NGX_RTMP_STAT_ES(&target->state->masked_url);
+            NGX_RTMP_STAT_L("</url>\r\n");
+
+            if (target->app.len) {
+                NGX_RTMP_STAT_L("<app>");
+                NGX_RTMP_STAT_ES(&target->app);
+                NGX_RTMP_STAT_L("</app>\r\n");
+            }
+
+            if (target->name.len) {
+                NGX_RTMP_STAT_L("<name>");
+                NGX_RTMP_STAT_ES(&target->name);
+                NGX_RTMP_STAT_L("</name>\r\n");
+            }
+
+            NGX_RTMP_STAT_L("<status>");
+            NGX_RTMP_STAT_CS(state_names[target->state->state]);
+            NGX_RTMP_STAT_L("</status>\r\n");
+
+            NGX_RTMP_STAT_L("<error_code>");
+            NGX_RTMP_STAT(buf, ngx_snprintf(buf, sizeof(buf), "%i",
+                          target->state->error_code) - buf);
+            NGX_RTMP_STAT_L("</error_code>\r\n");
+
+            NGX_RTMP_STAT_L("<error_message>");
+            if (target->state->error_msg.len) {
+                NGX_RTMP_STAT_ES(&target->state->error_msg);
+            }
+            NGX_RTMP_STAT_L("</error_message>\r\n");
+
+            NGX_RTMP_STAT_L("<last_status_time>");
+            NGX_RTMP_STAT(buf, ngx_snprintf(buf, sizeof(buf), "%uL",
+                          target->state->last_status_time) - buf);
+            NGX_RTMP_STAT_L("</last_status_time>\r\n");
+
+            NGX_RTMP_STAT_L("<next_reconnect_time>");
+            if (target->state->next_reconnect_time) {
+                NGX_RTMP_STAT(buf, ngx_snprintf(buf, sizeof(buf), "%uL",
+                              target->state->next_reconnect_time) - buf);
+            }
+            NGX_RTMP_STAT_L("</next_reconnect_time>\r\n");
+
+            NGX_RTMP_STAT_L("<retry_count>");
+            NGX_RTMP_STAT(buf, ngx_snprintf(buf, sizeof(buf), "%ui",
+                          target->state->retry_count) - buf);
+            NGX_RTMP_STAT_L("</retry_count>\r\n");
+
+            NGX_RTMP_STAT_L("</target>\r\n");
+
+        } else {
+            /* JSON format */
+            if (*first) {
+                *first = 0;
+            } else {
+                NGX_RTMP_STAT_L(",");
+            }
+
+            NGX_RTMP_STAT_L("{");
+            NGX_RTMP_STAT_L("\"type\":\"");
+            NGX_RTMP_STAT_CS(type_name);
+            NGX_RTMP_STAT_L("\",");
+
+            NGX_RTMP_STAT_L("\"url\":\"");
+            NGX_RTMP_STAT_ES(&target->state->masked_url);
+            NGX_RTMP_STAT_L("\",");
+
+            NGX_RTMP_STAT_L("\"app\":\"");
+            NGX_RTMP_STAT_ES(&target->app);
+            NGX_RTMP_STAT_L("\",");
+
+            NGX_RTMP_STAT_L("\"name\":\"");
+            NGX_RTMP_STAT_ES(&target->name);
+            NGX_RTMP_STAT_L("\",");
+
+            NGX_RTMP_STAT_L("\"status\":\"");
+            NGX_RTMP_STAT_CS(state_names[target->state->state]);
+            NGX_RTMP_STAT_L("\",");
+
+            NGX_RTMP_STAT_L("\"error_code\":");
+            NGX_RTMP_STAT(buf, ngx_snprintf(buf, sizeof(buf), "%i",
+                          target->state->error_code) - buf);
+            NGX_RTMP_STAT_L(",");
+
+            NGX_RTMP_STAT_L("\"error_message\":\"");
+            if (target->state->error_msg.len) {
+                NGX_RTMP_STAT_ES(&target->state->error_msg);
+            }
+            NGX_RTMP_STAT_L("\",");
+
+            NGX_RTMP_STAT_L("\"last_status_time\":");
+            NGX_RTMP_STAT(buf, ngx_snprintf(buf, sizeof(buf), "%uL",
+                          target->state->last_status_time) - buf);
+            NGX_RTMP_STAT_L(",");
+
+            NGX_RTMP_STAT_L("\"next_reconnect_time\":");
+            NGX_RTMP_STAT(buf, ngx_snprintf(buf, sizeof(buf), "%uL",
+                          target->state->next_reconnect_time) - buf);
+            NGX_RTMP_STAT_L(",");
+
+            NGX_RTMP_STAT_L("\"retry_count\":");
+            NGX_RTMP_STAT(buf, ngx_snprintf(buf, sizeof(buf), "%ui",
+                          target->state->retry_count) - buf);
+
+            NGX_RTMP_STAT_L("}");
+        }
+    }
+}
+
+
+static void
+ngx_rtmp_stat_relay(ngx_http_request_t *r, ngx_chain_t ***lll,
+        ngx_rtmp_relay_app_conf_t *racf)
+{
+    ngx_rtmp_stat_loc_conf_t   *slcf;
+    ngx_uint_t                  first;
+
+    if (racf == NULL) {
+        return;
+    }
+
+    if (racf->pushes.nelts == 0 && racf->pulls.nelts == 0 &&
+        racf->static_pulls.nelts == 0)
+    {
+        return;
+    }
+
+    slcf = ngx_http_get_module_loc_conf(r, ngx_rtmp_stat_module);
+    first = 1;
+
+    if (slcf->format & NGX_RTMP_STAT_FORMAT_XML) {
+        NGX_RTMP_STAT_L("<relay>\r\n");
+
+        if (racf->pushes.nelts > 0) {
+            NGX_RTMP_STAT_L("<pushes>\r\n");
+            ngx_rtmp_stat_relay_targets(r, lll, &racf->pushes, "push", &first);
+            NGX_RTMP_STAT_L("</pushes>\r\n");
+        }
+
+        if (racf->pulls.nelts > 0) {
+            NGX_RTMP_STAT_L("<pulls>\r\n");
+            ngx_rtmp_stat_relay_targets(r, lll, &racf->pulls, "pull", &first);
+            NGX_RTMP_STAT_L("</pulls>\r\n");
+        }
+
+        if (racf->static_pulls.nelts > 0) {
+            NGX_RTMP_STAT_L("<static_pulls>\r\n");
+            ngx_rtmp_stat_relay_targets(r, lll, &racf->static_pulls,
+                                        "static_pull", &first);
+            NGX_RTMP_STAT_L("</static_pulls>\r\n");
+        }
+
+        NGX_RTMP_STAT_L("</relay>\r\n");
+
+    } else {
+        /* JSON format */
+        NGX_RTMP_STAT_L(",\"relay\":{");
+
+        first = 1;
+        if (racf->pushes.nelts > 0) {
+            NGX_RTMP_STAT_L("\"pushes\":[");
+            first = 1;
+            ngx_rtmp_stat_relay_targets(r, lll, &racf->pushes, "push", &first);
+            NGX_RTMP_STAT_L("]");
+        }
+
+        if (racf->pulls.nelts > 0) {
+            if (racf->pushes.nelts > 0) {
+                NGX_RTMP_STAT_L(",");
+            }
+            NGX_RTMP_STAT_L("\"pulls\":[");
+            first = 1;
+            ngx_rtmp_stat_relay_targets(r, lll, &racf->pulls, "pull", &first);
+            NGX_RTMP_STAT_L("]");
+        }
+
+        if (racf->static_pulls.nelts > 0) {
+            if (racf->pushes.nelts > 0 || racf->pulls.nelts > 0) {
+                NGX_RTMP_STAT_L(",");
+            }
+            NGX_RTMP_STAT_L("\"static_pulls\":[");
+            first = 1;
+            ngx_rtmp_stat_relay_targets(r, lll, &racf->static_pulls,
+                                        "static_pull", &first);
+            NGX_RTMP_STAT_L("]");
+        }
+
+        NGX_RTMP_STAT_L("}");
+    }
+}
+
+
+static void
 ngx_rtmp_stat_application(ngx_http_request_t *r, ngx_chain_t ***lll,
         ngx_rtmp_core_srv_conf_t *cscf, ngx_rtmp_core_app_conf_t *cacf)
 {
@@ -1448,6 +1670,11 @@ ngx_rtmp_stat_application(ngx_http_request_t *r, ngx_chain_t ***lll,
 
     if (slcf->stat & NGX_RTMP_STAT_RECORD) {
         ngx_rtmp_stat_application_recorders(r, lll, cacf);
+    }
+
+    if (slcf->stat & NGX_RTMP_STAT_RELAY) {
+        ngx_rtmp_stat_relay(r, lll,
+                cacf->app_conf[ngx_rtmp_relay_module.ctx_index]);
     }
 
     if (slcf->format & NGX_RTMP_STAT_FORMAT_XML) {

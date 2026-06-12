@@ -13,6 +13,25 @@
 #include "ngx_rtmp.h"
 
 
+typedef enum {
+    NGX_RTMP_RELAY_STATE_DISCONNECTED = 0,
+    NGX_RTMP_RELAY_STATE_CONNECTING,
+    NGX_RTMP_RELAY_STATE_CONNECTED,
+    NGX_RTMP_RELAY_STATE_RECONNECTING
+} ngx_rtmp_relay_state_e;
+
+
+typedef struct {
+    ngx_rtmp_relay_state_e       state;
+    ngx_int_t                    error_code;
+    ngx_str_t                    error_msg;
+    ngx_msec_t                   last_status_time;
+    ngx_msec_t                   next_reconnect_time;
+    ngx_uint_t                   retry_count;
+    ngx_str_t                    masked_url;
+} ngx_rtmp_relay_state_t;
+
+
 typedef struct {
     ngx_url_t                       url;
     ngx_str_t                       app;
@@ -29,6 +48,7 @@ typedef struct {
     void                           *tag;     /* usually module reference */
     void                           *data;    /* module-specific data */
     ngx_uint_t                      counter; /* mutable connection counter */
+    ngx_rtmp_relay_state_t         *state;   /* relay state observability */
 } ngx_rtmp_relay_target_t;
 
 
