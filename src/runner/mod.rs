@@ -256,12 +256,8 @@ impl Settings {
             *args_data.log_levels.get("").unwrap_or(&2),
         );
 
-        let mut run_dir = PathBuf::from(config.global.rundir.clone());
-        if config.global.rundir.is_empty() {
-            warn!("rundir in [runner] section is deprecated. put in [global]");
-            run_dir = PathBuf::from(config.runner.rundir.clone());
-        }
-        run_dir = exec_dir.join(run_dir);
+        let rundir = resolve_run_dir(&config.global.rundir, &config.runner.rundir);
+        let run_dir = exec_dir.join(&rundir);
         ensure_dir(run_dir.as_ref())?;
 
         let mut port_offset = 0;
@@ -319,63 +315,11 @@ impl Settings {
                         ));
                     }
                 }
-                for port in config
-                    .runner
-                    .local_ports
-                    .replace("{rundir}", config.global.rundir.as_str())
-                    .replace("{ipc_prefix}", &ipc_prefix)
-                    .split(',')
-                {
-                    if !port.is_empty() {
-                        let uri = if port.starts_with("unix:/") {
-                            port.to_string()
-                        } else {
-                            format!("unix:/{}", port)
-                        };
-                        let uri = match Url::parse(uri.as_str()) {
-                            Ok(x) => x,
-                            _ => {
-                                error!("invalid local port: {:?}", port);
-                                return Err(format!("invalid local port: {:?}", port).into());
-                            }
-                        };
-                        let params = uri
-                            .query()
-                            .map(|v| {
-                                url::form_urlencoded::parse(v.as_bytes())
-                                    .into_owned()
-                                    .collect()
-                            })
-                            .unwrap_or_else(HashMap::new);
-
-                        let mut mode = None;
-                        if params.contains_key("mode") {
-                            let mode_string = match params.get("mode") {
-                                Some(x) => x,
-                                None => {
-                                    error!("invalid uri: {:?}", uri);
-                                    return Err(format!("invalid uri: {:?}", uri).into());
-                                }
-                            };
-                            mode = match mode_string.parse::<i32>() {
-                                Ok(x) => Some(x),
-                                Err(_) => {
-                                    error!("invalid mode: {:?}", mode_string);
-                                    return Err(format!("invalid mode: {:?}", mode_string).into());
-                                }
-                            };
-                        }
-                        ports.push(ListenPort::new(
-                            None,
-                            Some(0),
-                            Some(true),
-                            Some(uri.path().into()),
-                            mode,
-                            params.get("user").cloned(),
-                            params.get("group").cloned(),
-                        ));
-                    }
-                }
+                ports.extend(build_local_ports(
+                    &config.runner.local_ports,
+                    &rundir,
+                    &ipc_prefix,
+                )?);
             }
         }
         if ports.is_empty() {
@@ -534,6 +478,91 @@ fn parse_log_levels(log_levels: Vec<String>) -> Result<HashMap<String, u8>, Box<
         }
     }
     Ok(levels)
+}
+
+/// Resolve the effective run directory.
+///
+/// `rundir` historically lived in the `[runner]` section but has since moved to
+/// `[global]`. For backward compatibility we still honor the `[runner]` value
+/// when `[global]` does not provide one, emitting a deprecation warning so old
+/// deployments keep working.
+fn resolve_run_dir(global_rundir: &str, runner_rundir: &str) -> String {
+    if !global_rundir.is_empty() {
+        return global_rundir.to_string();
+    }
+    if !runner_rundir.is_empty() {
+        warn!("rundir in [runner] section is deprecated. put in [global]");
+    }
+    runner_rundir.to_string()
+}
+
+/// Expand the `local_ports` config value into a list of unix-socket listen
+/// ports. `{rundir}` and `{ipc_prefix}` placeholders are substituted with the
+/// resolved run directory and ipc prefix respectively, so handler/proxy and the
+/// runner all agree on the same socket path.
+fn build_local_ports(
+    local_ports: &str,
+    run_dir: &str,
+    ipc_prefix: &str,
+) -> Result<Vec<ListenPort>, Box<dyn Error>> {
+    let mut ports: Vec<ListenPort> = vec![];
+    for port in local_ports
+        .replace("{rundir}", run_dir)
+        .replace("{ipc_prefix}", ipc_prefix)
+        .split(',')
+    {
+        if port.is_empty() {
+            continue;
+        }
+        let uri = if port.starts_with("unix:/") {
+            port.to_string()
+        } else {
+            format!("unix:/{}", port)
+        };
+        let uri = match Url::parse(uri.as_str()) {
+            Ok(x) => x,
+            _ => {
+                error!("invalid local port: {:?}", port);
+                return Err(format!("invalid local port: {:?}", port).into());
+            }
+        };
+        let params = uri
+            .query()
+            .map(|v| {
+                url::form_urlencoded::parse(v.as_bytes())
+                    .into_owned()
+                    .collect()
+            })
+            .unwrap_or_else(HashMap::new);
+
+        let mut mode = None;
+        if params.contains_key("mode") {
+            let mode_string = match params.get("mode") {
+                Some(x) => x,
+                None => {
+                    error!("invalid uri: {:?}", uri);
+                    return Err(format!("invalid uri: {:?}", uri).into());
+                }
+            };
+            mode = match mode_string.parse::<i32>() {
+                Ok(x) => Some(x),
+                Err(_) => {
+                    error!("invalid mode: {:?}", mode_string);
+                    return Err(format!("invalid mode: {:?}", mode_string).into());
+                }
+            };
+        }
+        ports.push(ListenPort::new(
+            None,
+            Some(0),
+            Some(true),
+            Some(uri.path().into()),
+            mode,
+            params.get("user").cloned(),
+            params.get("group").cloned(),
+        ));
+    }
+    Ok(ports)
 }
 
 #[cfg(test)]
@@ -898,6 +927,63 @@ mod tests {
                 test_arg.name
             );
         }
+    }
+
+    #[test]
+    fn run_dir_resolution() {
+        // [global] rundir is used when present
+        assert_eq!(resolve_run_dir("run", ""), "run");
+        // deprecated [runner] rundir is honored as a fallback for old deployments
+        assert_eq!(resolve_run_dir("", "var/run"), "var/run");
+        // [global] takes precedence even if the deprecated value is also set
+        assert_eq!(resolve_run_dir("run", "var/run"), "run");
+        // neither set
+        assert_eq!(resolve_run_dir("", ""), "");
+    }
+
+    #[test]
+    fn local_ports_expansion() {
+        fn paths(ports: &[ListenPort]) -> Vec<String> {
+            ports.iter().map(|p| p.local_path.clone()).collect()
+        }
+
+        // [global] rundir with the default ipc prefix
+        let ports = build_local_ports("{rundir}/{ipc_prefix}server", "run", "pushpin-").unwrap();
+        assert_eq!(paths(&ports), vec!["/run/pushpin-server".to_string()]);
+        // each local port is an ssl unix socket bound at port 0
+        assert_eq!(ports.len(), 1);
+        assert!(ports[0].ssl);
+        assert_eq!(ports[0].port, 0);
+
+        // deprecated [runner] rundir flows through the same expansion, so the
+        // socket path matches what handler/proxy compute (the regression fix)
+        let ports = build_local_ports("{rundir}/{ipc_prefix}server", "var/run", "pushpin-").unwrap();
+        assert_eq!(paths(&ports), vec!["/var/run/pushpin-server".to_string()]);
+
+        // multiple comma-separated local ports
+        let ports = build_local_ports(
+            "{rundir}/{ipc_prefix}server,{rundir}/{ipc_prefix}server2",
+            "run",
+            "pushpin-",
+        )
+        .unwrap();
+        assert_eq!(
+            paths(&ports),
+            vec![
+                "/run/pushpin-server".to_string(),
+                "/run/pushpin-server2".to_string(),
+            ]
+        );
+
+        // ipc prefix derived from `--id` (matches Settings::new: format!("{:?}-", id))
+        let id: u32 = 2;
+        let ipc_prefix = format!("{:?}-", id);
+        assert_eq!(ipc_prefix, "2-");
+        let ports = build_local_ports("{rundir}/{ipc_prefix}server", "run", &ipc_prefix).unwrap();
+        assert_eq!(paths(&ports), vec!["/run/2-server".to_string()]);
+
+        // empty config yields no local ports
+        assert!(build_local_ports("", "run", "pushpin-").unwrap().is_empty());
     }
 
     fn template_test(out_ex: &mut TestException) -> bool {
