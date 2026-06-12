@@ -22,6 +22,7 @@
 #include "smartdns/util.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 
 static int dns_has_cap_ping = 0;
@@ -121,6 +122,63 @@ int _config_speed_check_mode(void *data, int argc, char *argv[])
 	return _config_speed_check_mode_parser(&_config_current_rule_group()->check_orders, mode);
 }
 
+static const char *_config_speed_check_order_type_name(DOMAIN_CHECK_TYPE type)
+{
+	switch (type) {
+	case DOMAIN_CHECK_ICMP:
+		return "ping";
+	case DOMAIN_CHECK_TCP:
+		return "tcp";
+	case DOMAIN_CHECK_TCP_SYN:
+		return "tcp-syn";
+	case DOMAIN_CHECK_NONE:
+	default:
+		return "none";
+	}
+}
+
+static void _config_speed_check_mode_print(struct dns_conf_group *group)
+{
+	struct dns_domain_check_orders *check_orders = &group->check_orders;
+	const char *group_name = group->group_name;
+	char buff[DNS_MAX_OPT_LEN];
+	int len = 0;
+	int count = 0;
+	int i = 0;
+
+	if (group_name == NULL || group_name[0] == '\0') {
+		group_name = "default";
+	}
+
+	for (i = 0; i < DOMAIN_CHECK_NUM; i++) {
+		DOMAIN_CHECK_TYPE type = check_orders->orders[i].type;
+		const char *name = NULL;
+
+		if (type == DOMAIN_CHECK_NONE) {
+			break;
+		}
+
+		if (len < 0 || len >= (int)sizeof(buff)) {
+			break;
+		}
+
+		name = _config_speed_check_order_type_name(type);
+		if (type == DOMAIN_CHECK_TCP || type == DOMAIN_CHECK_TCP_SYN) {
+			len += snprintf(buff + len, sizeof(buff) - len, "%s%s:%d", (count > 0) ? "," : "", name,
+							check_orders->orders[i].tcp_port);
+		} else {
+			len += snprintf(buff + len, sizeof(buff) - len, "%s%s", (count > 0) ? "," : "", name);
+		}
+		count++;
+	}
+
+	if (count == 0) {
+		snprintf(buff, sizeof(buff), "none");
+	}
+
+	tlog(TLOG_INFO, "group '%s' effective speed check order: %s", group_name, buff);
+}
+
 int _dns_conf_speed_check_mode_verify(void)
 {
 	struct dns_conf_group *group;
@@ -180,6 +238,11 @@ int _dns_conf_speed_check_mode_verify(void)
 	if (tcp_sync_fallback) {
 		tlog(TLOG_WARN,
 			 "tcp-syn speed check fallback to tcp mode because smartdns does not have network raw privileges");
+	}
+
+	hash_for_each_safe(dns_conf_rule.group, k, tmp, group, node)
+	{
+		_config_speed_check_mode_print(group);
 	}
 
 	return 0;

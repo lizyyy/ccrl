@@ -24,6 +24,25 @@
 #include "gtest/gtest.h"
 #include <fstream>
 
+/* dns_conf.h pulls in C-style min/max macros (via lib/gcc_builtin.h); include it
+ * after the C++ standard headers above and drop the macros so they do not clobber
+ * the STL. */
+#include "smartdns/dns_conf.h"
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
+
+extern "C" {
+extern int dns_has_raw_cap;
+int _config_speed_check_mode_parser(struct dns_domain_check_orders *check_orders, const char *mode);
+int _dns_conf_speed_check_mode_verify(void);
+struct dns_conf_group *_config_rule_group_new(const char *group_name);
+}
+
+
 class SpeedCheck : public ::testing::Test
 {
   protected:
@@ -415,4 +434,38 @@ domain-rules /b.com/ -c ping
 	EXPECT_EQ(client.GetAnswer()[0].GetTTL(), 600);
 	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.2.3.4");
 	EXPECT_EQ(client.GetAnswer()[1].GetData(), "5.6.7.8");
+}
+
+TEST_F(SpeedCheck, tcp_syn_fallback_no_raw_cap)
+{
+	/* Simulate running in a container without network raw privileges (e.g. no
+	 * CAP_NET_RAW). The capability flag is forced directly instead of probing the
+	 * kernel, so the test is deterministic and does not require real root. */
+	int saved_raw_cap = dns_has_raw_cap;
+	Defer
+	{
+		dns_has_raw_cap = saved_raw_cap;
+	};
+	dns_has_raw_cap = 0;
+
+	struct dns_conf_group *group = _config_rule_group_new("tcp-syn-fallback-test");
+	ASSERT_NE(group, nullptr);
+
+	ASSERT_EQ(_config_speed_check_mode_parser(&group->check_orders, "tcp-syn:443,tcp:80"), 0);
+
+	/* The parser keeps tcp-syn as configured; the fallback happens during verify. */
+	EXPECT_EQ(group->check_orders.orders[0].type, DOMAIN_CHECK_TCP_SYN);
+	EXPECT_EQ(group->check_orders.orders[0].tcp_port, 443);
+
+	/* Verify performs the auto-degradation and prints the effective order. */
+	ASSERT_EQ(_dns_conf_speed_check_mode_verify(), 0);
+
+	/* Without raw privileges tcp-syn:443 must degrade to tcp:443, while the
+	 * configured port and the remaining order are preserved. */
+	EXPECT_EQ(group->check_orders.orders[0].type, DOMAIN_CHECK_TCP);
+	EXPECT_EQ(group->check_orders.orders[0].tcp_port, 443);
+	EXPECT_EQ(group->check_orders.orders[1].type, DOMAIN_CHECK_TCP);
+	EXPECT_EQ(group->check_orders.orders[1].tcp_port, 80);
+	EXPECT_EQ(group->check_orders.orders[2].type, DOMAIN_CHECK_NONE);
+	EXPECT_EQ(group->check_orders.orders[3].type, DOMAIN_CHECK_NONE);
 }
