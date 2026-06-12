@@ -393,6 +393,8 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
                 live on;
                 dash on;
                 dash_path /tmp/dash;
+                dash_nested on;
+                dash_nested_index manifest.mpd; #MPD index filename for nested mode, default index.mpd
             }
         }
 

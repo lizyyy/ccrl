@@ -76,6 +76,7 @@ typedef struct {
 typedef struct {
     ngx_str_t                           path;
     ngx_msec_t                          playlen;
+    ngx_str_t                           nested_index;
 } ngx_rtmp_dash_cleanup_t;
 
 
@@ -84,6 +85,7 @@ typedef struct {
     ngx_msec_t                          fraglen;
     ngx_msec_t                          playlen;
     ngx_flag_t                          nested;
+    ngx_str_t                           nested_index;
     ngx_str_t                           path;
     ngx_uint_t                          winfrags;
     ngx_flag_t                          cleanup;
@@ -133,6 +135,13 @@ static ngx_command_t ngx_rtmp_dash_commands[] = {
       ngx_conf_set_flag_slot,
       NGX_RTMP_APP_CONF_OFFSET,
       offsetof(ngx_rtmp_dash_app_conf_t, nested),
+      NULL },
+
+    { ngx_string("dash_nested_index"),
+      NGX_RTMP_MAIN_CONF|NGX_RTMP_SRV_CONF|NGX_RTMP_APP_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_str_slot,
+      NGX_RTMP_APP_CONF_OFFSET,
+      offsetof(ngx_rtmp_dash_app_conf_t, nested_index),
       NULL },
 
     ngx_null_command
@@ -885,9 +894,11 @@ ngx_rtmp_dash_publish(ngx_rtmp_session_t *s, ngx_rtmp_publish_t *v)
 
     *ngx_cpymem(ctx->name.data, v->name, ctx->name.len) = 0;
 
-    len = dacf->path.len + 1 + ctx->name.len + sizeof(".mpd");
     if (dacf->nested) {
-        len += sizeof("/index") - 1;
+        len = dacf->path.len + 1 + ctx->name.len + 1
+              + dacf->nested_index.len + 1;
+    } else {
+        len = dacf->path.len + 1 + ctx->name.len + sizeof(".mpd");
     }
 
     ctx->playlist.data = ngx_palloc(s->connection->pool, len);
@@ -921,7 +932,8 @@ ngx_rtmp_dash_publish(ngx_rtmp_session_t *s, ngx_rtmp_publish_t *v)
     ctx->stream.data[ctx->stream.len - 1] = (dacf->nested ? '/' : '-');
 
     if (dacf->nested) {
-        p = ngx_cpymem(p, "/index.mpd", sizeof("/index.mpd") - 1);
+        *p++ = '/';
+        p = ngx_cpymem(p, dacf->nested_index.data, dacf->nested_index.len);
     } else {
         p = ngx_cpymem(p, ".mpd", sizeof(".mpd") - 1);
     }
@@ -1232,7 +1244,8 @@ ngx_rtmp_dash_stream_eof(ngx_rtmp_session_t *s, ngx_rtmp_stream_eof_t *v)
 
 
 static ngx_int_t
-ngx_rtmp_dash_cleanup_dir(ngx_str_t *ppath, ngx_msec_t playlen)
+ngx_rtmp_dash_cleanup_dir(ngx_str_t *ppath, ngx_msec_t playlen,
+    ngx_str_t *nested_index)
 {
     time_t           mtime, max_age;
     u_char          *p;
@@ -1302,7 +1315,7 @@ ngx_rtmp_dash_cleanup_dir(ngx_str_t *ppath, ngx_msec_t playlen)
 
         if (ngx_de_is_dir(&dir)) {
 
-            if (ngx_rtmp_dash_cleanup_dir(&spath, playlen) == 0) {
+            if (ngx_rtmp_dash_cleanup_dir(&spath, playlen, nested_index) == 0) {
                 ngx_log_debug1(NGX_LOG_DEBUG_RTMP, ngx_cycle->log, 0,
                                "dash: cleanup dir '%V'", &name);
 
@@ -1338,14 +1351,14 @@ ngx_rtmp_dash_cleanup_dir(ngx_str_t *ppath, ngx_msec_t playlen)
                              name.data[name.len - 2] == '4')
         {
             if (name.len == 8) {
-                ngx_str_set(&mpd, "index");
+                p = ngx_snprintf(mpd_path, sizeof(mpd_path) - 1, "%V/%V",
+                                 ppath, nested_index);
             } else {
                 mpd.data = name.data;
                 mpd.len = name.len - 9;
+                p = ngx_snprintf(mpd_path, sizeof(mpd_path) - 1, "%V/%V.mpd",
+                                 ppath, &mpd);
             }
-
-            p = ngx_snprintf(mpd_path, sizeof(mpd_path) - 1, "%V/%V.mpd",
-                             ppath, &mpd);
             *p = 0;
 
             if (ngx_file_info(mpd_path, &fi) != NGX_FILE_ERROR) {
@@ -1425,7 +1438,8 @@ ngx_rtmp_dash_cleanup(void *data)
 {
     ngx_rtmp_dash_cleanup_t *cleanup = data;
 
-    ngx_rtmp_dash_cleanup_dir(&cleanup->path, cleanup->playlen);
+    ngx_rtmp_dash_cleanup_dir(&cleanup->path, cleanup->playlen,
+                              &cleanup->nested_index);
 
 #if (nginx_version >= 1011005)
     return cleanup->playlen * 2;
@@ -1467,6 +1481,8 @@ ngx_rtmp_dash_merge_app_conf(ngx_conf_t *cf, void *parent, void *child)
     ngx_conf_merge_msec_value(conf->playlen, prev->playlen, 30000);
     ngx_conf_merge_value(conf->cleanup, prev->cleanup, 1);
     ngx_conf_merge_value(conf->nested, prev->nested, 0);
+    ngx_conf_merge_str_value(conf->nested_index, prev->nested_index,
+                             "index.mpd");
 
     if (conf->fraglen) {
         conf->winfrags = conf->playlen / conf->fraglen;
@@ -1486,6 +1502,7 @@ ngx_rtmp_dash_merge_app_conf(ngx_conf_t *cf, void *parent, void *child)
 
         cleanup->path = conf->path;
         cleanup->playlen = conf->playlen;
+        cleanup->nested_index = conf->nested_index;
 
         conf->slot = ngx_pcalloc(cf->pool, sizeof(*conf->slot));
         if (conf->slot == NULL) {

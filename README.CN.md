@@ -392,6 +392,8 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
                 live on;
                 dash on;
                 dash_path /tmp/dash;
+                dash_nested on;
+                dash_nested_index manifest.mpd; #nested 模式下的 MPD 索引文件名，默认 index.mpd
             }
         }
 
