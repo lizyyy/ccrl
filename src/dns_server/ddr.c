@@ -161,6 +161,7 @@ int _dns_server_process_DDR(struct dns_request *request)
 		int ipv4_num = 0;
 		unsigned char ipv6_addr[DNS_RR_AAAA_LEN];
 		int ipv6_num = 0;
+		int svcb_priority = priority;
 
 		/* Skip if DDR is not enabled for this binding */
 		if ((bind_ip->flags & BIND_FLAG_DDR) == 0) {
@@ -181,9 +182,12 @@ int _dns_server_process_DDR(struct dns_request *request)
 		/* Extract local addresses for IP hints */
 		_ddr_extract_local_addresses(local_addr, ipv4_addr, &ipv4_num, ipv6_addr, &ipv6_num);
 
+		/* Use configured DDR priority when set, otherwise auto-assign by binding order */
+		svcb_priority = (bind_ip->ddr_priority > 0) ? bind_ip->ddr_priority : priority;
+
 		/* Build SVCB record */
-		ret = _ddr_build_svcb_record(context.packet, request->domain, ttl, priority, alpn, port, ipv4_addr, ipv4_num,
-									 ipv6_addr, ipv6_num);
+		ret = _ddr_build_svcb_record(context.packet, request->domain, ttl, svcb_priority, alpn, port, ipv4_addr,
+									 ipv4_num, ipv6_addr, ipv6_num);
 		if (ret == 0) {
 			added_svcb++;
 			priority++;
