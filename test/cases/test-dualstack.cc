@@ -269,3 +269,105 @@ speed-check-mode ping
 	EXPECT_GT(client.GetAnswer()[1].GetTTL(), 590);
 	EXPECT_EQ(client.GetAnswer()[1].GetData(), "2001:db8::2");
 }
+
+TEST_F(DualStack, domain_threshold_override)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	server_upstream.Start("udp://0.0.0.0:61053", [&](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype == DNS_T_A) {
+			smartdns::MockServer::AddIP(request, request->domain.c_str(), "1.2.3.4");
+			smartdns::MockServer::AddIP(request, request->domain.c_str(), "5.6.7.8");
+			return smartdns::SERVER_REQUEST_OK;
+		} else if (request->qtype == DNS_T_AAAA) {
+			smartdns::MockServer::AddIP(request, request->domain.c_str(), "2001:db8::1");
+			smartdns::MockServer::AddIP(request, request->domain.c_str(), "2001:db8::2");
+			return smartdns::SERVER_REQUEST_OK;
+		}
+		return smartdns::SERVER_REQUEST_SOA;
+	});
+
+	/* Same IPs/pings for every domain: IPv4 best 100ms, IPv6 best 150ms, gap = 50ms. */
+	server.MockPing(PING_TYPE_ICMP, "1.2.3.4", 60, 100);
+	server.MockPing(PING_TYPE_ICMP, "5.6.7.8", 60, 110);
+	server.MockPing(PING_TYPE_ICMP, "2001:db8::1", 60, 150);
+	server.MockPing(PING_TYPE_ICMP, "2001:db8::2", 60, 160);
+
+	/*
+	 * Global threshold is large (100): the 50ms IPv4 advantage is not enough, so a.com keeps IPv6.
+	 * b.com overrides the threshold to a small value (10): the same 50ms advantage now forces IPv4,
+	 * returning SOA for the AAAA query. Only the per-domain threshold differs between the two domains.
+	 */
+	server.Start(R"""(bind [::]:60053
+server 127.0.0.1:61053
+speed-check-mode ping
+dualstack-ip-selection-threshold 100
+domain-rules /b.com/ -dualstack-ip-selection-threshold 10
+)""");
+	smartdns::Client client;
+
+	/* a.com: global threshold (100) -> IPv4 advantage too small -> IPv6 answer, no SOA. */
+	ASSERT_TRUE(client.Query("a.com AAAA", 60053));
+	std::cout << client.GetResult() << std::endl;
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAuthorityNum(), 0);
+	ASSERT_GE(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "a.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "2001:db8::1");
+
+	usleep(220 * 1000);
+
+	/* b.com: per-domain threshold (10) -> same IPv4 advantage now forces IPv4 -> SOA. */
+	ASSERT_TRUE(client.Query("b.com AAAA", 60053));
+	std::cout << client.GetResult() << std::endl;
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	ASSERT_EQ(client.GetAuthorityNum(), 1);
+	EXPECT_EQ(client.GetAnswerNum(), 0);
+	EXPECT_EQ(client.GetAuthority()[0].GetName(), "b.com");
+	EXPECT_EQ(client.GetAuthority()[0].GetType(), "SOA");
+}
+
+TEST_F(DualStack, domain_threshold_bind_disable_priority)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	server_upstream.Start("udp://0.0.0.0:61053", [&](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype == DNS_T_A) {
+			smartdns::MockServer::AddIP(request, request->domain.c_str(), "1.2.3.4");
+			smartdns::MockServer::AddIP(request, request->domain.c_str(), "5.6.7.8");
+			return smartdns::SERVER_REQUEST_OK;
+		} else if (request->qtype == DNS_T_AAAA) {
+			smartdns::MockServer::AddIP(request, request->domain.c_str(), "2001:db8::1");
+			smartdns::MockServer::AddIP(request, request->domain.c_str(), "2001:db8::2");
+			return smartdns::SERVER_REQUEST_OK;
+		}
+		return smartdns::SERVER_REQUEST_SOA;
+	});
+
+	server.MockPing(PING_TYPE_ICMP, "1.2.3.4", 60, 100);
+	server.MockPing(PING_TYPE_ICMP, "5.6.7.8", 60, 110);
+	server.MockPing(PING_TYPE_ICMP, "2001:db8::1", 60, 150);
+	server.MockPing(PING_TYPE_ICMP, "2001:db8::2", 60, 160);
+
+	/*
+	 * b.com has a small per-domain threshold that would normally force IPv4 (SOA) for the AAAA query.
+	 * But the bind disables dualstack selection (-no-dualstack-selection), which takes priority: the
+	 * per-domain threshold is never consulted, so the AAAA query still returns the IPv6 answer.
+	 */
+	server.Start(R"""(bind [::]:60053 -no-dualstack-selection
+server 127.0.0.1:61053
+speed-check-mode ping
+domain-rules /b.com/ -dualstack-ip-selection-threshold 10
+)""");
+	smartdns::Client client;
+
+	ASSERT_TRUE(client.Query("b.com AAAA", 60053));
+	std::cout << client.GetResult() << std::endl;
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAuthorityNum(), 0);
+	ASSERT_GE(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "b.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "2001:db8::1");
+}

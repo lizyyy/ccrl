@@ -204,6 +204,8 @@ static struct dns_rule_info dns_rule_info_table[DOMAIN_RULE_MAX] = {
 	[DOMAIN_RULE_CNAME] = {sizeof(struct dns_cname_rule), NULL, NULL},
 	[DOMAIN_RULE_TTL] = {sizeof(struct dns_ttl_rule), NULL, NULL},
 	[DOMAIN_RULE_TXT] = {sizeof(struct dns_txt_record_rule), NULL, _rule_txt_clone},
+	[DOMAIN_RULE_DUALSTACK_IP_SELECTION_THRESHOLD] = {sizeof(struct dns_dualstack_ip_selection_threshold_rule), NULL,
+													  NULL},
 };
 
 void *_new_dns_rule_ext(enum domain_rule domain_rule, int ext_size)
@@ -767,6 +769,37 @@ static int _conf_domain_rule_no_serve_expired(const char *domain)
 	return _config_domain_rule_flag_set(domain, DOMAIN_FLAG_NO_SERVE_EXPIRED, 0);
 }
 
+static int _conf_domain_rule_dualstack_ip_selection_threshold(const char *domain, int threshold)
+{
+	struct dns_dualstack_ip_selection_threshold_rule *threshold_rule = NULL;
+
+	if (threshold < 0 || threshold > 1000) {
+		tlog(TLOG_ERROR, "invalid dualstack-ip-selection-threshold value.");
+		goto errout;
+	}
+
+	threshold_rule = _new_dns_rule(DOMAIN_RULE_DUALSTACK_IP_SELECTION_THRESHOLD);
+	if (threshold_rule == NULL) {
+		goto errout;
+	}
+
+	threshold_rule->threshold = threshold;
+
+	if (_config_domain_rule_add(domain, DOMAIN_RULE_DUALSTACK_IP_SELECTION_THRESHOLD, threshold_rule) != 0) {
+		goto errout;
+	}
+
+	_dns_rule_put(&threshold_rule->head);
+
+	return 0;
+errout:
+	if (threshold_rule != NULL) {
+		_dns_rule_put(&threshold_rule->head);
+	}
+
+	return -1;
+}
+
 static int _conf_domain_rule_delete(const char *domain)
 {
 	return _config_domain_rule_delete(domain);
@@ -946,6 +979,7 @@ int _config_domain_rules(void *data, int argc, char *argv[])
 		{"no-ip-alias", no_argument, NULL, 257},
 		{"enable-cache", no_argument, NULL, 258},
 		{"no-ignore-ip", no_argument, NULL, 259},
+		{"dualstack-ip-selection-threshold", required_argument, NULL, 260},
 		{NULL, no_argument, NULL, 0}
 	};
 	/* clang-format on */
@@ -1173,6 +1207,14 @@ int _config_domain_rules(void *data, int argc, char *argv[])
 		case 259: {
 			if (_conf_domain_rule_no_ignore_ip(domain) != 0) {
 				tlog(TLOG_ERROR, "set no-ignore-ip rule failed.");
+				goto errout;
+			}
+
+			break;
+		}
+		case 260: {
+			if (_conf_domain_rule_dualstack_ip_selection_threshold(domain, atoi(optarg)) != 0) {
+				tlog(TLOG_ERROR, "set dualstack-ip-selection-threshold rule failed.");
 				goto errout;
 			}
 

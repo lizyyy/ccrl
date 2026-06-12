@@ -100,6 +100,7 @@ enum domain_rule {
 	DOMAIN_RULE_CNAME,         /* CNAME rule */
 	DOMAIN_RULE_TTL,           /* TTL control */
 	DOMAIN_RULE_TXT,           /* TXT record */
+	DOMAIN_RULE_DUALSTACK_IP_SELECTION_THRESHOLD, /* Per-domain dualstack IP selection threshold */
 
 	DOMAIN_RULE_MAX,
 };
@@ -246,6 +247,11 @@ struct dns_ttl_rule {
 	int ttl;
 	int ttl_max;
 	int ttl_min;
+};
+
+struct dns_dualstack_ip_selection_threshold_rule {
+	struct dns_rule head;
+	int threshold;
 };
 
 struct dns_nftset_name {

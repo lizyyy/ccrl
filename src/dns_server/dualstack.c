@@ -160,7 +160,7 @@ static void _dns_server_check_complete_dualstack(struct dns_request *request, st
 		return;
 	}
 
-	if (request->ping_time <= (request->conf->dns_dualstack_ip_selection_threshold * 10)) {
+	if (request->ping_time <= (_dns_server_get_conf_dualstack_ip_selection_threshold(request) * 10)) {
 		return;
 	}
 
@@ -195,8 +195,8 @@ int _dns_server_force_dualstack(struct dns_request *request)
 	}
 
 	if (request->ping_time > 0) {
-		if (request->dualstack_selection_ping_time + (request->conf->dns_dualstack_ip_selection_threshold * 10) >
-			request->ping_time) {
+		int threshold = _dns_server_get_conf_dualstack_ip_selection_threshold(request);
+		if (request->dualstack_selection_ping_time + (threshold * 10) > request->ping_time) {
 			return -1;
 		}
 	}

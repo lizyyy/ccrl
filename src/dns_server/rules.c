@@ -445,6 +445,23 @@ int _dns_server_get_conf_ttl(struct dns_request *request, int ttl)
 	return ttl;
 }
 
+int _dns_server_get_conf_dualstack_ip_selection_threshold(struct dns_request *request)
+{
+	/*
+	 * A per-domain "-dualstack-ip-selection-threshold" rule only overrides the threshold value.
+	 * It does not enable dualstack selection by itself: whether dualstack selection runs is decided
+	 * in _dns_server_set_dualstack_selection() (domain flag > bind flag > group config). This getter
+	 * is only consulted while dualstack selection is active, so group/bind disabling keeps priority.
+	 */
+	struct dns_dualstack_ip_selection_threshold_rule *threshold_rule =
+		_dns_server_get_dns_rule(request, DOMAIN_RULE_DUALSTACK_IP_SELECTION_THRESHOLD);
+	if (threshold_rule != NULL) {
+		return threshold_rule->threshold;
+	}
+
+	return request->conf->dns_dualstack_ip_selection_threshold;
+}
+
 int _dns_server_get_reply_ttl(struct dns_request *request, int ttl)
 {
 	int reply_ttl = ttl;
