@@ -47,8 +47,7 @@ pub struct CliArgs {
     #[arg(
         long,
         value_name = "x",
-        default_value = "2",
-        help = "Log level (default: 2)."
+        help = "Log level (default: 2, or the [runner] log_level from the config file)."
     )]
     pub loglevel: Option<String>,
 
@@ -126,8 +125,10 @@ impl ArgsData {
         let parts = match levels {
             Some(x) => x.split(','),
             None => {
-                // Default log level imposed
-                return Ok(HashMap::from([(String::new(), 2)]));
+                // No CLI log level provided; leave the map empty so the
+                // config's [runner] log_level can take effect. The effective
+                // default of 2 is applied later when merging with the config.
+                return Ok(HashMap::new());
             }
         };
 
@@ -235,26 +236,7 @@ impl Settings {
         let config_dir = config_file_path.parent().unwrap().join("runner");
         let certs_dir = config_dir.join("certs");
 
-        let mut log_levels: HashMap<String, u8> = HashMap::new();
-        let config_log_levels: Vec<String> = config
-            .runner
-            .log_level
-            .split(',')
-            .map(|s| s.to_string())
-            .collect();
-        if !config_log_levels.is_empty() {
-            log_levels = parse_log_levels(config_log_levels)?;
-            if log_levels.is_empty() {
-                return Err("error: parsing config while parsing log levels".into());
-            }
-        }
-        if !args_data.log_levels.is_empty() {
-            log_levels.clone_from(&args_data.log_levels);
-        }
-        log_levels.insert(
-            "default".to_string(),
-            *args_data.log_levels.get("").unwrap_or(&2),
-        );
+        let log_levels = merge_log_levels(&config.runner.log_level, &args_data.log_levels)?;
 
         let mut run_dir = PathBuf::from(config.global.rundir.clone());
         if config.global.rundir.is_empty() {
@@ -497,6 +479,45 @@ fn get_socket(port: Option<&str>) -> Result<Option<SocketAddr>, Box<dyn Error>> 
     }
 }
 
+/// Merges the config file's `[runner] log_level` with explicit CLI log levels.
+///
+/// The config provides the base set of levels. Any explicit CLI levels
+/// (`--loglevel` / `--verbose`, passed via `cli_log_levels`) override the
+/// config; when the user passes nothing on the command line `cli_log_levels`
+/// is empty and the config wins.
+///
+/// The returned map always contains a `"default"` entry, used as the fallback
+/// level for the main process and for any service that has no specific level.
+/// It mirrors the effective global (`""`) level, falling back to 2.
+fn merge_log_levels(
+    config_log_level: &str,
+    cli_log_levels: &HashMap<String, u8>,
+) -> Result<HashMap<String, u8>, Box<dyn Error>> {
+    let mut log_levels: HashMap<String, u8> = HashMap::new();
+
+    let config_log_levels: Vec<String> = config_log_level
+        .split(',')
+        .map(|s| s.to_string())
+        .collect();
+    if !config_log_levels.is_empty() {
+        log_levels = parse_log_levels(config_log_levels)?;
+        if log_levels.is_empty() {
+            return Err("error: parsing config while parsing log levels".into());
+        }
+    }
+
+    // Explicit CLI levels override the config. When none were provided the map
+    // is empty and the config-derived levels are kept as-is.
+    if !cli_log_levels.is_empty() {
+        log_levels.clone_from(cli_log_levels);
+    }
+
+    let default_level = *log_levels.get("").unwrap_or(&2);
+    log_levels.insert("default".to_string(), default_level);
+
+    Ok(log_levels)
+}
+
 fn parse_log_levels(log_levels: Vec<String>) -> Result<HashMap<String, u8>, Box<dyn Error>> {
     let mut levels: HashMap<String, u8> = HashMap::new();
     for log_level in log_levels {
@@ -579,7 +600,7 @@ mod tests {
                     config_file: None,
                     log_file: None,
                     route_lines: vec![],
-                    log_levels: HashMap::from([(String::new(), 2)]),
+                    log_levels: HashMap::new(),
                     socket: None,
                 }),
             },
@@ -898,6 +919,66 @@ mod tests {
                 test_arg.name
             );
         }
+    }
+
+    #[test]
+    fn get_log_levels_defaults_to_empty_without_cli() {
+        // No --loglevel and not --verbose: empty map so the config can win.
+        assert_eq!(
+            ArgsData::get_log_levels(None, false).unwrap(),
+            HashMap::new()
+        );
+        // --verbose maps to a global level of 3.
+        assert_eq!(
+            ArgsData::get_log_levels(None, true).unwrap(),
+            HashMap::from([(String::new(), 3)])
+        );
+        // Explicit --loglevel is parsed, including per-service components.
+        assert_eq!(
+            ArgsData::get_log_levels(Some("2,connmgr:3"), false).unwrap(),
+            HashMap::from([(String::new(), 2), (String::from("connmgr"), 3)])
+        );
+    }
+
+    #[test]
+    fn merge_log_levels_respects_config_without_cli() {
+        // Reproduces the reported bug: per-service config levels must apply
+        // when no CLI log level is given.
+        let merged = merge_log_levels("connmgr:3,proxy:1", &HashMap::new()).unwrap();
+        assert_eq!(merged.get("connmgr"), Some(&3));
+        assert_eq!(merged.get("proxy"), Some(&1));
+        // No global in config, so the default fallback is 2.
+        assert_eq!(merged.get("default"), Some(&2));
+        assert_eq!(merged.get(""), None);
+    }
+
+    #[test]
+    fn merge_log_levels_config_global_sets_default() {
+        let merged = merge_log_levels("4,connmgr:3", &HashMap::new()).unwrap();
+        assert_eq!(merged.get(""), Some(&4));
+        assert_eq!(merged.get("connmgr"), Some(&3));
+        // "default" mirrors the global level so other services use 4.
+        assert_eq!(merged.get("default"), Some(&4));
+    }
+
+    #[test]
+    fn merge_log_levels_cli_overrides_config() {
+        let cli = HashMap::from([(String::new(), 1u8)]);
+        let merged = merge_log_levels("connmgr:3,proxy:1", &cli).unwrap();
+        assert_eq!(merged.get(""), Some(&1));
+        assert_eq!(merged.get("default"), Some(&1));
+        // Explicit CLI levels replace the config's per-service levels.
+        assert_eq!(merged.get("connmgr"), None);
+        assert_eq!(merged.get("proxy"), None);
+    }
+
+    #[test]
+    fn merge_log_levels_verbose_overrides_config() {
+        // --verbose produces {"":3}, which overrides the config.
+        let cli = ArgsData::get_log_levels(None, true).unwrap();
+        let merged = merge_log_levels("connmgr:3,proxy:1", &cli).unwrap();
+        assert_eq!(merged.get(""), Some(&3));
+        assert_eq!(merged.get("default"), Some(&3));
     }
 
     fn template_test(out_ex: &mut TestException) -> bool {
