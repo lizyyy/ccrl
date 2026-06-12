@@ -61,6 +61,9 @@ public class SQLExtractor {
             }
             return querySqm.getQueryString();
         }
+        if (query instanceof org.hibernate.query.Query) {
+            return ((org.hibernate.query.Query<?>) query).getQueryString();
+        }
         throw new IllegalArgumentException("Unsupported query type: " + (query == null ? "null" : query.getClass().getName()));
     }
 

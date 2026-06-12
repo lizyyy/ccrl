@@ -15,6 +15,7 @@ import org.junit.Test;
 import java.time.LocalDate;
 
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 /**
  * @author Vlad Mihalcea
@@ -193,6 +194,73 @@ public class SQLExtractorTest extends AbstractPostgreSQLIntegrationTest {
             LOGGER.info(
                     "The Criteria API query: [\n{}\n]\ngenerates the following SQL query: [\n{}\n]",
                     criteriaQuery.unwrap(org.hibernate.query.Query.class).getQueryString(),
+                    sql
+            );
+        });
+    }
+
+    @Test
+    public void testSelectNativeQuery() {
+        doInJPA(entityManager -> {
+            Query nativeQuery = entityManager.createNativeQuery(
+                    "select p.id, p.title from post p where p.title like :titlePattern"
+            );
+
+            nativeQuery.setParameter("titlePattern", "%Java%");
+
+            String sql = SQLExtractor.from(nativeQuery);
+
+            assertNotNull(sql);
+            assertTrue(sql.contains("post"));
+
+            LOGGER.info(
+                    "The native query: [\n{}\n]\nreturns the following SQL: [\n{}\n]",
+                    nativeQuery.unwrap(org.hibernate.query.Query.class).getQueryString(),
+                    sql
+            );
+        });
+    }
+
+    @Test
+    public void testUpdateNativeQuery() {
+        doInJPA(entityManager -> {
+            Query nativeQuery = entityManager.createNativeQuery(
+                    "update post set title = :newTitle where title like :titlePattern"
+            );
+
+            nativeQuery.setParameter("newTitle", "Hibernate Tips");
+            nativeQuery.setParameter("titlePattern", "%Java%");
+
+            String sql = SQLExtractor.from(nativeQuery);
+
+            assertNotNull(sql);
+            assertTrue(sql.contains("post"));
+
+            LOGGER.info(
+                    "The native query: [\n{}\n]\nreturns the following SQL: [\n{}\n]",
+                    nativeQuery.unwrap(org.hibernate.query.Query.class).getQueryString(),
+                    sql
+            );
+        });
+    }
+
+    @Test
+    public void testDeleteNativeQuery() {
+        doInJPA(entityManager -> {
+            Query nativeQuery = entityManager.createNativeQuery(
+                    "delete from post_comment where review like :reviewPattern"
+            );
+
+            nativeQuery.setParameter("reviewPattern", "%spam%");
+
+            String sql = SQLExtractor.from(nativeQuery);
+
+            assertNotNull(sql);
+            assertTrue(sql.contains("post_comment"));
+
+            LOGGER.info(
+                    "The native query: [\n{}\n]\nreturns the following SQL: [\n{}\n]",
+                    nativeQuery.unwrap(org.hibernate.query.Query.class).getQueryString(),
                     sql
             );
         });
