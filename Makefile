@@ -5,7 +5,7 @@ LIBDIR := $(PREFIX)/lib
 GENGETOPTIONS := gengetoptions
 OPTPARSERDIR := lib/libexec/optparser
 
-.PHONY: coverage test dist build release
+.PHONY: coverage test dist build release install-check
 
 all: test check
 
@@ -21,6 +21,16 @@ install:
 
 uninstall:
 	rm -rf "$(BINDIR)/shellspec" "$(LIBDIR)/shellspec"
+
+install-check:
+	@tmpdir=$$(mktemp -d); \
+	prefix="$$tmpdir/shellspec install test"; \
+	echo "Installing to: $$prefix"; \
+	$(MAKE) install PREFIX="$$prefix" && \
+	"$$prefix/bin/shellspec" --self-check; \
+	status=$$?; \
+	rm -rf "$$tmpdir"; \
+	exit $$status
 
 package:
 	contrib/make_package_json.sh > package.json

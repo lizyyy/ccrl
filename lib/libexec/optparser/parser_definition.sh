@@ -294,6 +294,9 @@ parser_definition() {
 
   disp VERSION -v --version -- 'Display the version'
   disp ':help "$1"' -h --help -- '-h: short help, --help: long help'
+
+  flag :self_check --self-check -- \
+    'Verify the installation is complete and functional'
 }
 
 extension() {

@@ -145,6 +145,17 @@ if ! check_semver "$SHELLSPEC_VERSION"; then
     "(major.minor.patch[-pre][+build]): $SHELLSPEC_VERSION"
 fi
 
+# self-check mode (intercepted before any other option parsing)
+for _self_check_arg in "$@"; do
+  case $_self_check_arg in (--self-check)
+    # shellcheck source=lib/self-check.sh
+    . "$SHELLSPEC_LIB/self-check.sh"
+    run_self_check
+    exit $?
+  esac
+done
+unset _self_check_arg
+
 # option parsing for change directory
 {
   dir='.'
