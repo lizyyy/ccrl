@@ -7,6 +7,7 @@
 */
 
 #include "proxy.h"
+#include "netns.h"
 #ifdef __linux__
 #include <sched.h>
 #endif
@@ -688,7 +689,15 @@ int MODULEMAINFUNC (int argc, char** argv){
 		return -13;
 	}
 	{
-		int nsfd = open(srv.inetns, O_RDONLY);
+		char nspath[256];
+		int nsfd;
+		if(resolvenetnspath(srv.inetns, nspath, sizeof(nspath))) {
+			dolog(&defparam, (unsigned char *)"invalid inetns namespace reference");
+			close(saved_nsfd);
+			freesrvstrings(&srv, cbc_string, cbl_string);
+			return -13;
+		}
+		nsfd = open(nspath, O_RDONLY);
 		if(nsfd == -1) {
 			dolog(&defparam, (unsigned char *)"failed to open inetns");
 			close(saved_nsfd);
@@ -821,7 +830,18 @@ int MODULEMAINFUNC (int argc, char** argv){
 	}
  }
  if(srv.onetns) {
-	int nsfd = open(srv.onetns, O_RDONLY);
+	char nspath[256];
+	int nsfd;
+	if(resolvenetnspath(srv.onetns, nspath, sizeof(nspath))) {
+		dolog(&defparam, (unsigned char *)"invalid onetns namespace reference");
+		if(srv.service == S_SOCKS) {
+			if(srv.saved_nsfd >= 0) { close(srv.saved_nsfd); srv.saved_nsfd = -1; }
+			if(srv.i_nsfd >= 0) { close(srv.i_nsfd); srv.i_nsfd = -1; }
+		}
+		freesrvstrings(&srv, cbc_string, cbl_string);
+		return -14;
+	}
+	nsfd = open(nspath, O_RDONLY);
 	if(nsfd == -1) {
 		dolog(&defparam, (unsigned char *)"failed to open onetns");
 		if(srv.service == S_SOCKS) {

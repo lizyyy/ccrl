@@ -134,10 +134,13 @@ given.</p>
 <p style="margin-left:15%;">(Linux only) Switch to the
 network namespace identified by <i>PATH</i> after the
 listening socket has been bound (and after restoring from
-<b>-ni</b> if applicable). Both options accept any namespace
-file path (e.g. <i>/var/run/netns/myns</i> or
-<i>/proc/PID/ns/net</i>) and require
-<b>CAP_SYS_ADMIN</b>.</p>
+<b>-ni</b> if applicable). Both options accept either an <b>ip netns</b>
+name (resolved to <i>/var/run/netns/NAME</i>; so
+<b>-ni</b><i>myns</i> is equivalent to
+<b>-ni</b><i>/var/run/netns/myns</i>) or a namespace file path
+(any value containing a <i>/</i>, e.g.
+<i>/var/run/netns/myns</i> or <i>/proc/PID/ns/net</i>) and
+require <b>CAP_SYS_ADMIN</b>.</p>
 
 <table width="100%" border="0" rules="none" frame="void"
        cellspacing="0" cellpadding="0">

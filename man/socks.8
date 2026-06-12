@@ -47,8 +47,10 @@ is also given.
 .I PATH
 after the listening socket has been bound (and after restoring from
 .B \-ni
-if applicable). Both options accept any namespace file path
-(e.g.\& \fI/var/run/netns/myns\fR or \fI/proc/PID/ns/net\fR)
+if applicable). Both options accept either an \fBip netns\fR name
+(resolved to \fI/var/run/netns/NAME\fR; so \fB\-ni\fImyns\fR is equivalent to
+\fB\-ni\fI/var/run/netns/myns\fR) or a namespace file path (any value
+containing a \fI/\fR, e.g.\& \fI/var/run/netns/myns\fR or \fI/proc/PID/ns/net\fR),
 and require \fBCAP_SYS_ADMIN\fR.
 .TP
 .B -Ne

@@ -146,11 +146,14 @@ interface, depending on the system, so this option may
 require root privileges and can be incompatible with some
 configuration commands like <b>chroot</b> and <b>setuid</b>
 (and <b>daemon</b> if setcap is used). <b><br>
--ni</b><i>PATH</i><b>, -ne</b><i>PATH</i> (Linux only)
-Switch to the network namespace identified by the filesystem
-path <i>PATH</i> (e.g. <i>/var/run/netns/myns</i> or
-<i>/proc/PID/ns/net</i>) for the listening socket
-(<b>-ni</b>) or for outgoing connections (<b>-ne</b>). With
+-ni</b><i>NS</i><b>, -ne</b><i>NS</i> (Linux only)
+Switch to the network namespace <i>NS</i> for the listening
+socket (<b>-ni</b>) or for outgoing connections (<b>-ne</b>).
+<i>NS</i> is either an <b>ip netns</b> name, which is resolved
+to <i>/var/run/netns/NAME</i> (so <b>-ni</b><i>myns</i> is
+equivalent to <b>-ni</b><i>/var/run/netns/myns</i>), or a
+namespace file path (any value containing a <i>/</i>, e.g.
+<i>/var/run/netns/myns</i> or <i>/proc/PID/ns/net</i>). With
 <b>-ni</b> the current namespace is saved before opening the
 listening socket and restored immediately after binding, so
 that the rest of the process (outgoing connections, child
