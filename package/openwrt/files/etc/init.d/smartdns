@@ -908,9 +908,9 @@ load_service()
 	}
 
 	{
-		echo "conf-file $ADDRESS_CONF"
-		echo "conf-file $BLACKLIST_IP_CONF"
-		echo "conf-file $CUSTOM_CONF"
+		echo "conf-file $ADDRESS_CONF -optional"
+		echo "conf-file $BLACKLIST_IP_CONF -optional"
+		echo "conf-file $CUSTOM_CONF -optional"
 	} >> $SMARTDNS_CONF_TMP
 	mv $SMARTDNS_CONF_TMP $SMARTDNS_CONF
 

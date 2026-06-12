@@ -117,6 +117,7 @@ int config_additional_file(void *data, int argc, char *argv[])
 	const char *conf_pattern = NULL;
 	int opt = 0;
 	const char *group_name = NULL;
+	int optional = 0;
 	int ret = 0;
 	struct dns_conf_group_info *last_group_info;
 
@@ -132,6 +133,7 @@ int config_additional_file(void *data, int argc, char *argv[])
 	/* clang-format off */
 	static struct option long_options[] = {
 		{"group", required_argument, NULL, 'g'},
+		{"optional", no_argument, NULL, 'o'},
 		{NULL, no_argument, NULL, 0}
 	};
 	/* clang-format on */
@@ -149,6 +151,10 @@ int config_additional_file(void *data, int argc, char *argv[])
 			group_name = optarg;
 			break;
 		}
+		case 'o': {
+			optional = 1;
+			break;
+		}
 		default:
 			break;
 		}
@@ -163,7 +169,7 @@ int config_additional_file(void *data, int argc, char *argv[])
 		}
 	}
 
-	ret = _config_foreach_file(conf_pattern, _config_additional_file_callback, NULL);
+	ret = _config_foreach_file(conf_pattern, _config_additional_file_callback, NULL, optional);
 	if (group_name != NULL) {
 		_config_current_group_pop_to(last_group_info);
 	}

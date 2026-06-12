@@ -712,3 +712,171 @@ group-end
 	EXPECT_EQ(client.GetAnswer()[0].GetTTL(), 600);
 	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.1.1.0");
 }
+
+TEST_F(Group, conf_file_relative_path)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	/* the main config is written to /tmp, so a relative include resolves under /tmp */
+	std::string name = "smartdns_conf_rel_" + smartdns::GenerateRandomString(8) + ".conf";
+	std::string file = "/tmp/" + name;
+	std::ofstream ofs(file);
+	ASSERT_TRUE(ofs.is_open());
+	Defer
+	{
+		ofs.close();
+		unlink(file.c_str());
+	};
+
+	ofs << R"""(
+address /relhost.com/10.0.0.1
+)""";
+	ofs.flush();
+
+	server_upstream.Start("udp://0.0.0.0:61053",
+						   [](struct smartdns::ServerRequestContext *request) { return smartdns::SERVER_REQUEST_SOA; });
+
+	std::string conf = "bind [::]:60053\n";
+	conf += "conf-file " + name + "\n";
+	conf += "server udp://127.0.0.1:61053\n";
+	ASSERT_TRUE(server.Start(conf));
+
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("relhost.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "relhost.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "10.0.0.1");
+}
+
+TEST_F(Group, conf_file_relative_glob)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	/* a relative glob is expanded against the main config directory (/tmp) */
+	std::string prefix = "smartdns_conf_relglob_" + smartdns::GenerateRandomString(8);
+	std::string file = "/tmp/" + prefix + "_1.conf";
+	std::ofstream ofs(file);
+	ASSERT_TRUE(ofs.is_open());
+	Defer
+	{
+		ofs.close();
+		unlink(file.c_str());
+	};
+
+	ofs << R"""(
+address /globhost.com/10.0.0.2
+)""";
+	ofs.flush();
+
+	server_upstream.Start("udp://0.0.0.0:61053",
+						   [](struct smartdns::ServerRequestContext *request) { return smartdns::SERVER_REQUEST_SOA; });
+
+	std::string conf = "bind [::]:60053\n";
+	conf += "conf-file " + prefix + "_*.conf\n";
+	conf += "server udp://127.0.0.1:61053\n";
+	ASSERT_TRUE(server.Start(conf));
+
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("globhost.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "globhost.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "10.0.0.2");
+}
+
+TEST_F(Group, conf_file_group)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	/* -group scopes the included rules to the named group; client-rules binds this client to it */
+	std::string name = "smartdns_conf_group_" + smartdns::GenerateRandomString(8) + ".conf";
+	std::string file = "/tmp/" + name;
+	std::ofstream ofs(file);
+	ASSERT_TRUE(ofs.is_open());
+	Defer
+	{
+		ofs.close();
+		unlink(file.c_str());
+	};
+
+	ofs << R"""(
+client-rules 127.0.0.1
+address /grouphost.com/10.0.0.3
+)""";
+	ofs.flush();
+
+	server_upstream.Start("udp://0.0.0.0:61053",
+						   [](struct smartdns::ServerRequestContext *request) { return smartdns::SERVER_REQUEST_SOA; });
+
+	std::string conf = "bind [::]:60053\n";
+	conf += "conf-file " + name + " -group office\n";
+	conf += "server udp://127.0.0.1:61053\n";
+	ASSERT_TRUE(server.Start(conf));
+
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("grouphost.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "grouphost.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "10.0.0.3");
+}
+
+TEST_F(Group, conf_file_optional_missing)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	/* a missing file with -optional is skipped, so loading succeeds and the main rule applies */
+	std::string missing = "/tmp/smartdns_conf_missing_" + smartdns::GenerateRandomString(8) + ".conf";
+	unlink(missing.c_str());
+
+	server_upstream.Start("udp://0.0.0.0:61053",
+						   [](struct smartdns::ServerRequestContext *request) { return smartdns::SERVER_REQUEST_SOA; });
+
+	std::string conf = "bind [::]:60053\n";
+	conf += "conf-file " + missing + " -optional\n";
+	conf += "address /opthost.com/10.0.0.4\n";
+	conf += "server udp://127.0.0.1:61053\n";
+	ASSERT_TRUE(server.Start(conf));
+
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("opthost.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "opthost.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "10.0.0.4");
+}
+
+TEST_F(Group, conf_file_optional_empty_glob)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	/* a glob that matches nothing with -optional is skipped, so loading succeeds */
+	std::string pattern = "/tmp/smartdns_conf_nomatch_" + smartdns::GenerateRandomString(8) + "_*.conf";
+
+	server_upstream.Start("udp://0.0.0.0:61053",
+						   [](struct smartdns::ServerRequestContext *request) { return smartdns::SERVER_REQUEST_SOA; });
+
+	std::string conf = "bind [::]:60053\n";
+	conf += "conf-file " + pattern + " -optional\n";
+	conf += "address /globopt.com/10.0.0.5\n";
+	conf += "server udp://127.0.0.1:61053\n";
+	ASSERT_TRUE(server.Start(conf));
+
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("globopt.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "globopt.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "10.0.0.5");
+}

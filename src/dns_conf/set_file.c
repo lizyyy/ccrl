@@ -91,11 +91,13 @@ int _config_set_rule_each_from_list(const char *file, set_rule_add_func callback
 	return ret;
 }
 
-int _config_foreach_file(const char *file_pattern, int (*callback)(const char *file, void *priv), void *priv)
+int _config_foreach_file(const char *file_pattern, int (*callback)(const char *file, void *priv), void *priv,
+						 int allow_empty)
 {
 	char file_path[PATH_MAX];
 	char file_path_dir[PATH_MAX];
 	glob_t globbuf = {0};
+	int file_count = 0;
 
 	if (file_pattern == NULL) {
 		return -1;
@@ -120,7 +122,12 @@ int _config_foreach_file(const char *file_pattern, int (*callback)(const char *f
 	errno = 0;
 	if (glob(file_path, 0, NULL, &globbuf) != 0) {
 		if (errno == 0) {
-			return 0;
+			if (allow_empty) {
+				return 0;
+			}
+
+			tlog(TLOG_ERROR, "no config file matches '%s'", file_path);
+			return -1;
 		}
 
 		tlog(TLOG_ERROR, "open config file '%s' failed, %s", file_path, strerror(errno));
@@ -144,9 +151,16 @@ int _config_foreach_file(const char *file_pattern, int (*callback)(const char *f
 			globfree(&globbuf);
 			return -1;
 		}
+
+		file_count++;
 	}
 
 	globfree(&globbuf);
+
+	if (file_count == 0 && allow_empty == 0) {
+		tlog(TLOG_ERROR, "no config file matches '%s'", file_path);
+		return -1;
+	}
 
 	return 0;
 }
