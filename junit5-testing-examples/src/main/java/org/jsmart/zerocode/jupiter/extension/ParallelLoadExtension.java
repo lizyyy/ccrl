@@ -89,12 +89,12 @@ public class ParallelLoadExtension implements BeforeEachCallback {
         LoadWith loadClassWith = testClass.getAnnotation(LoadWith.class);
         LoadWith loadMethodWith = method.getAnnotation(LoadWith.class);
 
-        if (loadClassWith != null) {
-            return loadClassWith.value();
-        }
-
         if (loadMethodWith != null) {
             return loadMethodWith.value();
+        }
+
+        if (loadClassWith != null) {
+            return loadClassWith.value();
         }
 
         throw new RuntimeException(

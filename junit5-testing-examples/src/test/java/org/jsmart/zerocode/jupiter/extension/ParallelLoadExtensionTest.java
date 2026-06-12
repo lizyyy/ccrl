@@ -68,4 +68,49 @@ class ParallelLoadExtensionTest {
 
         assertEquals("load_generation.properties", loadPropertiesFile);
     }
+
+    @ExtendWith({ParallelLoadExtension.class})
+    @LoadWith("default_load.properties")
+    public class JUnit5ExampleLoadWithClassDefault {
+
+        @Test
+        @TestMappings({
+                @TestMapping(testClass = JUnit5Test.class, testMethod = "testX"),
+                @TestMapping(testClass = JUnit5Test.class, testMethod = "testY")
+        })
+        public void testLoadWithClassDefault() {
+            /* No code needed here */
+        }
+
+        @Test
+        @LoadWith("override_load.properties")
+        @TestMappings({
+                @TestMapping(testClass = JUnit5Test.class, testMethod = "testX")
+        })
+        public void testLoadWithMethodOverride() {
+            /* No code needed here */
+        }
+    }
+
+    @Test
+    void testLoadAnnotation_classLevelFallback() throws NoSuchMethodException {
+        Class<JUnit5ExampleLoadWithClassDefault> clazz = JUnit5ExampleLoadWithClassDefault.class;
+        Method testMethod = clazz.getDeclaredMethod("testLoadWithClassDefault");
+
+        ParallelLoadExtension parallelLoadExtension = new ParallelLoadExtension();
+        String loadPropertiesFile = parallelLoadExtension.validateAndGetLoadPropertiesFile(clazz, testMethod);
+
+        assertEquals("default_load.properties", loadPropertiesFile);
+    }
+
+    @Test
+    void testLoadAnnotation_methodOverridesClass() throws NoSuchMethodException {
+        Class<JUnit5ExampleLoadWithClassDefault> clazz = JUnit5ExampleLoadWithClassDefault.class;
+        Method testMethod = clazz.getDeclaredMethod("testLoadWithMethodOverride");
+
+        ParallelLoadExtension parallelLoadExtension = new ParallelLoadExtension();
+        String loadPropertiesFile = parallelLoadExtension.validateAndGetLoadPropertiesFile(clazz, testMethod);
+
+        assertEquals("override_load.properties", loadPropertiesFile);
+    }
 }
