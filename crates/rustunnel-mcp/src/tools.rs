@@ -284,7 +284,7 @@ fn build_inline_args(
         a.push(r.into());
     }
     if let Some(h) = local_host {
-        a.push("--local_host".into());
+        a.push("--local-host".into());
         a.push(h.into());
     }
     a
@@ -350,7 +350,7 @@ fn build_p2p_args(
         a.push(r.into());
     }
     if let Some(h) = local_host {
-        a.push("--local_host".into());
+        a.push("--local-host".into());
         a.push(h.into());
     }
     Ok(a)
@@ -790,7 +790,7 @@ mod tests {
         assert!(a.contains(&"--insecure".to_string()));
         assert!(a.windows(2).any(|w| w == ["--subdomain", "myapp"]));
         assert!(a.windows(2).any(|w| w == ["--region", "eu"]));
-        assert!(a.windows(2).any(|w| w == ["--local_host", "0.0.0.0"]));
+        assert!(a.windows(2).any(|w| w == ["--local-host", "0.0.0.0"]));
     }
 
     #[test]
@@ -929,6 +929,90 @@ mod tests {
     #[test]
     fn yaml_str_escapes() {
         assert_eq!(yaml_str("a\"b\\c"), "\"a\\\"b\\\\c\"");
+    }
+
+    // ── regression: local_host must produce --local-host (hyphen, not underscore) ──
+
+    #[test]
+    fn inline_args_local_host_uses_hyphen_flag() {
+        // The CLI (clap #[arg(long)]) exposes the Rust field `local_host` as
+        // `--local-host` on the command line. An earlier version of this code
+        // emitted `--local_host` (underscore), which the CLI rejected as an
+        // unknown argument. This test prevents that regression.
+        let a = build_inline_args(
+            "http",
+            3000,
+            "srv:4040",
+            "tok",
+            false,
+            None,
+            None,
+            Some("10.0.0.5"),
+        );
+        // Correct hyphenated form must be present.
+        assert!(
+            a.windows(2).any(|w| w == ["--local-host", "10.0.0.5"]),
+            "expected --local-host (hyphen), got args: {a:?}"
+        );
+        // Underscore form must NOT appear — this is the exact bug that was fixed.
+        assert!(
+            !a.iter().any(|x| x == "--local_host"),
+            "args must not contain --local_host (underscore); got: {a:?}"
+        );
+    }
+
+    #[test]
+    fn inline_args_without_local_host_omits_flag() {
+        let a = build_inline_args("tcp", 5432, "srv:4040", "tok", false, None, None, None);
+        assert!(
+            !a.iter().any(|x| x == "--local-host" || x == "--local_host"),
+            "no local_host flag should be present when None; got: {a:?}"
+        );
+    }
+
+    #[test]
+    fn p2p_args_local_host_uses_hyphen_flag() {
+        // Same regression as inline: P2P args must also use --local-host.
+        let a = build_p2p_args(
+            9000,
+            "srv:4040",
+            "tok",
+            false,
+            Some("shared-secret"),
+            Some("my-service"),
+            None,
+            None,
+            Some("192.168.1.10"),
+        )
+        .unwrap();
+        assert!(
+            a.windows(2).any(|w| w == ["--local-host", "192.168.1.10"]),
+            "expected --local-host (hyphen) in p2p args, got: {a:?}"
+        );
+        assert!(
+            !a.iter().any(|x| x == "--local_host"),
+            "p2p args must not contain --local_host (underscore); got: {a:?}"
+        );
+    }
+
+    #[test]
+    fn p2p_args_without_local_host_omits_flag() {
+        let a = build_p2p_args(
+            9000,
+            "srv:4040",
+            "tok",
+            false,
+            Some("shared-secret"),
+            Some("my-service"),
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(
+            !a.iter().any(|x| x == "--local-host" || x == "--local_host"),
+            "no local_host flag should be present when None; got: {a:?}"
+        );
     }
 
     #[test]
