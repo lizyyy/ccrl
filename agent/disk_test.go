@@ -1044,3 +1044,116 @@ func TestInitializeDiskIoStatsResetsTrackedDevices(t *testing.T) {
 	assert.Equal(t, uint64(50), agent.fsStats["sdb"].TotalRead)
 	assert.Equal(t, uint64(60), agent.fsStats["sdb"].TotalWrite)
 }
+
+func TestRegisterFilesystemStatsSharedDevice(t *testing.T) {
+	ctx := fsRegistrationContext{
+		isWindows: false,
+		diskIoCounters: map[string]disk.IOCountersStat{
+			"sdb1": {Name: "sdb1"},
+		},
+	}
+
+	t.Run("registers distinct named volume sharing device under unique key", func(t *testing.T) {
+		existing := map[string]*system.FsStats{
+			"sdb1": {Mountpoint: "/mnt/data", Name: "data"},
+		}
+
+		key, stats, ok := registerFilesystemStats(existing, "/dev/sdb1", "/mnt/backup", false, "backup", ctx)
+
+		assert.True(t, ok)
+		assert.NotEqual(t, "sdb1", key, "second volume must not clobber the first")
+		assert.Equal(t, "backup", stats.Name)
+		assert.Equal(t, "/mnt/backup", stats.Mountpoint)
+		assert.Equal(t, "sdb1", stats.IoDevice, "I/O must still resolve to the shared device")
+	})
+
+	t.Run("skips unnamed duplicate sharing device", func(t *testing.T) {
+		existing := map[string]*system.FsStats{
+			"sdb1": {Mountpoint: "/mnt/data"},
+		}
+
+		_, _, ok := registerFilesystemStats(existing, "/dev/sdb1", "/mnt/other", false, "", ctx)
+
+		assert.False(t, ok, "unnamed duplicate disks must not be registered twice")
+	})
+
+	t.Run("skips named duplicate with same mountpoint", func(t *testing.T) {
+		existing := map[string]*system.FsStats{
+			"sdb1": {Mountpoint: "/mnt/data", Name: "data"},
+		}
+
+		_, _, ok := registerFilesystemStats(existing, "/dev/sdb1", "/mnt/data", false, "data-again", ctx)
+
+		assert.False(t, ok, "same mountpoint is a genuine duplicate")
+	})
+
+	t.Run("skips root duplicate sharing device", func(t *testing.T) {
+		existing := map[string]*system.FsStats{
+			"sdb1": {Mountpoint: "/extra", Name: "extra"},
+		}
+
+		_, _, ok := registerFilesystemStats(existing, "/dev/sdb1", "/", true, "", ctx)
+
+		assert.False(t, ok, "root must never be duplicated")
+	})
+}
+
+func TestAddConfiguredExtraFilesystemsSharedDevice(t *testing.T) {
+	// Two business volumes backed by the same block device but mounted separately
+	// with distinct custom names must both be registered (https://github.com/henrygd/beszel/issues/1428 follow-up).
+	agent := &Agent{fsStats: make(map[string]*system.FsStats)}
+	discovery := diskDiscovery{
+		agent: agent,
+		partitions: []disk.PartitionStat{
+			{Device: "/dev/sdb1", Mountpoint: "/mnt/data"},
+			{Device: "/dev/sdb1", Mountpoint: "/mnt/backup"},
+		},
+		usageFn: func(string) (*disk.UsageStat, error) { return &disk.UsageStat{}, nil },
+		ctx: fsRegistrationContext{
+			isWindows: false,
+			diskIoCounters: map[string]disk.IOCountersStat{
+				"sdb1": {Name: "sdb1"},
+			},
+		},
+	}
+
+	discovery.addConfiguredExtraFilesystems("/mnt/data__data,/mnt/backup__backup")
+
+	assert.Len(t, agent.fsStats, 2, "both volumes on the shared device should be tracked")
+
+	byName := make(map[string]*system.FsStats, len(agent.fsStats))
+	for key, stats := range agent.fsStats {
+		byName[stats.Name] = stats
+		assert.Equal(t, "sdb1", fsIoDevice(key, stats), "both volumes resolve to the shared I/O device")
+	}
+
+	if assert.Contains(t, byName, "data") {
+		assert.Equal(t, "/mnt/data", byName["data"].Mountpoint)
+	}
+	if assert.Contains(t, byName, "backup") {
+		assert.Equal(t, "/mnt/backup", byName["backup"].Mountpoint)
+	}
+}
+
+func TestInitializeDiskIoStatsSharedDevice(t *testing.T) {
+	agent := &Agent{
+		fsStats: map[string]*system.FsStats{
+			"sdb1":        {Mountpoint: "/mnt/data", Name: "data"},
+			"sdb1:backup": {Mountpoint: "/mnt/backup", Name: "backup", IoDevice: "sdb1"},
+		},
+	}
+
+	agent.initializeDiskIoStats(map[string]disk.IOCountersStat{
+		"sdb1": {Name: "sdb1", ReadBytes: 100, WriteBytes: 200},
+	})
+
+	// The shared device is queried once, not once per filesystem.
+	assert.Equal(t, []string{"sdb1"}, agent.fsNames)
+
+	// Both filesystems get a baseline from the shared device (no skip/warning).
+	for _, stats := range agent.fsStats {
+		assert.Equal(t, uint64(100), stats.TotalRead)
+		assert.Equal(t, uint64(200), stats.TotalWrite)
+		assert.False(t, stats.Time.IsZero())
+	}
+}

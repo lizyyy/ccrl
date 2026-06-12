@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -140,15 +141,69 @@ func registerFilesystemStats(existing map[string]*system.FsStats, device, mountp
 		}
 	}
 
+	ioDevice := ""
 	if _, exists := existing[key]; exists {
-		return "", nil, false
+		// Root and unnamed disks must never be duplicated; both would surface the
+		// same physical device twice. Only a distinctly named volume that maps to
+		// an already-tracked device (e.g. two subvolumes of one block device) may
+		// claim a second entry.
+		if root || customName == "" {
+			return "", nil, false
+		}
+		// A named volume pointing at a mountpoint we already track is a genuine
+		// duplicate (e.g. seen via EXTRA_FILESYSTEMS and again as a partition),
+		// so skip it instead of registering the same mount twice.
+		if fsStatsHasMountpoint(existing, mountpoint) {
+			return "", nil, false
+		}
+		// Distinct volume sharing the device: keep the real device for I/O lookups
+		// but store the stats under a unique key so it is not clobbered.
+		ioDevice = key
+		key = uniqueFsKey(existing, key, customName)
 	}
 
-	fsStats := &system.FsStats{Root: root, Mountpoint: mountpoint}
+	fsStats := &system.FsStats{Root: root, Mountpoint: mountpoint, IoDevice: ioDevice}
 	if customName != "" {
 		fsStats.Name = customName
 	}
 	return key, fsStats, true
+}
+
+// fsStatsHasMountpoint reports whether any tracked filesystem already uses the
+// given mountpoint, marking a new entry as a duplicate rather than a distinct volume.
+func fsStatsHasMountpoint(existing map[string]*system.FsStats, mountpoint string) bool {
+	for _, stats := range existing {
+		if stats != nil && stats.Mountpoint == mountpoint {
+			return true
+		}
+	}
+	return false
+}
+
+// uniqueFsKey derives a tracking key that does not collide with an existing entry.
+// Used when several filesystems resolve to the same underlying I/O device so each
+// keeps its own fsStats entry instead of overwriting the others.
+func uniqueFsKey(existing map[string]*system.FsStats, device, customName string) string {
+	base := device
+	if customName != "" {
+		base = device + ":" + customName
+	}
+	key := base
+	for i := 2; ; i++ {
+		if _, exists := existing[key]; !exists {
+			return key
+		}
+		key = base + ":" + strconv.Itoa(i)
+	}
+}
+
+// fsIoDevice returns the diskstats device key for a tracked filesystem, falling
+// back to the fsStats map key when no explicit I/O device override was recorded.
+func fsIoDevice(key string, stats *system.FsStats) string {
+	if stats != nil && stats.IoDevice != "" {
+		return stats.IoDevice
+	}
+	return key
 }
 
 // addFsStat inserts a discovered filesystem if it resolves to a new tracking
@@ -534,7 +589,11 @@ func normalizeDeviceName(value string) string {
 func (a *Agent) initializeDiskIoStats(diskIoCounters map[string]disk.IOCountersStat) {
 	a.fsNames = a.fsNames[:0]
 	now := time.Now()
-	for device, stats := range a.fsStats {
+	seen := make(map[string]bool, len(a.fsStats))
+	for key, stats := range a.fsStats {
+		// resolve the underlying I/O device (the map key itself unless several
+		// filesystems share one device, in which case IoDevice carries the real one)
+		device := fsIoDevice(key, stats)
 		// skip if not in diskIoCounters
 		d, exists := diskIoCounters[device]
 		if !exists {
@@ -545,8 +604,11 @@ func (a *Agent) initializeDiskIoStats(diskIoCounters map[string]disk.IOCountersS
 		stats.Time = now
 		stats.TotalRead = d.ReadBytes
 		stats.TotalWrite = d.WriteBytes
-		// add to list of valid io device names
-		a.fsNames = append(a.fsNames, device)
+		// add to list of valid io device names (deduped across shared devices)
+		if !seen[device] {
+			seen[device] = true
+			a.fsNames = append(a.fsNames, device)
+		}
 	}
 }
 
@@ -598,27 +660,37 @@ func (a *Agent) updateDiskIo(cacheTimeMs uint16, systemStats *system.Stats) {
 			a.diskPrev[cacheTimeMs] = make(map[string]prevDisk)
 		}
 		now := time.Now()
+		// Several tracked filesystems can share one block device (e.g. subvolumes
+		// or bind mounts), so resolve each I/O counter to every filesystem mapped
+		// to that device instead of only the entry keyed by the device name.
+		devStats := make(map[string][]*system.FsStats, len(a.fsStats))
+		for key, stats := range a.fsStats {
+			dev := fsIoDevice(key, stats)
+			devStats[dev] = append(devStats[dev], stats)
+		}
 		for name, d := range ioCounters {
-			stats := a.fsStats[d.Name]
-			if stats == nil {
+			statsList := devStats[d.Name]
+			if len(statsList) == 0 {
 				// skip devices not tracked
 				continue
 			}
+			// All entries share the device, so use the first as the prev-snapshot seed
+			seed := statsList[0]
 
 			// Previous snapshot for this interval and device
 			prev, hasPrev := a.diskPrev[cacheTimeMs][name]
 			if !hasPrev {
 				// Seed from agent-level fsStats if present, else seed from current
 				prev = prevDisk{
-					readBytes:  stats.TotalRead,
-					writeBytes: stats.TotalWrite,
+					readBytes:  seed.TotalRead,
+					writeBytes: seed.TotalWrite,
 					readTime:   d.ReadTime,
 					writeTime:  d.WriteTime,
 					ioTime:     d.IoTime,
 					weightedIO: d.WeightedIO,
 					readCount:  d.ReadCount,
 					writeCount: d.WriteCount,
-					at:         stats.Time,
+					at:         seed.Time,
 				}
 				if prev.at.IsZero() {
 					prev = prevDiskFromCounter(d, now)
@@ -676,32 +748,34 @@ func (a *Agent) updateDiskIo(cacheTimeMs uint16, systemStats *system.Stats) {
 				wAwait = utils.TwoDecimals(float64(d.WriteTime-prev.writeTime) / float64(deltaWriteCount))
 			}
 
-			// Update global fsStats baseline for cross-interval correctness
-			stats.Time = now
-			stats.TotalRead = d.ReadBytes
-			stats.TotalWrite = d.WriteBytes
-			stats.DiskReadPs = readMbPerSecond
-			stats.DiskWritePs = writeMbPerSecond
-			stats.DiskReadBytes = diskIORead
-			stats.DiskWriteBytes = diskIOWrite
-			stats.DiskIoStats[0] = diskReadTime
-			stats.DiskIoStats[1] = diskWriteTime
-			stats.DiskIoStats[2] = diskIoUtilPct
-			stats.DiskIoStats[3] = rAwait
-			stats.DiskIoStats[4] = wAwait
-			stats.DiskIoStats[5] = diskWeightedIO
+			// Update every filesystem mapped to this device for cross-interval correctness
+			for _, stats := range statsList {
+				stats.Time = now
+				stats.TotalRead = d.ReadBytes
+				stats.TotalWrite = d.WriteBytes
+				stats.DiskReadPs = readMbPerSecond
+				stats.DiskWritePs = writeMbPerSecond
+				stats.DiskReadBytes = diskIORead
+				stats.DiskWriteBytes = diskIOWrite
+				stats.DiskIoStats[0] = diskReadTime
+				stats.DiskIoStats[1] = diskWriteTime
+				stats.DiskIoStats[2] = diskIoUtilPct
+				stats.DiskIoStats[3] = rAwait
+				stats.DiskIoStats[4] = wAwait
+				stats.DiskIoStats[5] = diskWeightedIO
 
-			if stats.Root {
-				systemStats.DiskReadPs = stats.DiskReadPs
-				systemStats.DiskWritePs = stats.DiskWritePs
-				systemStats.DiskIO[0] = diskIORead
-				systemStats.DiskIO[1] = diskIOWrite
-				systemStats.DiskIoStats[0] = diskReadTime
-				systemStats.DiskIoStats[1] = diskWriteTime
-				systemStats.DiskIoStats[2] = diskIoUtilPct
-				systemStats.DiskIoStats[3] = rAwait
-				systemStats.DiskIoStats[4] = wAwait
-				systemStats.DiskIoStats[5] = diskWeightedIO
+				if stats.Root {
+					systemStats.DiskReadPs = stats.DiskReadPs
+					systemStats.DiskWritePs = stats.DiskWritePs
+					systemStats.DiskIO[0] = diskIORead
+					systemStats.DiskIO[1] = diskIOWrite
+					systemStats.DiskIoStats[0] = diskReadTime
+					systemStats.DiskIoStats[1] = diskWriteTime
+					systemStats.DiskIoStats[2] = diskIoUtilPct
+					systemStats.DiskIoStats[3] = rAwait
+					systemStats.DiskIoStats[4] = wAwait
+					systemStats.DiskIoStats[5] = diskWeightedIO
+				}
 			}
 		}
 	}
