@@ -31,6 +31,10 @@ int _conf_dhcp_lease_odhcpd_file(void *data, int argc, char *argv[]);
 
 int dns_server_check_update_hosts(void);
 
+const char *dns_dhcp_lease_get_hostname_by_ip(const char *ip);
+
+void _conf_dhcp_lease_hostname_table_destroy(void);
+
 #ifdef __cplusplus
 }
 #endif /*__cplusplus */

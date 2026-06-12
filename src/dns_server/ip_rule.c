@@ -21,6 +21,39 @@
 #include "neighbor.h"
 #include "rules.h"
 #include "soa.h"
+#include "smartdns/lib/radix.h"
+
+static struct dns_client_rules *_dns_server_get_client_rules_by_hostname(uint8_t *netaddr, int netaddr_len)
+{
+	char ip_str[DNS_MAX_IPLEN];
+	const char *hostname = NULL;
+	struct client_rule_group_hostname *group_hostname = NULL;
+	int af = AF_UNSPEC;
+
+	if (netaddr_len == 4) {
+		af = AF_INET;
+	} else if (netaddr_len == 16) {
+		af = AF_INET6;
+	} else {
+		return NULL;
+	}
+
+	if (inet_ntop(af, netaddr, ip_str, sizeof(ip_str)) == NULL) {
+		return NULL;
+	}
+
+	hostname = dns_dhcp_lease_get_hostname_by_ip(ip_str);
+	if (hostname == NULL) {
+		return NULL;
+	}
+
+	group_hostname = dns_server_rule_group_hostname_get(hostname);
+	if (group_hostname == NULL) {
+		return NULL;
+	}
+
+	return group_hostname->rules;
+}
 
 struct dns_client_rules *_dns_server_get_client_rules(struct sockaddr_storage *addr, socklen_t addr_len)
 {
@@ -35,6 +68,11 @@ struct dns_client_rules *_dns_server_get_client_rules(struct sockaddr_storage *a
 	}
 
 	client_rules = _dns_server_get_client_rules_by_mac(netaddr, netaddr_len);
+	if (client_rules != NULL) {
+		return client_rules;
+	}
+
+	client_rules = _dns_server_get_client_rules_by_hostname(netaddr, netaddr_len);
 	if (client_rules != NULL) {
 		return client_rules;
 	}

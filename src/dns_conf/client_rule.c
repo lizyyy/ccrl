@@ -24,6 +24,7 @@
 #include "smartdns/util.h"
 
 #include <getopt.h>
+#include <strings.h>
 
 static radix_node_t *_create_client_rules_node(const char *addr)
 {
@@ -156,6 +157,54 @@ static struct client_roue_group_mac *_config_client_rule_group_mac_get_or_add(ui
 	return group_mac;
 }
 
+static struct client_rule_group_hostname *_config_client_rule_group_hostname_new(const char *hostname)
+{
+	struct client_rule_group_hostname *group_hostname = NULL;
+	uint32_t key;
+
+	group_hostname = zalloc(1, sizeof(*group_hostname));
+	if (group_hostname == NULL) {
+		return NULL;
+	}
+	safe_strncpy(group_hostname->hostname, hostname, sizeof(group_hostname->hostname));
+
+	key = hash_string_case(hostname);
+	hash_add(dns_conf.client_rule.hostname, &group_hostname->node, key);
+	dns_conf.client_rule.hostname_num++;
+
+	return group_hostname;
+}
+
+struct client_rule_group_hostname *dns_server_rule_group_hostname_get(const char *hostname)
+{
+	struct client_rule_group_hostname *group_hostname = NULL;
+	uint32_t key;
+
+	if (hostname == NULL || hostname[0] == '\0') {
+		return NULL;
+	}
+
+	key = hash_string_case(hostname);
+	hash_for_each_possible(dns_conf.client_rule.hostname, group_hostname, node, key)
+	{
+		if (strcasecmp(group_hostname->hostname, hostname) == 0) {
+			return group_hostname;
+		}
+	}
+
+	return NULL;
+}
+
+struct client_rule_group_hostname *_config_client_rule_group_hostname_get_or_add(const char *hostname)
+{
+	struct client_rule_group_hostname *group_hostname = dns_server_rule_group_hostname_get(hostname);
+	if (group_hostname == NULL) {
+		group_hostname = _config_client_rule_group_hostname_new(hostname);
+	}
+
+	return group_hostname;
+}
+
 static int _config_client_rule_add(const char *ip_cidr, enum client_rule type, void *rule);
 static int _config_client_rule_add_callback(const char *ip_cidr, void *priv)
 {
@@ -168,6 +217,7 @@ static int _config_client_rule_add(const char *ip_cidr, enum client_rule type, v
 	struct dns_client_rules *client_rules = NULL;
 	struct dns_client_rules *add_client_rules = NULL;
 	struct client_roue_group_mac *group_mac = NULL;
+	struct client_rule_group_hostname *group_hostname = NULL;
 	radix_node_t *node = NULL;
 
 	if (ip_cidr == NULL) {
@@ -180,32 +230,49 @@ static int _config_client_rule_add(const char *ip_cidr, enum client_rule type, v
 
 	uint8_t mac[6];
 	int is_mac_address = 0;
+	int is_hostname = 0;
+	const char *hostname = NULL;
 
-	is_mac_address = parser_mac_address(ip_cidr, mac);
-	if (is_mac_address == 0) {
-		group_mac = _config_client_rule_group_mac_get_or_add(mac);
-		if (group_mac == NULL) {
-			tlog(TLOG_ERROR, "get or add mac %s failed", ip_cidr);
+	if (strncmp(ip_cidr, "hostname:", sizeof("hostname:") - 1) == 0) {
+		is_hostname = 1;
+		hostname = ip_cidr + sizeof("hostname:") - 1;
+		if (hostname[0] == '\0') {
+			tlog(TLOG_ERROR, "hostname is empty");
 			goto errout;
 		}
-
-		client_rules = group_mac->rules;
+		group_hostname = _config_client_rule_group_hostname_get_or_add(hostname);
+		if (group_hostname == NULL) {
+			tlog(TLOG_ERROR, "get or add hostname %s failed", hostname);
+			goto errout;
+		}
+		client_rules = group_hostname->rules;
 	} else {
-		if (strncmp(ip_cidr, "ip-set:", sizeof("ip-set:") - 1) == 0) {
-			struct dns_set_rule_add_callback_args args;
-			args.type = type;
-			args.rule = rule;
-			return _config_ip_rule_set_each(ip_cidr + sizeof("ip-set:") - 1, _config_client_rule_add_callback, &args);
-		}
+		is_mac_address = parser_mac_address(ip_cidr, mac);
+		if (is_mac_address == 0) {
+			group_mac = _config_client_rule_group_mac_get_or_add(mac);
+			if (group_mac == NULL) {
+				tlog(TLOG_ERROR, "get or add mac %s failed", ip_cidr);
+				goto errout;
+			}
 
-		/* Get existing or create domain rule */
-		node = _create_client_rules_node(ip_cidr);
-		if (node == NULL) {
-			tlog(TLOG_ERROR, "create addr node failed.");
-			goto errout;
-		}
+			client_rules = group_mac->rules;
+		} else {
+			if (strncmp(ip_cidr, "ip-set:", sizeof("ip-set:") - 1) == 0) {
+				struct dns_set_rule_add_callback_args args;
+				args.type = type;
+				args.rule = rule;
+				return _config_ip_rule_set_each(ip_cidr + sizeof("ip-set:") - 1, _config_client_rule_add_callback, &args);
+			}
 
-		client_rules = node->data;
+			/* Get existing or create domain rule */
+			node = _create_client_rules_node(ip_cidr);
+			if (node == NULL) {
+				tlog(TLOG_ERROR, "create addr node failed.");
+				goto errout;
+			}
+
+			client_rules = node->data;
+		}
 	}
 
 	if (client_rules == NULL) {
@@ -214,7 +281,9 @@ static int _config_client_rule_add(const char *ip_cidr, enum client_rule type, v
 			goto errout;
 		}
 		client_rules = add_client_rules;
-		if (is_mac_address == 0) {
+		if (is_hostname) {
+			group_hostname->rules = client_rules;
+		} else if (is_mac_address == 0) {
 			group_mac->rules = client_rules;
 		} else {
 			node->data = client_rules;
@@ -252,35 +321,53 @@ int _config_client_rule_flag_set(const char *ip_cidr, unsigned int flag, unsigne
 	struct dns_client_rules *add_client_rules = NULL;
 	struct client_rule_flags *client_rule_flags = NULL;
 	struct client_roue_group_mac *group_mac = NULL;
+	struct client_rule_group_hostname *group_hostname = NULL;
 	radix_node_t *node = NULL;
 	uint8_t mac[6];
 	int is_mac_address = 0;
+	int is_hostname = 0;
+	const char *hostname = NULL;
 
-	is_mac_address = parser_mac_address(ip_cidr, mac);
-	if (is_mac_address == 0) {
-		group_mac = _config_client_rule_group_mac_get_or_add(mac);
-		if (group_mac == NULL) {
-			tlog(TLOG_ERROR, "get or add mac %s failed", ip_cidr);
+	if (strncmp(ip_cidr, "hostname:", sizeof("hostname:") - 1) == 0) {
+		is_hostname = 1;
+		hostname = ip_cidr + sizeof("hostname:") - 1;
+		if (hostname[0] == '\0') {
+			tlog(TLOG_ERROR, "hostname is empty");
 			goto errout;
 		}
-
-		client_rules = group_mac->rules;
+		group_hostname = _config_client_rule_group_hostname_get_or_add(hostname);
+		if (group_hostname == NULL) {
+			tlog(TLOG_ERROR, "get or add hostname %s failed", hostname);
+			goto errout;
+		}
+		client_rules = group_hostname->rules;
 	} else {
-		if (strncmp(ip_cidr, "ip-set:", sizeof("ip-set:") - 1) == 0) {
-			struct dns_set_rule_flags_callback_args args;
-			args.flags = flag;
-			args.is_clear_flag = is_clear;
-			return _config_ip_rule_set_each(ip_cidr + sizeof("ip-set:") - 1, _config_client_rule_flag_callback, &args);
-		}
+		is_mac_address = parser_mac_address(ip_cidr, mac);
+		if (is_mac_address == 0) {
+			group_mac = _config_client_rule_group_mac_get_or_add(mac);
+			if (group_mac == NULL) {
+				tlog(TLOG_ERROR, "get or add mac %s failed", ip_cidr);
+				goto errout;
+			}
 
-		/* Get existing or create domain rule */
-		node = _create_client_rules_node(ip_cidr);
-		if (node == NULL) {
-			tlog(TLOG_ERROR, "create addr node failed.");
-			goto errout;
-		}
+			client_rules = group_mac->rules;
+		} else {
+			if (strncmp(ip_cidr, "ip-set:", sizeof("ip-set:") - 1) == 0) {
+				struct dns_set_rule_flags_callback_args args;
+				args.flags = flag;
+				args.is_clear_flag = is_clear;
+				return _config_ip_rule_set_each(ip_cidr + sizeof("ip-set:") - 1, _config_client_rule_flag_callback, &args);
+			}
 
-		client_rules = node->data;
+			/* Get existing or create domain rule */
+			node = _create_client_rules_node(ip_cidr);
+			if (node == NULL) {
+				tlog(TLOG_ERROR, "create addr node failed.");
+				goto errout;
+			}
+
+			client_rules = node->data;
+		}
 	}
 
 	if (client_rules == NULL) {
@@ -289,7 +376,9 @@ int _config_client_rule_flag_set(const char *ip_cidr, unsigned int flag, unsigne
 			goto errout;
 		}
 		client_rules = add_client_rules;
-		if (is_mac_address == 0) {
+		if (is_hostname) {
+			group_hostname->rules = client_rules;
+		} else if (is_mac_address == 0) {
 			group_mac->rules = client_rules;
 		} else {
 			node->data = client_rules;
@@ -489,10 +578,25 @@ static void _config_client_rule_destroy_mac(void)
 	}
 }
 
+static void _config_client_rule_destroy_hostname(void)
+{
+	struct hlist_node *tmp = NULL;
+	unsigned int i;
+	struct client_rule_group_hostname *group_hostname = NULL;
+
+	hash_for_each_safe(dns_conf.client_rule.hostname, i, tmp, group_hostname, node)
+	{
+		hlist_del_init(&group_hostname->node);
+		_config_client_rules_free(group_hostname->rules);
+		free(group_hostname);
+	}
+}
+
 void _config_client_rule_destroy(void)
 {
 	Destroy_Radix(dns_conf.client_rule.rule, _config_client_rule_iter_free_cb, NULL);
 	_config_client_rule_destroy_mac();
+	_config_client_rule_destroy_hostname();
 }
 
 int _config_client_rule_group_add(const char *client, const char *group_name)

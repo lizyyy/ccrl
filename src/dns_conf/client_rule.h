@@ -34,6 +34,8 @@ int _config_client_rules(void *data, int argc, char *argv[]);
 
 void _config_client_rule_destroy(void);
 
+struct client_rule_group_hostname *_config_client_rule_group_hostname_get_or_add(const char *hostname);
+
 #ifdef __cplusplus
 }
 #endif /*__cplusplus */

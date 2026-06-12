@@ -325,6 +325,7 @@ static int _dns_server_load_conf_init(void)
 		return -1;
 	}
 	hash_init(dns_conf.client_rule.mac);
+	hash_init(dns_conf.client_rule.hostname);
 
 	conf_file_table_init();
 	_config_rule_group_init();
@@ -353,6 +354,7 @@ void dns_server_load_exit(void)
 	_config_group_table_destroy();
 	_config_ptr_table_destroy(0);
 	_config_host_table_destroy(0);
+	_conf_dhcp_lease_hostname_table_destroy();
 	_config_proxy_table_destroy();
 	_config_plugin_table_destroy();
 	_config_plugin_table_conf_destroy();

@@ -19,7 +19,10 @@
 #include "dhcp_lease_dnsmasq.h"
 #include "host_file.h"
 #include "ptr.h"
+#include "smartdns/lib/hash.h"
+#include "smartdns/lib/hashtable.h"
 #include "smartdns/lib/stringutil.h"
+#include "smartdns/util.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -38,6 +41,94 @@ struct dns_conf_dhcp_lease_source {
 static struct dns_conf_dhcp_lease_source dns_conf_dnsmasq_lease;
 static struct dns_conf_dhcp_lease_source dns_conf_odhcpd_lease;
 
+struct dhcp_lease_ip_hostname {
+	struct hlist_node node;
+	char ip[DNS_MAX_IPLEN];
+	char hostname[DNS_MAX_CNAME_LEN];
+};
+
+static DECLARE_HASHTABLE(dhcp_lease_ip_hostname, 8);
+static int dhcp_lease_ip_hostname_initialized = 0;
+
+static void _conf_dhcp_lease_hostname_table_init(void)
+{
+	if (dhcp_lease_ip_hostname_initialized) {
+		return;
+	}
+	hash_init(dhcp_lease_ip_hostname);
+	dhcp_lease_ip_hostname_initialized = 1;
+}
+
+static void _conf_dhcp_lease_hostname_table_clear(void)
+{
+	struct dhcp_lease_ip_hostname *entry = NULL;
+	struct hlist_node *tmp = NULL;
+	unsigned int i;
+
+	hash_for_each_safe(dhcp_lease_ip_hostname, i, tmp, entry, node)
+	{
+		hlist_del_init(&entry->node);
+		free(entry);
+	}
+}
+
+void _conf_dhcp_lease_hostname_table_destroy(void)
+{
+	_conf_dhcp_lease_hostname_table_clear();
+}
+
+static int _conf_dhcp_lease_add_ip_hostname(const char *hostname, const char *ip)
+{
+	struct dhcp_lease_ip_hostname *entry = NULL;
+	uint32_t key;
+
+	if (hostname == NULL || hostname[0] == '\0' || ip == NULL || ip[0] == '\0') {
+		return -1;
+	}
+
+	key = hash_string(ip);
+
+	/* Check if IP already exists, update if so */
+	hash_for_each_possible(dhcp_lease_ip_hostname, entry, node, key)
+	{
+		if (strcmp(entry->ip, ip) == 0) {
+			safe_strncpy(entry->hostname, hostname, sizeof(entry->hostname));
+			return 0;
+		}
+	}
+
+	entry = zalloc(1, sizeof(*entry));
+	if (entry == NULL) {
+		return -1;
+	}
+
+	safe_strncpy(entry->ip, ip, sizeof(entry->ip));
+	safe_strncpy(entry->hostname, hostname, sizeof(entry->hostname));
+	hash_add(dhcp_lease_ip_hostname, &entry->node, key);
+
+	return 0;
+}
+
+const char *dns_dhcp_lease_get_hostname_by_ip(const char *ip)
+{
+	struct dhcp_lease_ip_hostname *entry = NULL;
+	uint32_t key;
+
+	if (ip == NULL || ip[0] == '\0') {
+		return NULL;
+	}
+
+	key = hash_string(ip);
+	hash_for_each_possible(dhcp_lease_ip_hostname, entry, node, key)
+	{
+		if (strcmp(entry->ip, ip) == 0) {
+			return entry->hostname;
+		}
+	}
+
+	return NULL;
+}
+
 static int _conf_dhcp_lease_add_host(const char *hostname, const char *ip, dns_hosts_type host_type, int line_no)
 {
 	int ret = 0;
@@ -51,6 +142,8 @@ static int _conf_dhcp_lease_add_host(const char *hostname, const char *ip, dns_h
 	if (ret != 0) {
 		tlog(TLOG_WARN, "add ptr %s/%s at %d failed.", hostname, ip, line_no);
 	}
+
+	_conf_dhcp_lease_add_ip_hostname(hostname, ip);
 
 	return 0;
 }
@@ -195,6 +288,8 @@ static int _conf_dhcp_lease_file(struct dns_conf_dhcp_lease_source *lease, char 
 {
 	struct stat statbuf;
 
+	_conf_dhcp_lease_hostname_table_init();
+
 	conf_get_conf_fullpath(file, lease->file, sizeof(lease->file));
 	if (lease->add(lease->file) != 0) {
 		return -1;
@@ -282,6 +377,7 @@ int dns_server_check_update_hosts(void)
 
 	_config_ptr_table_destroy(1);
 	_config_host_table_destroy(1);
+	_conf_dhcp_lease_hostname_table_clear();
 
 	_conf_dhcp_lease_reload(&dns_conf_dnsmasq_lease);
 	_conf_dhcp_lease_reload(&dns_conf_odhcpd_lease);

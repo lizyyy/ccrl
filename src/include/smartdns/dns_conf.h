@@ -559,10 +559,18 @@ struct client_roue_group_mac {
 	struct dns_client_rules *rules;
 };
 
+struct client_rule_group_hostname {
+	struct hlist_node node;
+	char hostname[DNS_MAX_CNAME_LEN];
+	struct dns_client_rules *rules;
+};
+
 struct dns_conf_client_rule {
 	radix_tree_t *rule;
 	DECLARE_HASHTABLE(mac, 6);
 	int mac_num;
+	DECLARE_HASHTABLE(hostname, 6);
+	int hostname_num;
 };
 
 struct nftset_ipset_rules {
@@ -794,6 +802,10 @@ struct dns_conf_group *dns_server_get_rule_group(const char *group_name);
 struct dns_conf_group *dns_server_get_default_rule_group(void);
 
 struct client_roue_group_mac *dns_server_rule_group_mac_get(const uint8_t mac[6]);
+
+struct client_rule_group_hostname *dns_server_rule_group_hostname_get(const char *hostname);
+
+const char *dns_dhcp_lease_get_hostname_by_ip(const char *ip);
 
 const char *dns_conf_get_plugin_conf(const char *key);
 
