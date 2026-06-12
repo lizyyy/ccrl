@@ -132,6 +132,10 @@ class RunHookTest(TestBase):
                     "\n[post_write_hooks]\n" "hooks=foo\n" "foo.bar=somebar\n"
                 )
             )
+            expected_msg = (
+                "Key 'foo.type' is required for post write hook 'foo' "
+                r"in the \[post_write_hooks\] section"
+            )
         else:
             self.cfg = _no_sql_pyproject_config(
                 directives="""
@@ -141,27 +145,49 @@ class RunHookTest(TestBase):
                 bar="somebar"
                 """
             )
+            expected_msg = (
+                "Key 'type' is required for post write hook 'foo' "
+                r"in \[\[tool\.alembic\.post_write_hooks\]\]"
+            )
 
         assert_raises_message(
             util.CommandError,
-            r"Key 'foo.type' \(or 'type' in toml\) is required "
-            "for post write hook 'foo'",
+            expected_msg,
             command.revision,
             self.cfg,
             message="x",
         )
 
-    def test_console_scripts_entrypoint_missing(self):
-        self.cfg = _no_sql_testing_config(
-            directives=(
-                "\n[post_write_hooks]\n"
-                "hooks=black\n"
-                "black.type=console_scripts\n"
+    @testing.variation("config", ["ini", "toml"])
+    def test_console_scripts_entrypoint_missing(self, config):
+        if config.ini:
+            self.cfg = _no_sql_testing_config(
+                directives=(
+                    "\n[post_write_hooks]\n"
+                    "hooks=black\n"
+                    "black.type=console_scripts\n"
+                )
             )
-        )
+            expected_msg = (
+                "Key 'black.entrypoint' is required for post write "
+                r"hook 'black' in the \[post_write_hooks\] section"
+            )
+        else:
+            self.cfg = _no_sql_pyproject_config(
+                directives="""
+
+                [[tool.alembic.post_write_hooks]]
+                name="black"
+                type="console_scripts"
+                """
+            )
+            expected_msg = (
+                "Key 'entrypoint' is required for post write "
+                r"hook 'black' in \[\[tool\.alembic\.post_write_hooks\]\]"
+            )
         assert_raises_message(
             util.CommandError,
-            "Key black.entrypoint is required for post write hook 'black'",
+            expected_msg,
             command.revision,
             self.cfg,
             message="x",
@@ -331,15 +357,36 @@ black.cwd = /path/to/cwd
             input_config, expected_additional_arguments_fn, cwd="/path/to/cwd"
         )
 
-    def test_exec_executable_missing(self):
-        self.cfg = _no_sql_testing_config(
-            directives=(
-                "\n[post_write_hooks]\n" "hooks=ruff\n" "ruff.type=exec\n"
+    @testing.variation("config", ["ini", "toml"])
+    def test_exec_executable_missing(self, config):
+        if config.ini:
+            self.cfg = _no_sql_testing_config(
+                directives=(
+                    "\n[post_write_hooks]\n"
+                    "hooks=ruff\n"
+                    "ruff.type=exec\n"
+                )
             )
-        )
+            expected_msg = (
+                "Key 'ruff.executable' is required for post write "
+                r"hook 'ruff' in the \[post_write_hooks\] section"
+            )
+        else:
+            self.cfg = _no_sql_pyproject_config(
+                directives="""
+
+                [[tool.alembic.post_write_hooks]]
+                name="ruff"
+                type="exec"
+                """
+            )
+            expected_msg = (
+                "Key 'executable' is required for post write "
+                r"hook 'ruff' in \[\[tool\.alembic\.post_write_hooks\]\]"
+            )
         assert_raises_message(
             util.CommandError,
-            "Key ruff.executable is required for post write hook 'ruff'",
+            expected_msg,
             command.revision,
             self.cfg,
             message="x",
@@ -479,19 +526,38 @@ ruff.cwd = /path/to/cwd
             input_config, expected_additional_arguments_fn, cwd="/path/to/cwd"
         )
 
-    def test_module_config_missing(self):
-        self.cfg = _no_sql_testing_config(
-            directives=(
-                """
+    @testing.variation("config", ["ini", "toml"])
+    def test_module_config_missing(self, config):
+        if config.ini:
+            self.cfg = _no_sql_testing_config(
+                directives=(
+                    """
 [post_write_hooks]
 hooks = ruff
 ruff.type = module
                 """
+                )
             )
-        )
+            expected_msg = (
+                "Key 'ruff.module' is required for post write "
+                r"hook 'ruff' in the \[post_write_hooks\] section"
+            )
+        else:
+            self.cfg = _no_sql_pyproject_config(
+                directives="""
+
+                [[tool.alembic.post_write_hooks]]
+                name="ruff"
+                type="module"
+                """
+            )
+            expected_msg = (
+                "Key 'module' is required for post write "
+                r"hook 'ruff' in \[\[tool\.alembic\.post_write_hooks\]\]"
+            )
         assert_raises_message(
             util.CommandError,
-            "Key ruff.module is required for post write hook 'ruff'",
+            expected_msg,
             command.revision,
             self.cfg,
             message="x",

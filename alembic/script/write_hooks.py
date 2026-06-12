@@ -21,6 +21,21 @@ if TYPE_CHECKING:
 
 REVISION_SCRIPT_TOKEN = "REVISION_SCRIPT_FILENAME"
 
+
+def _format_missing_key_error(
+    hook_name: str, key_name: str, from_toml: bool
+) -> str:
+    if from_toml:
+        return (
+            f"Key '{key_name}' is required for post write hook "
+            f"{hook_name!r} in [[tool.alembic.post_write_hooks]]"
+        )
+    else:
+        return (
+            f"Key '{hook_name}.{key_name}' is required for post write "
+            f"hook {hook_name!r} in the [post_write_hooks] section"
+        )
+
 _registry: dict = {}
 
 
@@ -74,12 +89,12 @@ def _run_hooks(
 
     for hook in hooks:
         name = hook["_hook_name"]
+        from_toml = bool(hook.get("_from_toml"))
         try:
             type_ = hook["type"]
         except KeyError as ke:
             raise util.CommandError(
-                f"Key '{name}.type' (or 'type' in toml) is required "
-                f"for post write hook {name!r}"
+                _format_missing_key_error(name, "type", from_toml)
             ) from ke
         else:
             with util.status(
@@ -114,8 +129,11 @@ def _get_required_option(options: dict, name: str) -> str:
         return options[name]
     except KeyError as ke:
         raise util.CommandError(
-            f"Key {options['_hook_name']}.{name} is required for post "
-            f"write hook {options['_hook_name']!r}"
+            _format_missing_key_error(
+                options["_hook_name"],
+                name,
+                bool(options.get("_from_toml")),
+            )
         ) from ke
 
 

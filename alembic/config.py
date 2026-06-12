@@ -642,6 +642,7 @@ class Config:
             for cfg in toml_hook_config:
                 opts = dict(cfg)
                 opts["_hook_name"] = opts.pop("name")
+                opts["_from_toml"] = "true"
                 hooks.append(opts)
 
         else:
