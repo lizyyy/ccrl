@@ -319,13 +319,18 @@ You can be explicit to get the desired behaviour whatever the environment variab
 
 In brief:
 
-- `N_NODE_MIRROR`: see [Custom Mirror](#custom-mirror)
-- `N_NODE_DOWNLOAD_MIRROR`: see [Custom Mirror](#custom-mirror)
-- support for [NO_COLOR](https://no-color.org) and [CLICOLOR=0](https://bixense.com/clicolors) for controlling use of ANSI color codes
-- `N_MAX_REMOTE_MATCHES` to change the default `ls-remote` maximum of 20 matching versions
-- `N_PRESERVE_NPM`: see [Preserving npm](#preserving-npm)
-- `N_PRESERVE_COREPACK`: see [Preserving npm](#preserving-npm)
-- `N_ARCH`: see [Custom Architecture](#custom-architecture)
+- `N_PREFIX`: install destination, defaults to `/usr/local` (see [Installation](#installation))
+- `N_CACHE_PREFIX`: download cache location, defaults to `N_PREFIX`
+- `N_NODE_MIRROR`: mirror for release binaries, defaults to `https://nodejs.org/dist` (see [Custom Mirror](#custom-mirror))
+- `N_NODE_DOWNLOAD_MIRROR`: mirror for nightly/rc/test downloads, defaults to `https://nodejs.org/download` (see [Custom Mirror](#custom-mirror))
+- `NODE_MIRROR`: legacy fallback for `N_NODE_MIRROR`
+- `N_ARCH`: override detected system architecture (see [Custom Architecture](#custom-architecture))
+- `N_USE_XZ`: set to `0` to disable xz-compressed downloads, `1` to force enable
+- `N_PRESERVE_NPM`: set to a non-empty string to keep the existing npm on install (see [Preserving npm](#preserving-npm))
+- `N_PRESERVE_COREPACK`: set to a non-empty string to keep the existing corepack on install (see [Preserving npm](#preserving-npm))
+- `N_MAX_REMOTE_MATCHES`: maximum versions shown by `ls-remote`, defaults to `20`
+- `NO_COLOR`, `CLICOLOR`, `CLICOLOR_FORCE`: control ANSI colour output (see [no-color.org](https://no-color.org) and [bixense.com/clicolors](https://bixense.com/clicolors))
+- `https_proxy` / `http_proxy`: proxy server used by the underlying `curl` or `wget` (see [Proxy Server](./docs/proxy-server.md))
 
 ## How It Works
 
