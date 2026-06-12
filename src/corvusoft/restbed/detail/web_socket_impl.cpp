@@ -76,11 +76,13 @@ namespace restbed
             
             if ( length == 126 )
             {
+                // 16-bit extended length: 2 bytes follow.
                 length = 2;
             }
             else if ( length == 127 )
             {
-                length = 4;
+                // 64-bit extended length: 8 bytes follow, not 4.
+                length = 8;
             }
             else
             {
