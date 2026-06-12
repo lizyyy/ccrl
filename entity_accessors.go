@@ -53,6 +53,24 @@ func RegisterEntityAccessor(mime string, erw EntityReaderWriter) {
 	entityAccessRegistry.accessors[mime] = erw
 }
 
+// UnregisterEntityAccessor removes the ReaderWriter registered for the given MIME type.
+// It is safe to call from multiple goroutines.
+// After removal, requests/responses using this MIME type will no longer find a matching accessor
+// unless one is re-registered or the MIME type is covered by a fallback.
+func UnregisterEntityAccessor(mime string) {
+	entityAccessRegistry.protection.Lock()
+	defer entityAccessRegistry.protection.Unlock()
+	delete(entityAccessRegistry.accessors, mime)
+}
+
+// RestoreDefaultEntityAccessors re-registers the built-in JSON and XML accessors
+// that were set up during package init. This is useful in tests or plugin scenarios
+// where custom accessors may have overridden the defaults and cleanup is needed.
+func RestoreDefaultEntityAccessors() {
+	RegisterEntityAccessor(MIME_JSON, NewEntityAccessorJSON(MIME_JSON))
+	RegisterEntityAccessor(MIME_XML, NewEntityAccessorXML(MIME_XML))
+}
+
 // NewEntityAccessorJSON returns a new EntityReaderWriter for accessing JSON content.
 // This package is already initialized with such an accessor using the MIME_JSON contentType.
 func NewEntityAccessorJSON(contentType string) EntityReaderWriter {
