@@ -602,12 +602,12 @@ class ScriptDirectory:
             # First, assume correct capitalization
             try:
                 tzinfo = ZoneInfo(self.timezone)
-            except ZoneInfoNotFoundError:
+            except (ZoneInfoNotFoundError, KeyError, ValueError):
                 tzinfo = None
             if tzinfo is None:
                 try:
                     tzinfo = ZoneInfo(self.timezone.upper())
-                except ZoneInfoNotFoundError:
+                except (ZoneInfoNotFoundError, KeyError, ValueError):
                     raise util.CommandError(
                         "Can't locate timezone: %s" % self.timezone
                     ) from None

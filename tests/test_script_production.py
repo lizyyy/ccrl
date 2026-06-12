@@ -317,6 +317,28 @@ class ScriptNamingTest(TestBase):
             datetime.datetime(2012, 7, 25, 15, 8, 5),
         )
 
+    @testing.combinations(
+        ("", "Can't locate timezone: "),
+        ("/invalid", "Can't locate timezone: /invalid"),
+        (
+            "../../etc/passwd",
+            "Can't locate timezone: ../../etc/passwd",
+        ),
+    )
+    def test_tz_invalid_value_error(self, timezone_arg, expected_message):
+        """Regression: invalid timezone strings that cause zoneinfo to
+        raise ValueError (empty string, absolute path, path traversal)
+        must be caught and re-raised as a consistent CommandError
+        rather than leaking the raw zoneinfo exception."""
+        assert_raises_message(
+            CommandError,
+            expected_message,
+            self._test_tz,
+            timezone_arg,
+            datetime.datetime(2012, 7, 25, 15, 8, 5),
+            datetime.datetime(2012, 7, 25, 15, 8, 5),
+        )
+
     def test_no_zoneinfo_module(self):
         with patch("alembic.script.base.ZoneInfo", new=None):
             with expect_raises_message(
