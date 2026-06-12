@@ -12,9 +12,9 @@
                     "Accept" : "application/vnd.github.dorian-preview+json"
                 }
             },
-            "verify": {
+            "assertions": {
                 "status": 204,
-                "headers" : { 
+                "headers" : {
                    "X-GitHub-Media-Type" : [ "github.dorian-preview; format=json" ]
                 }
             }
