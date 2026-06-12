@@ -24,7 +24,8 @@ use lapin::options::{
 use lapin::types::FieldTable;
 use lapin::BasicProperties;
 use std::sync::Arc;
-use tracing::info;
+use tokio::time::timeout;
+use tracing::{info, warn};
 use warp::http::StatusCode;
 use warp::{http, Filter};
 
@@ -80,10 +81,11 @@ async fn handle_with_worker(
 	config: Arc<BackendConfig>,
 	body: &CheckEmailRequest,
 ) -> Result<Vec<u8>, warp::Rejection> {
-	let channel = config
+	let worker_config = config
 		.must_worker_config()
-		.map_err(ReacherResponseError::from)?
-		.channel;
+		.map_err(ReacherResponseError::from)?;
+	let channel = worker_config.channel;
+	let reply_timeout = config.worker.get_reply_timeout();
 
 	// Follow this RPC tutorial:
 	// https://www.rabbitmq.com/tutorials/tutorial-six-javascript#callback-queue
@@ -131,7 +133,33 @@ async fn handle_with_worker(
 		.map_err(ReacherResponseError::from)?;
 
 	// We don't need to loop here, because we only expect one reply.
-	if let Some(delivery) = consumer.next().await {
+	// Wrap the wait in a timeout to avoid hanging indefinitely when the
+	// worker never sends an RPC reply.
+	let delivery_result = timeout(reply_timeout, consumer.next()).await;
+
+	let delivery_option = match delivery_result {
+		Ok(inner) => inner,
+		Err(_) => {
+			warn!(
+				target: LOG_TARGET,
+				email = body.to_email,
+				correlation_id = %correlation_id,
+				timeout_secs = reply_timeout.as_secs(),
+				"Timed out waiting for worker reply"
+			);
+			return Err(ReacherResponseError::new(
+				http::StatusCode::GATEWAY_TIMEOUT,
+				format!(
+					"Timed out after {}s waiting for worker reply (correlation_id: {}).",
+					reply_timeout.as_secs(),
+					correlation_id
+				),
+			)
+			.into());
+		}
+	};
+
+	if let Some(delivery) = delivery_option {
 		let delivery = delivery.map_err(ReacherResponseError::from)?;
 
 		if delivery

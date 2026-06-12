@@ -254,6 +254,19 @@ pub struct WorkerConfig {
 	pub rabbitmq: Option<RabbitMQConfig>,
 	/// Optional webhook configuration to send email verification results.
 	pub webhook: Option<TaskWebhook>,
+	/// Timeout in seconds to wait for a worker reply in single-shot RPC mode.
+	/// If the worker does not reply within this time, the HTTP request will
+	/// return a 504 Gateway Timeout error. Defaults to 30 seconds if not set.
+	///
+	/// Env variable: RCH__WORKER__REPLY_TIMEOUT_SECS
+	pub reply_timeout_secs: Option<u64>,
+}
+
+impl WorkerConfig {
+	/// Return the configured reply timeout, falling back to the default of 30 seconds.
+	pub fn get_reply_timeout(&self) -> Duration {
+		Duration::from_secs(self.reply_timeout_secs.unwrap_or(30))
+	}
 }
 
 /// Worker configuration that must be present if worker.enable is true. Used as

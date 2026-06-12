@@ -208,6 +208,14 @@ url = "amqp://guest:guest@localhost:5672"
 # Env variable: RCH__WORKER__RABBITMQ__CONCURRENCY
 concurrency = 5
 
+# Timeout in seconds to wait for a worker reply in single-shot RPC mode
+# (POST /v1/check_email). If the worker does not reply within this time,
+# the HTTP request returns a 504 Gateway Timeout error.
+# Defaults to 30 seconds if not set.
+#
+# Env variable: RCH__WORKER__REPLY_TIMEOUT_SECS
+# reply_timeout_secs = 30
+
 # Below are the configurations for the storage of the email verification
 # results. We currently support the following storage backends:
 # - Postgres
