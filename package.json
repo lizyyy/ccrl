@@ -49,8 +49,7 @@
   "exports": {
     ".": {
       "types": "./types/index.d.ts",
-      "import": "./lib/index.js",
-      "require": "./lib/index.js"
+      "import": "./lib/index.js"
     },
     "./package.json": "./package.json",
     "./test/util/index.js": "./test/util/index.js"
@@ -59,7 +58,8 @@
     "bin",
     "config",
     "lib",
-    "test",
+    "test/util",
+    "test/stub",
     "schema",
     "types"
   ],
