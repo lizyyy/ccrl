@@ -529,6 +529,28 @@ def test_client_upload_with_custom_metadata(
     }
 
 
+def test_client_upload_with_non_ascii_metadata(
+    storage_file_client_public: SyncBucketProxy, file: FileForTesting
+) -> None:
+    """Ensure non-ASCII metadata values are encoded correctly in headers"""
+    storage_file_client_public.upload(
+        file.bucket_path,
+        file.local_path,
+        {
+            "content-type": file.mime_type,
+            "metadata": {"greeting": "你好世界", "emoji": "🚀test", "name": "Ñoño"},
+        },
+    )
+
+    info = storage_file_client_public.info(file.bucket_path)
+    assert "metadata" in info.keys()
+    assert info["metadata"] == {
+        "greeting": "你好世界",
+        "emoji": "🚀test",
+        "name": "Ñoño",
+    }
+
+
 def test_client_info(
     storage_file_client_public: SyncBucketProxy, file: FileForTesting
 ) -> None:

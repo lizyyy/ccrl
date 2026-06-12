@@ -531,6 +531,28 @@ async def test_client_upload_with_custom_metadata(
     }
 
 
+async def test_client_upload_with_non_ascii_metadata(
+    storage_file_client_public: AsyncBucketProxy, file: FileForTesting
+) -> None:
+    """Ensure non-ASCII metadata values are encoded correctly in headers"""
+    await storage_file_client_public.upload(
+        file.bucket_path,
+        file.local_path,
+        {
+            "content-type": file.mime_type,
+            "metadata": {"greeting": "你好世界", "emoji": "🚀test", "name": "Ñoño"},
+        },
+    )
+
+    info = await storage_file_client_public.info(file.bucket_path)
+    assert "metadata" in info.keys()
+    assert info["metadata"] == {
+        "greeting": "你好世界",
+        "emoji": "🚀test",
+        "name": "Ñoño",
+    }
+
+
 async def test_client_info(
     storage_file_client_public: AsyncBucketProxy, file: FileForTesting
 ) -> None:
