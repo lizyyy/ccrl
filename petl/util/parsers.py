@@ -5,6 +5,25 @@ import datetime
 from petl.compat import long
 
 
+def _raise_or_return(error, value, strict):
+    """Shared strict-handling policy for all parsers: re-raise ``error`` when
+    ``strict`` is true, otherwise fall back to returning ``value``."""
+    if strict:
+        raise error
+    return value
+
+
+def _make_parser(convert, strict):
+    """Build a parser that applies ``convert`` to a value, deferring to
+    :func:`_raise_or_return` when the conversion raises."""
+    def parser(value):
+        try:
+            return convert(value)
+        except Exception as e:
+            return _raise_or_return(e, value, strict)
+    return parser
+
+
 def datetimeparser(fmt, strict=True):
     """Return a function to parse strings as :class:`datetime.datetime` objects
     using a given format. E.g.::
@@ -25,15 +44,10 @@ def datetimeparser(fmt, strict=True):
 
     """
 
-    def parser(value):
-        try:
-            return datetime.datetime.strptime(value.strip(), fmt)
-        except Exception as e:
-            if strict:
-                raise e
-            else:
-                return value
-    return parser
+    return _make_parser(
+        lambda value: datetime.datetime.strptime(value.strip(), fmt),
+        strict
+    )
 
 
 def dateparser(fmt, strict=True):
@@ -56,15 +70,10 @@ def dateparser(fmt, strict=True):
 
     """
 
-    def parser(value):
-        try:
-            return datetime.datetime.strptime(value.strip(), fmt).date()
-        except Exception as e:
-            if strict:
-                raise e
-            else:
-                return value
-    return parser
+    return _make_parser(
+        lambda value: datetime.datetime.strptime(value.strip(), fmt).date(),
+        strict
+    )
 
 
 def timeparser(fmt, strict=True):
@@ -95,15 +104,10 @@ def timeparser(fmt, strict=True):
 
     """
 
-    def parser(value):
-        try:
-            return datetime.datetime.strptime(value.strip(), fmt).time()
-        except Exception as e:
-            if strict:
-                raise e
-            else:
-                return value
-    return parser
+    return _make_parser(
+        lambda value: datetime.datetime.strptime(value.strip(), fmt).time(),
+        strict
+    )
 
 
 def boolparser(true_strings=('true', 't', 'yes', 'y', '1'),
@@ -153,11 +157,9 @@ def boolparser(true_strings=('true', 't', 'yes', 'y', '1'),
             return True
         elif value in false_strings:
             return False
-        elif strict:
-            raise ValueError('value is not one of recognised boolean strings: '
-                             '%r' % value)
-        else:
-            return value
+        error = ValueError('value is not one of recognised boolean strings: '
+                           '%r' % value)
+        return _raise_or_return(error, value, strict)
 
     return parser
 
@@ -170,24 +172,22 @@ def numparser(strict=False):
 
     """
 
-    def f(v):
+    def parser(value):
         try:
-            return int(v)
+            return int(value)
         except (ValueError, TypeError):
             pass
         try:
-            return long(v)
+            return long(value)
         except (ValueError, TypeError):
             pass
         try:
-            return float(v)
+            return float(value)
         except (ValueError, TypeError):
             pass
         try:
-            return complex(v)
+            return complex(value)
         except (ValueError, TypeError) as e:
-            if strict:
-                raise e
-        return v
+            return _raise_or_return(e, value, strict)
 
-    return f
+    return parser
