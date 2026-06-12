@@ -386,6 +386,7 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
                 live on;
                 hls on;
                 hls_path /tmp/hls;
+                #hls_audio_only on; #让纯音频（无视频）直播流更容易被播放器识别
             }
 
             application dash {

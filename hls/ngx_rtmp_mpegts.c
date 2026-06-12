@@ -88,6 +88,7 @@ static u_char ngx_rtmp_mpegts_mp3_header[] = {
 
 #define NGX_RTMP_MPEGTS_PMT_CRC_START_OFFSET       193
 #define NGX_RTMP_MPEGTS_PMT_SECTION_LENGTH_OFFSET  195
+#define NGX_RTMP_MPEGTS_PMT_PCR_PID_OFFSET         201
 #define NGX_RTMP_MPEGTS_PMT_LOOP_OFFSET            205
 #define NGX_RTMP_MPEGTS_PMT_CRC_MIN_LENGTH         12
 #define NGX_RTMP_MPEGTS_STREAM_BYTES               5
@@ -216,6 +217,13 @@ ngx_rtmp_mpegts_write_header(ngx_rtmp_mpegts_file_t *file,
         }
 
         stream_bytes += NGX_RTMP_MPEGTS_STREAM_BYTES;
+    }
+
+    if (file->audio_only && codec_ctx->video_codec_id == 0
+        && codec_ctx->audio_codec_id != 0)
+    {
+        /* point PCR at the audio PID (0x101) for audio-only streams */
+        buf[NGX_RTMP_MPEGTS_PMT_PCR_PID_OFFSET + 1] = 0x01;
     }
 
     /* calculate section length */

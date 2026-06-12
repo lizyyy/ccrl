@@ -387,6 +387,7 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
                 live on;
                 hls on;
                 hls_path /tmp/hls;
+                #hls_audio_only on; #better player compatibility for audio-only (no video) streams
             }
 
             application dash {
@@ -416,3 +417,51 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             }
         }
     }
+
+## HLS audio-only mode
+
+Some players have trouble with audio-only (no video) HLS streams: the generated
+MPEG-TS declares the PCR on the video PID (which is never sent) and carries no
+PCR at all. The optional directive `hls_audio_only` fixes this for audio-only
+streams.
+
+    Syntax:  hls_audio_only on|off;
+    Default: hls_audio_only off;
+    Context: rtmp, server, application
+
+When turned on, and only for streams that have no video track, the PMT points
+its PCR PID at the audio PID (0x101) and PCR is emitted on the audio packets, so
+players detect and start the stream reliably. Audio+video streams and the
+default configuration (`hls_audio_only off`) are not affected.
+
+Example:
+
+    application hls {
+        live on;
+        hls on;
+        hls_path /tmp/hls;
+        hls_audio_only on;
+    }
+
+### Verifying audio-only output with FFmpeg
+
+Push an audio-only stream (a generated tone here, or use `-i input.mp3`):
+
+    ffmpeg -re -f lavfi -i "sine=frequency=440:sample_rate=44100" \
+           -c:a aac -b:a 128k -ac 2 -vn -f flv rtmp://127.0.0.1/hls/audiotest
+
+Then check the generated files:
+
+    # the playlist should list .ts segments
+    cat /tmp/hls/audiotest.m3u8
+
+    # one audio stream, no video
+    ffprobe -v error -show_entries stream=index,codec_type,codec_name \
+            -of default=nw=1 /tmp/hls/audiotest-0.ts
+
+    # PCR is now carried on the audio PID 257 (0x101)
+    ffprobe -v error -show_programs /tmp/hls/audiotest-0.ts
+
+With `hls_audio_only off` the same probe shows the PCR PID as 256 (0x100), which
+confirms the mode is scoped to audio-only output and leaves the default behavior
+unchanged.

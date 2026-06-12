@@ -101,6 +101,7 @@ typedef struct {
     ngx_msec_t                          playlen;
     ngx_uint_t                          winfrags;
     ngx_flag_t                          continuous;
+    ngx_flag_t                          audio_only;
     ngx_flag_t                          nested;
     ngx_str_t                           path;
     ngx_uint_t                          naming;
@@ -255,6 +256,13 @@ static ngx_command_t ngx_rtmp_hls_commands[] = {
       ngx_conf_set_size_slot,
       NGX_RTMP_APP_CONF_OFFSET,
       offsetof(ngx_rtmp_hls_app_conf_t, audio_buffer_size),
+      NULL },
+
+    { ngx_string("hls_audio_only"),
+      NGX_RTMP_MAIN_CONF|NGX_RTMP_SRV_CONF|NGX_RTMP_APP_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_flag_slot,
+      NGX_RTMP_APP_CONF_OFFSET,
+      offsetof(ngx_rtmp_hls_app_conf_t, audio_only),
       NULL },
 
     { ngx_string("hls_cleanup"),
@@ -968,6 +976,9 @@ ngx_rtmp_hls_open_fragment(ngx_rtmp_session_t *s, uint64_t ts,
     }
 
     codec_ctx = ngx_rtmp_get_module_ctx(s, ngx_rtmp_codec_module);
+
+    ctx->file.audio_only = hacf->audio_only && codec_ctx->avc_header == NULL;
+
     if (ngx_rtmp_mpegts_open_file(&ctx->file, ctx->stream.data, codec_ctx,
                                   counter, s->connection->log)
         != NGX_OK)
@@ -1705,6 +1716,7 @@ ngx_rtmp_hls_flush_audio(ngx_rtmp_session_t *s)
     frame.cc = ctx->audio_cc;
     frame.pid = 0x101;
     frame.sid = 0xc0;
+    frame.key = ctx->file.audio_only;
 
     ngx_log_debug1(NGX_LOG_DEBUG_RTMP, s->connection->log, 0,
                    "hls: flush audio pts=%uL", frame.pts);
@@ -2427,6 +2439,7 @@ ngx_rtmp_hls_create_app_conf(ngx_conf_t *cf)
     conf->sync = NGX_CONF_UNSET_MSEC;
     conf->playlen = NGX_CONF_UNSET_MSEC;
     conf->continuous = NGX_CONF_UNSET;
+    conf->audio_only = NGX_CONF_UNSET;
     conf->nested = NGX_CONF_UNSET;
     conf->naming = NGX_CONF_UNSET_UINT;
     conf->slicing = NGX_CONF_UNSET_UINT;
@@ -2458,6 +2471,7 @@ ngx_rtmp_hls_merge_app_conf(ngx_conf_t *cf, void *parent, void *child)
     ngx_conf_merge_msec_value(conf->sync, prev->sync, 2);
     ngx_conf_merge_msec_value(conf->playlen, prev->playlen, 30000);
     ngx_conf_merge_value(conf->continuous, prev->continuous, 1);
+    ngx_conf_merge_value(conf->audio_only, prev->audio_only, 0);
     ngx_conf_merge_value(conf->nested, prev->nested, 0);
     ngx_conf_merge_uint_value(conf->naming, prev->naming,
                               NGX_RTMP_HLS_NAMING_SEQUENTIAL);
