@@ -90,27 +90,42 @@ TEST_CASE( "validate setters modify default values", "[web_socket_message]" )
     REQUIRE( message.get_opcode( ) == WebSocketMessage::OpCode::CONTINUATION_FRAME );
 }
 
-TEST_CASE( "validate length and extended length are correctly set", "[web_socket_message]" )
+TEST_CASE( "validate length and extended length boundaries are correctly encoded", "[web_socket_message]" )
 {
-    string upper_limit_data( 125, 'a' );
-    WebSocketMessage upper_limit( WebSocketMessage::OpCode::TEXT_FRAME, upper_limit_data );
-    REQUIRE( upper_limit.get_length( ) == 125 );
-    REQUIRE( upper_limit.get_extended_length( ) == 0 );
-    
-    string upper_limit_exceeded_data( 126, 'x' );
-    WebSocketMessage upper_limit_exceeded( WebSocketMessage::OpCode::TEXT_FRAME, upper_limit_exceeded_data );
-    REQUIRE( upper_limit_exceeded.get_length( ) == 126 );
-    REQUIRE( upper_limit_exceeded.get_extended_length( ) == 126 );
-    
-    string upper_extend_limit_data( 65534, 's' );
-    WebSocketMessage upper_extend_limit( WebSocketMessage::OpCode::TEXT_FRAME, upper_extend_limit_data );
-    REQUIRE( upper_extend_limit.get_length( ) == 126 );
-    REQUIRE( upper_extend_limit.get_extended_length( ) == 65534 );
-    
-    string upper_extend_limit_exceeded_data( 65535, 'Y' );
-    WebSocketMessage upper_extend_limit_exceeded( WebSocketMessage::OpCode::TEXT_FRAME, upper_extend_limit_exceeded_data );
-    REQUIRE( upper_extend_limit_exceeded.get_length( ) == 127 );
-    REQUIRE( upper_extend_limit_exceeded.get_extended_length( ) == 65535 );
+    // RFC 6455 5.2: payload length 0-125 is carried directly in the 7-bit length
+    // field; 126 selects a 16-bit extended length (covering 126..65535); 127
+    // selects a 64-bit extended length (only required for 65536 and above).
+
+    // 125: largest payload that fits in the 7-bit length field (no extended length).
+    string single_byte_max_data( 125, 'a' );
+    WebSocketMessage single_byte_max( WebSocketMessage::OpCode::TEXT_FRAME, single_byte_max_data );
+    REQUIRE( single_byte_max.get_length( ) == 125 );
+    REQUIRE( single_byte_max.get_extended_length( ) == 0 );
+
+    // 126: smallest payload that requires the 16-bit extended length.
+    string extended_16bit_min_data( 126, 'x' );
+    WebSocketMessage extended_16bit_min( WebSocketMessage::OpCode::TEXT_FRAME, extended_16bit_min_data );
+    REQUIRE( extended_16bit_min.get_length( ) == 126 );
+    REQUIRE( extended_16bit_min.get_extended_length( ) == 126 );
+
+    // 65534: interior value still within the 16-bit extended length range.
+    string extended_16bit_interior_data( 65534, 's' );
+    WebSocketMessage extended_16bit_interior( WebSocketMessage::OpCode::TEXT_FRAME, extended_16bit_interior_data );
+    REQUIRE( extended_16bit_interior.get_length( ) == 126 );
+    REQUIRE( extended_16bit_interior.get_extended_length( ) == 65534 );
+
+    // 65535 (0xFFFF): largest payload representable by the 16-bit extended length.
+    // Regression guard: this previously overflowed into the 64-bit (127) encoding.
+    string extended_16bit_max_data( 65535, 'Y' );
+    WebSocketMessage extended_16bit_max( WebSocketMessage::OpCode::TEXT_FRAME, extended_16bit_max_data );
+    REQUIRE( extended_16bit_max.get_length( ) == 126 );
+    REQUIRE( extended_16bit_max.get_extended_length( ) == 65535 );
+
+    // 65536: smallest payload that requires the 64-bit extended length.
+    string extended_64bit_min_data( 65536, 'Z' );
+    WebSocketMessage extended_64bit_min( WebSocketMessage::OpCode::TEXT_FRAME, extended_64bit_min_data );
+    REQUIRE( extended_64bit_min.get_length( ) == 127 );
+    REQUIRE( extended_64bit_min.get_extended_length( ) == 65536 );
 }
 
 int main( int argc, char* argv[] )
