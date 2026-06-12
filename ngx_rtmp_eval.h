@@ -34,6 +34,11 @@ struct ngx_rtmp_eval_s {
 extern ngx_rtmp_eval_t      ngx_rtmp_eval_session[];
 
 
+/* standard session eval handler (usable from other modules) */
+void ngx_rtmp_eval_session_str(void *ctx, ngx_rtmp_eval_t *e,
+    ngx_str_t *ret);
+
+
 ngx_int_t ngx_rtmp_eval(void *ctx, ngx_str_t *in, ngx_rtmp_eval_t **e,
     ngx_str_t *out, ngx_log_t *log);
 

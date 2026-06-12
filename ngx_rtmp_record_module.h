@@ -25,6 +25,7 @@ typedef struct {
     ngx_str_t                           id;
     ngx_uint_t                          flags;
     ngx_str_t                           path;
+    ngx_str_t                           path_template;
     size_t                              max_size;
     size_t                              max_frames;
     ngx_msec_t                          interval;

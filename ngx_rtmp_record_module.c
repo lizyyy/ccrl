@@ -12,6 +12,7 @@
 #include "ngx_rtmp_netcall_module.h"
 #include "ngx_rtmp_codec_module.h"
 #include "ngx_rtmp_record_module.h"
+#include "ngx_rtmp_eval.h"
 
 
 ngx_rtmp_record_done_pt             ngx_rtmp_record_done;
@@ -46,6 +47,31 @@ static ngx_int_t ngx_rtmp_record_init(ngx_rtmp_session_t *s);
 static ngx_int_t ngx_rtmp_record_init_ctx(ngx_rtmp_session_t *s);
 
 
+static void ngx_rtmp_record_eval_name(void *ctx, ngx_rtmp_eval_t *e,
+    ngx_str_t *ret);
+
+
+static ngx_rtmp_eval_t  ngx_rtmp_record_eval[] = {
+
+    { ngx_string("name"),
+      ngx_rtmp_record_eval_name,
+      0 },
+
+    { ngx_string("args"),
+      ngx_rtmp_eval_session_str,
+      offsetof(ngx_rtmp_session_t, args) },
+
+    ngx_rtmp_null_eval
+};
+
+
+static ngx_rtmp_eval_t * ngx_rtmp_record_eval_tables[] = {
+    ngx_rtmp_eval_session,
+    ngx_rtmp_record_eval,
+    NULL
+};
+
+
 static ngx_conf_bitmask_t  ngx_rtmp_record_mask[] = {
     { ngx_string("off"),                NGX_RTMP_RECORD_OFF         },
     { ngx_string("all"),                NGX_RTMP_RECORD_AUDIO       |
@@ -74,6 +100,14 @@ static ngx_command_t  ngx_rtmp_record_commands[] = {
       ngx_conf_set_str_slot,
       NGX_RTMP_APP_CONF_OFFSET,
       offsetof(ngx_rtmp_record_app_conf_t, path),
+      NULL },
+
+    { ngx_string("record_path_template"),
+      NGX_RTMP_MAIN_CONF|NGX_RTMP_SRV_CONF|NGX_RTMP_APP_CONF|
+                         NGX_RTMP_REC_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_str_slot,
+      NGX_RTMP_APP_CONF_OFFSET,
+      offsetof(ngx_rtmp_record_app_conf_t, path_template),
       NULL },
 
     { ngx_string("record_suffix"),
@@ -216,6 +250,7 @@ ngx_rtmp_record_merge_app_conf(ngx_conf_t *cf, void *parent, void *child)
     ngx_rtmp_record_app_conf_t    **rracf;
 
     ngx_conf_merge_str_value(conf->path, prev->path, "");
+    ngx_conf_merge_str_value(conf->path_template, prev->path_template, "");
     ngx_conf_merge_str_value(conf->suffix, prev->suffix, ".flv");
     ngx_conf_merge_size_value(conf->max_size, prev->max_size, 0);
     ngx_conf_merge_size_value(conf->max_frames, prev->max_frames, 0);
@@ -374,7 +409,25 @@ ngx_rtmp_record_get_path(ngx_rtmp_session_t *s,
 }
 
 
-/* This funcion returns pointer to a static buffer */
+static void
+ngx_rtmp_record_eval_name(void *ctx, ngx_rtmp_eval_t *e, ngx_str_t *ret)
+{
+    ngx_rtmp_session_t         *s = ctx;
+    ngx_rtmp_record_ctx_t      *rctx;
+
+    static u_char               name_buf[NGX_RTMP_MAX_NAME * 3 + 1];
+
+    rctx = ngx_rtmp_get_module_ctx(s, ngx_rtmp_record_module);
+
+    ret->data = name_buf;
+    ret->len = (u_char *) ngx_escape_uri(name_buf, rctx->name,
+                                         ngx_strlen(rctx->name),
+                                         NGX_ESCAPE_URI_COMPONENT)
+               - name_buf;
+}
+
+
+/* This function returns pointer to a static buffer */
 static void
 ngx_rtmp_record_make_path(ngx_rtmp_session_t *s,
                           ngx_rtmp_record_rec_ctx_t *rctx, ngx_str_t *path)
@@ -383,6 +436,7 @@ ngx_rtmp_record_make_path(ngx_rtmp_session_t *s,
     ngx_rtmp_record_app_conf_t     *rracf;
     u_char                         *p, *l;
     struct tm                       tm;
+    ngx_str_t                       evaled;
 
     static u_char                   buf[NGX_TIME_T_LEN + 1];
     static u_char                   pbuf[NGX_MAX_PATH + 1];
@@ -391,7 +445,48 @@ ngx_rtmp_record_make_path(ngx_rtmp_session_t *s,
 
     rracf = rctx->conf;
 
-    /* create file path */
+    if (rracf->path_template.len > 0) {
+
+        /* template-based path: eval $variables first, then strftime %patterns */
+        if (ngx_rtmp_eval(s, &rracf->path_template,
+                          ngx_rtmp_record_eval_tables, &evaled,
+                          s->connection->log)
+            != NGX_OK)
+        {
+            ngx_log_error(NGX_LOG_ERR, s->connection->log, 0,
+                          "record: %V path_template eval failed",
+                          &rracf->id);
+            path->data = pbuf;
+            path->len  = 0;
+            *pbuf      = 0;
+            return;
+        }
+
+        p = pbuf;
+        l = pbuf + sizeof(pbuf) - 1;
+
+        if (ngx_strchr(evaled.data, '%')) {
+            ngx_libc_localtime(rctx->timestamp, &tm);
+            p += strftime((char *) p, l - p, (char *) evaled.data, &tm);
+
+        } else {
+            p = ngx_cpymem(p, evaled.data,
+                    ngx_min(evaled.len, (size_t)(l - p)));
+        }
+
+        *p = 0;
+        ngx_free(evaled.data);
+
+        path->data = pbuf;
+        path->len  = p - pbuf;
+
+        ngx_log_debug2(NGX_LOG_DEBUG_RTMP, s->connection->log, 0,
+                       "record: %V template path: '%V'",
+                       &rracf->id, path);
+        return;
+    }
+
+    /* legacy path construction: record_path / record_unique / record_suffix */
     p = pbuf;
     l = pbuf + sizeof(pbuf) - 1;
 

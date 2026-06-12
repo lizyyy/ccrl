@@ -416,3 +416,99 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             }
         }
     }
+
+
+## Recording
+
+### record_path_template
+
+**Syntax**: `record_path_template <template>;`
+
+**Context**: `rtmp`, `server`, `application`, `recorder`
+
+Defines a template for recording file paths using `$variable` substitution and
+`strftime` `%`-format patterns. When `record_path_template` is set, the
+traditional directives `record_path`, `record_suffix`, and `record_unique` are
+**ignored** for that recorder.
+
+#### Available variables
+
+| Variable    | Description                                  |
+| :---------: | :------------------------------------------: |
+| `$app`      | Application name (e.g., `myapp`)             |
+| `$name`     | Stream name (URI-escaped)                    |
+| `$args`     | Stream query-string arguments                |
+| `$addr`     | Client address                               |
+| `$flashver` | Client Flash version string                  |
+| `$swfurl`   | Client SWF URL                               |
+| `$tcurl`    | Client connection URL                        |
+| `$pageurl`  | Client page URL                              |
+
+Any `strftime` conversion specifier (`%Y`, `%m`, `%d`, `%H`, `%M`, `%S`, etc.)
+in the expanded template is replaced with the recording start time in local
+time, just like `record_suffix` already supports.
+
+#### Example: subdirectory layout
+
+```nginx
+application myapp {
+    live on;
+    record all;
+
+    # Produces paths like:
+    #   /data/recordings/myapp/mystream/20260612-143000.flv
+    record_path_template /data/recordings/$app/$name/%Y%m%d-%H%M%S.flv;
+
+    on_record_done http://localhost:8080/record_done;
+}
+```
+
+#### Example: with recorder block
+
+```nginx
+application myapp {
+    live on;
+
+    recorder rec1 {
+        record all;
+        record_path_template /data/recordings/$app/$name/rec1-%Y%m%d-%H%M%S.flv;
+        record_max_size 256M;
+        record_interval 30s;
+        on_record_done http://localhost:8080/record_done;
+    }
+
+    recorder rec2 {
+        record keyframes;
+        # falls back to legacy directives when record_path_template is absent
+        record_path /tmp;
+        record_suffix .flv;
+        record_unique on;
+    }
+}
+```
+
+#### Backward compatibility
+
+When `record_path_template` is **not** set (empty, the default), the module
+uses the legacy path construction from `record_path`, `record_suffix`, and
+`record_unique` exactly as before. No existing configuration is affected.
+
+#### Verifying that the file path and `record_done` notification match
+
+The same internal function (`ngx_rtmp_record_make_path`) is used both when
+opening the recording file and when building the `record_done` notification
+payload. To verify they are consistent:
+
+1. Enable `on_record_done` pointing at a test HTTP endpoint (or enable
+   `exec_record_done` to run a shell command).
+2. Publish a stream (e.g., with FFmpeg:
+   `ffmpeg -re -i input.mp4 -c copy -f flv rtmp://localhost/myapp/test`).
+3. Check the error log at debug level — two log lines are emitted per recording:
+   - `record: <recorder> template path: '<path>'` when the file is opened.
+   - `record: <recorder> closed` followed by the same path in the
+     `on_record_done` HTTP callback or `exec_record_done` command.
+4. Compare the `path` parameter in the HTTP POST body (`call=record_done`)
+   with the actual file on disk: `ls -l "<path>"` should show the file.
+5. If using `exec_record_done`, the `$path` variable in the exec command
+   also carries the identical path, along with `$dirname`, `$filename`,
+   `$basename`, and `$recorder`.

@@ -12,7 +12,7 @@
 #define NGX_RTMP_EVAL_BUFLEN    16
 
 
-static void
+void
 ngx_rtmp_eval_session_str(void *ctx, ngx_rtmp_eval_t *e, ngx_str_t *ret)
 {
     *ret = *(ngx_str_t *) ((u_char *) ctx + e->offset);
