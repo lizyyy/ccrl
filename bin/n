@@ -390,6 +390,7 @@ Commands:
   n ls                           Output downloaded versions
   n ls-remote [version]          Output matching versions available for download
   n uninstall                    Remove the installed Node.js
+  n uninstall --yes              Remove the installed Node.js without confirmation
   n download <version>           Download Node.js <version> into cache
 
 Options:
@@ -405,6 +406,7 @@ Options:
   --all                 ls-remote displays all matches instead of last 20
   --insecure            Turn off certificate checking for https requests (may be needed from behind a proxy server)
   --use-xz/--no-use-xz  Override automatic detection of xz support and enable/disable use of xz compressed node downloads.
+  -y, --yes             Skip confirmation prompt for uninstall
 
 Aliases:
 
@@ -1431,14 +1433,16 @@ uninstall_installed() {
   # Doing it by hand rather than scanning cache, so still works if cache deleted first.
   # This covers tarballs for at least node 4 through 10.
 
-  while true; do
-      read -r -p "Do you wish to delete node and npm from ${N_PREFIX}? " yn
-      case $yn in
-          [Yy]* ) break ;;
-          [Nn]* ) exit ;;
-          * ) echo "Please answer yes or no.";;
-      esac
-  done
+  if [[ "${N_UNINSTALL_YES}" != "true" ]]; then
+    while true; do
+        read -r -p "Do you wish to delete node and npm from ${N_PREFIX}? " yn
+        case $yn in
+            [Yy]* ) break ;;
+            [Nn]* ) exit ;;
+            * ) echo "Please answer yes or no.";;
+        esac
+    done
+  fi
 
   echo ""
   echo "Uninstalling node and npm"
@@ -1702,6 +1706,7 @@ while [[ $# -ne 0 ]]; do
     --no-preserve) N_PRESERVE_NPM="" N_PRESERVE_COREPACK="" ;;
     --use-xz) N_USE_XZ="true" ;;
     --no-use-xz) N_USE_XZ="false" ;;
+    -y|--yes) N_UNINSTALL_YES="true" ;;
     --latest) display_remote_versions latest; exit ;;
     --stable) display_remote_versions lts; exit ;; # [sic] old terminology
     --lts) display_remote_versions lts; exit ;;

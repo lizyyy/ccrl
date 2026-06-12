@@ -176,6 +176,11 @@ wish to use node and npm, or are switching to a different way of managing them.
 
     n uninstall
 
+For scripted or non-interactive use (e.g. package manager scripts, container cleanup),
+add `--yes` to skip the confirmation prompt:
+
+    n uninstall --yes
+
 ## Using Downloaded Node.js Versions Without Reinstalling
 
 There are three commands for working directly with your downloaded versions of Node.js, without reinstalling.

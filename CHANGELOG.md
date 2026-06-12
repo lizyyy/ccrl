@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] (date goes here)
 
+### Added
+
+- `--yes`/`-y` flag for `n uninstall` to skip the confirmation prompt, useful in scripts and container cleanup
+
 ## [10.2.0] (2025-05-21)
 
 ### Added
