@@ -424,6 +424,40 @@ describe('npm', async () => {
     await assert.doesNotReject(npmClient.init());
   });
 
+  test('should use custom timeout value in pre-check error messages', async t => {
+    const options = { npm: { timeout: 42 } };
+    const npmClient = await factory(npm, { options });
+    t.mock.method(npmClient.shell, 'exec', command => {
+      if (command === 'npm ping') return Promise.reject();
+      return Promise.resolve();
+    });
+    await assert.rejects(npmClient.init(), { message: /timed out after 42000ms/ });
+  });
+
+  test('should time out when registry checks are slow', async t => {
+    const options = { npm: { timeout: 0.01 } };
+    const npmClient = await factory(npm, { options });
+    t.mock.method(npmClient.shell, 'exec', () => new Promise(() => {}));
+    await assert.rejects(npmClient.init(), { message: /Timed out after 10ms/ });
+  });
+
+  test('should include isCollaborator in the pre-check timeout', async t => {
+    const options = { npm: { timeout: 0.05 } };
+    const npmClient = await factory(npm, { options });
+    t.mock.method(npmClient.shell, 'exec', command => {
+      if (command === 'npm whoami') return Promise.resolve('john');
+      if (command === 'npm --version') return new Promise(() => {});
+      return Promise.resolve();
+    });
+    await assert.rejects(npmClient.init(), { message: /Timed out after 50ms/ });
+  });
+
+  test('should throw Unable to reach npm registry when all pre-checks fail', async t => {
+    const npmClient = await factory(npm);
+    t.mock.method(npmClient.shell, 'exec', () => Promise.reject());
+    await assert.rejects(npmClient.init(), { message: /^Unable to reach npm registry/ });
+  });
+
   test('should publish to a different/scoped registry', async t => {
     const tmp = mkTmpDir();
     process.chdir(tmp);

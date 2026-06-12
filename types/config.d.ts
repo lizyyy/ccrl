@@ -100,7 +100,12 @@ export interface Config {
     /** @default false */
     skipChecks?: boolean;
 
-    /** @default 10 */
+    /**
+     * Timeout in seconds for all npm pre-publish checks (registry ping, authentication,
+     * collaborator access, and version lookup). Increase for slow or private registries.
+     * @default 10
+     * @minimum 1
+     */
     timeout?: number;
   } | false;
 
