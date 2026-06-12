@@ -2,6 +2,7 @@ import os
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from httpx import AsyncClient as AsyncHttpxClient
 from httpx import AsyncHTTPTransport, Limits, Timeout
@@ -282,3 +283,72 @@ async def test_httpx_client_base_url_isolation() -> None:
     assert str(postgrest.base_url).rstrip("/").endswith("/rest/v1"), (
         "PostgREST base_url was mutated after accessing functions"
     )
+
+
+async def test_httpx_client_storage_auth_headers() -> None:
+    """When a custom httpx_client is provided, storage._headers must carry
+    apiKey and Authorization, actual requests must include them, and the
+    shared httpx client must not be polluted."""
+    url = os.environ["SUPABASE_TEST_URL"]
+    key = os.environ["SUPABASE_TEST_KEY"]
+
+    captured_requests: list = []
+
+    def handler(request):
+        captured_requests.append(request)
+        return httpx.Response(200, json=[])
+
+    async with AsyncHttpxClient(
+        transport=httpx.MockTransport(handler)
+    ) as http_client:
+        options = AsyncClientOptions(httpx_client=http_client)
+        client = await create_async_client(url, key, options)
+
+        assert client.storage._headers["apiKey"] == key
+        assert client.storage._headers["Authorization"] == f"Bearer {key}"
+
+        assert "apiKey" not in http_client.headers
+        assert "Authorization" not in http_client.headers
+
+        captured_requests.clear()
+        await client.storage.list_buckets()
+        assert captured_requests[0].headers["apiKey"] == key
+        assert captured_requests[0].headers["Authorization"] == f"Bearer {key}"
+
+
+async def test_httpx_client_storage_auth_headers_after_auth_event() -> None:
+    """After a SIGNED_IN event with a custom httpx_client, the recreated
+    storage's _headers must carry the updated Authorization and actual
+    requests must include the new token without polluting the shared client."""
+    url = os.environ["SUPABASE_TEST_URL"]
+    key = os.environ["SUPABASE_TEST_KEY"]
+
+    captured_requests: list = []
+
+    def handler(request):
+        captured_requests.append(request)
+        return httpx.Response(200, json=[])
+
+    async with AsyncHttpxClient(
+        transport=httpx.MockTransport(handler)
+    ) as http_client:
+        options = AsyncClientOptions(httpx_client=http_client)
+        client = await create_async_client(url, key, options)
+
+        mock_session = MagicMock(access_token="new-jwt-token")
+        realtime_mock = AsyncMock()
+        client.realtime = realtime_mock
+        client._listen_to_auth_events("SIGNED_IN", mock_session)
+
+        updated_auth = "Bearer new-jwt-token"
+
+        assert client.storage._headers["apiKey"] == key
+        assert client.storage._headers["Authorization"] == updated_auth
+
+        assert "apiKey" not in http_client.headers
+        assert "Authorization" not in http_client.headers
+
+        captured_requests.clear()
+        await client.storage.list_buckets()
+        assert captured_requests[0].headers["apiKey"] == key
+        assert captured_requests[0].headers["Authorization"] == updated_auth
