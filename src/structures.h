@@ -717,6 +717,7 @@ struct extparam {
 	time_t logtime, time;
 	unsigned logdumpsrv, logdumpcli;
 	char delimchar;
+	int hostnamecasesensitive;
 };
 
 struct property {

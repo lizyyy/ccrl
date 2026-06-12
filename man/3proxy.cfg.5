@@ -403,6 +403,18 @@ authentication strings (e.g. for FTP, POP3 proxies). Default is \'@\'. For examp
 to use \'#\' instead: delimchar #. This allows usernames to contain the \'@\' character.
 
 .br
+.BR hostnamematch
+\fIcaseinsensitive|casesensitive\fR
+.br
+ Controls how target host names in access control lists are matched against the
+requested host name. The default is \fBcaseinsensitive\fR: host names are matched
+without regard to case (the historical behavior). With \fBcasesensitive\fR the
+requested host name is compared without case folding, so case differences are
+significant (useful, for example, to distinguish case-sensitive gateway
+identifiers). This applies to all host name matching in ACLs, including wildmask
+patterns such as *badsite.com or *badcontent*. IP-based matching is unaffected.
+
+.br
 .BR archiver
 \fI<ext>\fR \fI<commandline>\fR
 .br
@@ -668,6 +680,9 @@ Since 0.6, the targetlist may also contain host names,
 instead of addresses. It\'s possible to use a wildmask in
 the beginning and at the end of the hostname, e.g. *badsite.com or *badcontent*.
 The hostname is only checked if a hostname is present in the request.
+Host names are matched case-insensitively by default; use the
+.BR hostnamematch
+command to enable case-sensitive matching.
 Targetportlist may contain ports (X) or port ranges lists (X-Y). For any field *
 sign means ANY. If access list is empty it\'s assumed to be
 .br

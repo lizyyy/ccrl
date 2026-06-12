@@ -27,6 +27,36 @@ int IPInentry(struct sockaddr *sa, struct iplist *ipentry){
 
 }
 
+static int hostnamematch(const char *hostname, const char *pattern, int matchtype, int casesensitive){
+	size_t lname, lhost;
+
+	switch(matchtype){
+		case 0: /* *pattern* substring match */
+			if(casesensitive) return strstr(hostname, pattern) ? 1 : 0;
+#ifndef _WIN32
+			return strcasestr(hostname, pattern) ? 1 : 0;
+#else
+			return strstr(hostname, pattern) ? 1 : 0;
+#endif
+
+		case 1: /* pattern* prefix match */
+			lname = strlen(pattern);
+			return (casesensitive ? strncmp(hostname, pattern, lname)
+						: strncasecmp(hostname, pattern, lname)) ? 0 : 1;
+
+		case 2: /* *pattern suffix match */
+			lname = strlen(pattern);
+			lhost = strlen(hostname);
+			if(lhost <= lname) return 0;
+			return (casesensitive ? strncmp(hostname + (lhost - lname), pattern, lname)
+						: strncasecmp(hostname + (lhost - lname), pattern, lname)) ? 0 : 1;
+
+		default: /* exact match */
+			return (casesensitive ? strcmp(hostname, pattern)
+						: strcasecmp(hostname, pattern)) ? 0 : 1;
+	}
+}
+
 int ACLmatches(struct ace* acentry, struct clientparam * param){
 	struct userlist * userentry;
 	struct iplist *ipentry;
@@ -53,41 +83,15 @@ int ACLmatches(struct ace* acentry, struct clientparam * param){
 	 if(!ipentry) {
 		 if(acentry->dstnames && param->hostname){
 			for(i=0; param->hostname[i]; i++){
-				param->hostname[i] = tolower(param->hostname[i]);
+				if(!conf.hostnamecasesensitive) param->hostname[i] = tolower(param->hostname[i]);
 			}
 			while(i > 5 && param->hostname[i-1] == '.') param->hostname[i-1] = 0;
 			for(hstentry = acentry->dstnames; hstentry; hstentry = hstentry->next){
-				int lname, lhost;
-				switch(hstentry->matchtype){
-					case 0:
-#ifndef _WIN32
-					if(strcasestr((char *)param->hostname, (char *)hstentry->name)) match = 1;
-#else
-					if(strstr((char *)param->hostname, (char *)hstentry->name)) match = 1;
-#endif
+				if(hostnamematch((char *)param->hostname, (char *)hstentry->name,
+						hstentry->matchtype, conf.hostnamecasesensitive)){
+					match = 1;
 					break;
-
-					case 1:
-					if(!strncasecmp((char *)param->hostname, (char *)hstentry->name, strlen((char *)hstentry->name)))
-						match = 1;
-					break;
-
-					case 2:
-					lname = strlen((char *)hstentry->name);
-					lhost = strlen((char *)param->hostname);
-					if(lhost > lname){
-						if(!strncasecmp((char *)param->hostname + (lhost - lname),
-							(char *)hstentry->name,
-							lname))
-								match = 1;
-					}
-					break;
-
-					default:
-					if(!strcasecmp((char *)param->hostname, (char *)hstentry->name)) match = 1;
-					break;
-        			}
-				if(match) break;
+				}
 			}
 		 }
 	 }

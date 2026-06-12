@@ -1399,6 +1399,16 @@ static int h_delimchar(int argc, unsigned char **argv){
 	return 0;
 }
 
+static int h_hostnamematch(int argc, unsigned char **argv){
+	if(!strcmp((char *)argv[1], "casesensitive")) conf.hostnamecasesensitive = 1;
+	else if(!strcmp((char *)argv[1], "caseinsensitive")) conf.hostnamecasesensitive = 0;
+	else {
+		fprintf(stderr, "Unknown hostnamematch mode \"%s\" (use caseinsensitive|casesensitive), line %d\n", (char *)argv[1], linenum);
+		return 1;
+	}
+	return 0;
+}
+
 
 #ifndef NORADIUS
 static int h_radius(int argc, unsigned char **argv){
@@ -1676,8 +1686,9 @@ struct commands commandhandlers[]={
 	{commandhandlers+65, "backlog", h_backlog, 2, 2},
 	{commandhandlers+66, "tlspr", h_proxy, 1, 0},
 	{commandhandlers+67, "maxseg", h_maxseg, 2, 2},
+	{commandhandlers+68, "hostnamematch", h_hostnamematch, 2, 2},
 #ifndef NORADIUS
-	{commandhandlers+68, "radius", h_radius, 3, 0},
+	{commandhandlers+69, "radius", h_radius, 3, 0},
 #endif
 	{specificcommands, 	 "", h_noop, 1, 0}
 };
@@ -1915,6 +1926,7 @@ void freeconf(struct extparam *confp){
  *SAFAMILY(&confp->extsa) = AF_INET;
  confp->maxchild = 100;
  confp->backlog = 0;
+ confp->hostnamecasesensitive = 0;
  resolvfunc = NULL;
  numservers = 0;
  acl = confp->acl;
