@@ -1064,6 +1064,232 @@ int dns_cache_print(const char *file)
 	return _dns_cache_file_read(file, _dns_cache_print);
 }
 
+static const char *_dns_cache_qtype_name(int qtype)
+{
+	switch (qtype) {
+	case DNS_T_A:
+		return "A";
+	case DNS_T_NS:
+		return "NS";
+	case DNS_T_CNAME:
+		return "CNAME";
+	case DNS_T_SOA:
+		return "SOA";
+	case DNS_T_PTR:
+		return "PTR";
+	case DNS_T_MX:
+		return "MX";
+	case DNS_T_TXT:
+		return "TXT";
+	case DNS_T_AAAA:
+		return "AAAA";
+	case DNS_T_SRV:
+		return "SRV";
+	case DNS_T_SVCB:
+		return "SVCB";
+	case DNS_T_HTTPS:
+		return "HTTPS";
+	default:
+		return NULL;
+	}
+}
+
+static const char *_dns_cache_rcode_name(int rcode)
+{
+	switch (rcode) {
+	case DNS_RC_NOERROR:
+		return "NOERROR";
+	case DNS_RC_SERVFAIL:
+		return "SERVFAIL";
+	case DNS_RC_NXDOMAIN:
+		return "NXDOMAIN";
+	case DNS_RC_REFUSED:
+		return "REFUSED";
+	default:
+		return NULL;
+	}
+}
+
+static int _dns_cache_json_escape(char *out, size_t out_size, const char *in)
+{
+	size_t j = 0;
+	size_t i = 0;
+
+	if (in == NULL) {
+		if (out_size > 0) {
+			out[0] = '\0';
+		}
+		return 0;
+	}
+
+	for (i = 0; in[i] != '\0' && j + 1 < out_size; i++) {
+		switch (in[i]) {
+		case '"':
+			if (j + 2 >= out_size) {
+				goto out;
+			}
+			out[j++] = '\\';
+			out[j++] = '"';
+			break;
+		case '\\':
+			if (j + 2 >= out_size) {
+				goto out;
+			}
+			out[j++] = '\\';
+			out[j++] = '\\';
+			break;
+		case '\n':
+			if (j + 2 >= out_size) {
+				goto out;
+			}
+			out[j++] = '\\';
+			out[j++] = 'n';
+			break;
+		case '\r':
+			if (j + 2 >= out_size) {
+				goto out;
+			}
+			out[j++] = '\\';
+			out[j++] = 'r';
+			break;
+		case '\t':
+			if (j + 2 >= out_size) {
+				goto out;
+			}
+			out[j++] = '\\';
+			out[j++] = 't';
+			break;
+		default:
+			out[j++] = in[i];
+			break;
+		}
+	}
+
+out:
+	out[j] = '\0';
+	return (int)j;
+}
+
+static int _dns_cache_print_json(struct dns_cache_record *cache_record, struct dns_cache_data *cache_data)
+{
+	char result_json[2048] = "[]";
+	struct dns_cache_info *info = &cache_record->info;
+	char domain_escaped[DNS_MAX_CNAME_LEN * 2];
+	char group_escaped[DNS_CACHE_GROUP_NAME_LEN * 2];
+	char qtype_name_buf[16];
+	char rcode_name_buf[16];
+	const char *qtype_name = NULL;
+	const char *rcode_name = NULL;
+	int expired = 0;
+	time_t now = time(NULL);
+
+	_dns_cache_json_escape(domain_escaped, sizeof(domain_escaped), info->domain);
+	_dns_cache_json_escape(group_escaped, sizeof(group_escaped), info->dns_group_name);
+
+	qtype_name = _dns_cache_qtype_name(info->qtype);
+	if (qtype_name == NULL) {
+		snprintf(qtype_name_buf, sizeof(qtype_name_buf), "TYPE%d", info->qtype);
+		qtype_name = qtype_name_buf;
+	}
+
+	rcode_name = _dns_cache_rcode_name(info->rcode);
+	if (rcode_name == NULL) {
+		snprintf(rcode_name_buf, sizeof(rcode_name_buf), "RCODE%d", info->rcode);
+		rcode_name = rcode_name_buf;
+	}
+
+	if (info->replace_time > 0 && info->ttl > 0) {
+		expired = (now - info->replace_time) > info->ttl ? 1 : 0;
+	} else if (info->ttl <= 0) {
+		expired = 1;
+	}
+
+	/* Decode A/AAAA records into JSON array */
+	if (info->qtype == DNS_T_A || info->qtype == DNS_T_AAAA) {
+		char buff[DNS_PACKSIZE];
+		struct dns_packet *packet = (struct dns_packet *)buff;
+		struct dns_rrs *rrs = NULL;
+		int rr_count = 0;
+		long i, j;
+		int ip_num = 0;
+		int total_len = 0;
+		int len = 0;
+		int left_len = sizeof(result_json);
+		char name[DNS_MAX_CNAME_LEN] = {0};
+		int ttl = 0;
+
+		if (dns_decode(packet, DNS_PACKSIZE, cache_data->data, cache_data->head.size) == 0) {
+			total_len = snprintf(result_json, left_len, "[");
+			for (j = 1; j < DNS_RRS_OPT && packet; j++) {
+				rrs = dns_get_rrs_start(packet, j, &rr_count);
+				for (i = 0; i < rr_count && rrs && left_len > 0; i++, rrs = dns_get_rrs_next(packet, rrs)) {
+					char req_host[MAX_IP_LEN];
+					switch (rrs->type) {
+					case DNS_T_A: {
+						unsigned char ipv4_addr[4];
+						if (dns_get_A(rrs, name, DNS_MAX_CNAME_LEN, &ttl, ipv4_addr) != 0) {
+							continue;
+						}
+						snprintf(req_host, sizeof(req_host), "%d.%d.%d.%d", ipv4_addr[0], ipv4_addr[1], ipv4_addr[2],
+								 ipv4_addr[3]);
+						const char *fmt = (ip_num > 0) ? ",\"%s\"" : "\"%s\"";
+						len = snprintf(result_json + total_len, left_len, fmt, req_host);
+						ip_num++;
+					} break;
+					case DNS_T_AAAA: {
+						unsigned char ipv6_addr[16];
+						if (dns_get_AAAA(rrs, name, DNS_MAX_CNAME_LEN, &ttl, ipv6_addr) != 0) {
+							continue;
+						}
+						req_host[0] = '\0';
+						inet_ntop(AF_INET6, ipv6_addr, req_host, sizeof(req_host));
+						const char *fmt = (ip_num > 0) ? ",\"%s\"" : "\"%s\"";
+						len = snprintf(result_json + total_len, left_len, fmt, req_host);
+						ip_num++;
+					} break;
+					default:
+						continue;
+					}
+
+					if (len < 0 || len >= left_len) {
+						left_len = 0;
+						break;
+					}
+
+					left_len -= len;
+					total_len += len;
+				}
+			}
+			len = snprintf(result_json + total_len, left_len, "]");
+			if (len < 0 || len >= left_len) {
+				/* truncated, ensure termination */
+				result_json[sizeof(result_json) - 2] = ']';
+				result_json[sizeof(result_json) - 1] = '\0';
+			}
+		}
+	}
+
+	printf("{\"domain\":\"%s\",\"qtype\":%d,\"qtype_name\":\"%s\",\"group\":\"%s\","
+		   "\"rcode\":%d,\"rcode_name\":\"%s\",\"ttl\":%d,\"speed\":%.1f,"
+		   "\"hitnum\":%d,\"insert_time\":%ld,\"replace_time\":%ld,"
+		   "\"expired\":%s,\"result\":%s}\n",
+		   domain_escaped, info->qtype, qtype_name, group_escaped, info->rcode, rcode_name, info->ttl,
+		   (float)info->speed / 10, info->hitnum, (long)info->insert_time, (long)info->replace_time,
+		   expired ? "true" : "false", result_json);
+
+	return 0;
+}
+
+int dns_cache_print_json(const char *file)
+{
+	if (access(file, F_OK) != 0) {
+		tlog(TLOG_ERROR, "cache file %s not exist.", file);
+		return -1;
+	}
+
+	return _dns_cache_file_read(file, _dns_cache_print_json);
+}
+
 void dns_cache_destroy(void)
 {
 	if (is_cache_init == 0) {

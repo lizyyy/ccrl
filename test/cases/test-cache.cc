@@ -25,6 +25,7 @@
 #include <fstream>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 /* clang-format off */
 #include "smartdns/dns_cache.h"
@@ -493,4 +494,106 @@ cache-size 100
 	EXPECT_EQ(client.GetAnswer()[0].GetName(), "cname.a.com");
 	EXPECT_GE(client.GetAnswer()[0].GetTTL(), 590);
 	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.2.3.4");
+}
+
+TEST_F(Cache, print_json)
+{
+	smartdns::MockServer server_upstream;
+	auto cache_file = "/tmp/smartdns_cache." + smartdns::GenerateRandomString(10);
+	auto output_file = "/tmp/smartdns_cache_json." + smartdns::GenerateRandomString(10);
+	std::string conf = R"""(
+bind [::]:60053@lo
+server 127.0.0.1:62053
+cache-persist yes
+dualstack-ip-selection no
+)""";
+
+	conf += "cache-file " + cache_file;
+	Defer
+	{
+		unlink(cache_file.c_str());
+		unlink(output_file.c_str());
+	};
+
+	server_upstream.Start("udp://0.0.0.0:62053", [](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype == DNS_T_A) {
+			smartdns::MockServer::AddIP(request, request->domain.c_str(), "1.2.3.4");
+			return smartdns::SERVER_REQUEST_OK;
+		}
+		return smartdns::SERVER_REQUEST_SOA;
+	});
+	{
+		smartdns::Server server;
+		server.Start(conf);
+		smartdns::Client client;
+
+		ASSERT_TRUE(client.Query("a.com", 60053));
+		std::cout << client.GetResult() << std::endl;
+		ASSERT_EQ(client.GetAnswerNum(), 1);
+		EXPECT_EQ(client.GetStatus(), "NOERROR");
+		EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.2.3.4");
+		server.Stop();
+		usleep(200 * 1000);
+	}
+
+	ASSERT_EQ(access(cache_file.c_str(), F_OK), 0);
+
+	/* Redirect stdout to output_file, call dns_cache_print_json, restore stdout */
+	fflush(stdout);
+	int saved_stdout = dup(STDOUT_FILENO);
+	ASSERT_NE(saved_stdout, -1);
+	int out_fd = open(output_file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	ASSERT_NE(out_fd, -1);
+	dup2(out_fd, STDOUT_FILENO);
+	close(out_fd);
+
+	int ret = dns_cache_print_json(cache_file.c_str());
+
+	fflush(stdout);
+	dup2(saved_stdout, STDOUT_FILENO);
+	close(saved_stdout);
+
+	EXPECT_EQ(ret, 0);
+
+	/* Read the JSON lines output and validate */
+	std::ifstream ifs(output_file);
+	ASSERT_TRUE(ifs.is_open());
+
+	std::string line;
+	int line_count = 0;
+	while (std::getline(ifs, line)) {
+		if (line.empty()) {
+			continue;
+		}
+		line_count++;
+
+		/* Each line must start with { and end with } */
+		EXPECT_EQ(line.front(), '{') << "Line does not start with '{': " << line;
+		EXPECT_EQ(line.back(), '}') << "Line does not end with '}': " << line;
+
+		/* Check required JSON keys exist */
+		EXPECT_NE(line.find("\"domain\""), std::string::npos) << "Missing 'domain' key: " << line;
+		EXPECT_NE(line.find("\"qtype\""), std::string::npos) << "Missing 'qtype' key: " << line;
+		EXPECT_NE(line.find("\"qtype_name\""), std::string::npos) << "Missing 'qtype_name' key: " << line;
+		EXPECT_NE(line.find("\"group\""), std::string::npos) << "Missing 'group' key: " << line;
+		EXPECT_NE(line.find("\"rcode\""), std::string::npos) << "Missing 'rcode' key: " << line;
+		EXPECT_NE(line.find("\"rcode_name\""), std::string::npos) << "Missing 'rcode_name' key: " << line;
+		EXPECT_NE(line.find("\"ttl\""), std::string::npos) << "Missing 'ttl' key: " << line;
+		EXPECT_NE(line.find("\"expired\""), std::string::npos) << "Missing 'expired' key: " << line;
+		EXPECT_NE(line.find("\"result\""), std::string::npos) << "Missing 'result' key: " << line;
+		EXPECT_NE(line.find("\"speed\""), std::string::npos) << "Missing 'speed' key: " << line;
+		EXPECT_NE(line.find("\"hitnum\""), std::string::npos) << "Missing 'hitnum' key: " << line;
+		EXPECT_NE(line.find("\"insert_time\""), std::string::npos) << "Missing 'insert_time' key: " << line;
+		EXPECT_NE(line.find("\"replace_time\""), std::string::npos) << "Missing 'replace_time' key: " << line;
+
+		/* Check domain value */
+		EXPECT_NE(line.find("\"a.com\""), std::string::npos) << "Domain 'a.com' not found: " << line;
+
+		/* Check result contains IP */
+		EXPECT_NE(line.find("\"1.2.3.4\""), std::string::npos) << "IP '1.2.3.4' not found: " << line;
+
+		std::cout << "JSON line: " << line << std::endl;
+	}
+
+	EXPECT_GE(line_count, 1) << "Expected at least one JSON line in output";
 }

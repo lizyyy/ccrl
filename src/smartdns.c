@@ -82,6 +82,7 @@ static void _help(void)
 		"  -N [file]     dump dns packet to file.\n"
 #endif
 		"  --cache-print [file]  print cache.\n"
+		"  --cache-print-json [file]  print cache in JSON lines format.\n"
 		"  --is-quic-supported   is quic http3 supported.\n"
 		""
 
@@ -1101,6 +1102,7 @@ int smartdns_main(int argc, char *argv[])
 
 	static struct option long_options[] = {{"cache-print", required_argument, NULL, 256},
 										   {"is-quic-supported", no_argument, NULL, 257},
+										   {"cache-print-json", required_argument, NULL, 258},
 										   {"help", no_argument, NULL, 'h'},
 										   {NULL, 0, NULL, 0}};
 
@@ -1170,6 +1172,10 @@ int smartdns_main(int argc, char *argv[])
 				return 0;
 			}
 			return 0;
+			break;
+		case 258:
+			tlog_set_early_printf(1, 1, 1);
+			return dns_cache_print_json(optarg);
 			break;
 		default:
 			fprintf(stderr, "unknown option, please run %s -h for help.\n", argv[0]);
