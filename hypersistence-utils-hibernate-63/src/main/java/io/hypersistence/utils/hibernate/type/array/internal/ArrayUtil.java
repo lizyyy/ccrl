@@ -135,31 +135,39 @@ public class ArrayUtil {
         if (boolean[].class.equals(arrayClass)) {
             boolean[] array = new boolean[originalArray.length];
             for (int i = 0; i < originalArray.length; i++) {
-                array[i] = originalArray[i] != null ? (Boolean) originalArray[i] : Boolean.FALSE;
+                if (originalArray[i] != null) {
+                    if (originalArray[i] instanceof Boolean) {
+                        array[i] = (Boolean) originalArray[i];
+                    } else if (originalArray[i] instanceof Number) {
+                        array[i] = ((Number) originalArray[i]).intValue() != 0;
+                    } else {
+                        array[i] = Boolean.parseBoolean(originalArray[i].toString());
+                    }
+                }
             }
             return (T) array;
         } else if (byte[].class.equals(arrayClass)) {
             byte[] array = new byte[originalArray.length];
             for (int i = 0; i < originalArray.length; i++) {
-                array[i] = originalArray[i] != null ? (Byte) originalArray[i] : 0;
+                array[i] = originalArray[i] != null ? ((Number) originalArray[i]).byteValue() : 0;
             }
             return (T) array;
         } else if (short[].class.equals(arrayClass)) {
             short[] array = new short[originalArray.length];
             for (int i = 0; i < originalArray.length; i++) {
-                array[i] = originalArray[i] != null ? (Short) originalArray[i] : 0;
+                array[i] = originalArray[i] != null ? ((Number) originalArray[i]).shortValue() : 0;
             }
             return (T) array;
         } else if (int[].class.equals(arrayClass)) {
             int[] array = new int[originalArray.length];
             for (int i = 0; i < originalArray.length; i++) {
-                array[i] = originalArray[i] != null ? (Integer) originalArray[i] : 0;
+                array[i] = originalArray[i] != null ? ((Number) originalArray[i]).intValue() : 0;
             }
             return (T) array;
         } else if (long[].class.equals(arrayClass)) {
             long[] array = new long[originalArray.length];
             for (int i = 0; i < originalArray.length; i++) {
-                array[i] = originalArray[i] != null ? (Long) originalArray[i] : 0L;
+                array[i] = originalArray[i] != null ? ((Number) originalArray[i]).longValue() : 0L;
             }
             return (T) array;
         } else if (float[].class.equals(arrayClass)) {
@@ -171,13 +179,22 @@ public class ArrayUtil {
         } else if (double[].class.equals(arrayClass)) {
             double[] array = new double[originalArray.length];
             for (int i = 0; i < originalArray.length; i++) {
-                array[i] = originalArray[i] != null ? (Double) originalArray[i] : 0d;
+                array[i] = originalArray[i] != null ? ((Number) originalArray[i]).doubleValue() : 0d;
             }
             return (T) array;
         } else if (char[].class.equals(arrayClass)) {
             char[] array = new char[originalArray.length];
             for (int i = 0; i < originalArray.length; i++) {
-                array[i] = originalArray[i] != null ? (Character) originalArray[i] : 0;
+                if (originalArray[i] != null) {
+                    if (originalArray[i] instanceof Character) {
+                        array[i] = (Character) originalArray[i];
+                    } else if (originalArray[i] instanceof Number) {
+                        array[i] = (char) ((Number) originalArray[i]).intValue();
+                    } else {
+                        String s = originalArray[i].toString();
+                        array[i] = s.isEmpty() ? 0 : s.charAt(0);
+                    }
+                }
             }
             return (T) array;
         } else if (Enum[].class.isAssignableFrom(arrayClass)) {
