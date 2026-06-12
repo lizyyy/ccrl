@@ -9,6 +9,35 @@
 #include "proxy.h"
 #ifdef __linux__
 #include <sched.h>
+
+#define NETNS_RUN_DIR "/var/run/netns/"
+#define NETNS_RUN_DIR_LEN 15
+
+#ifndef NETNS_MAX_NAME_LEN
+#define NETNS_MAX_NAME_LEN 255
+#endif
+
+static char *resolve_netns_path(const char *name) {
+	/* Absolute path: use as-is (backward compatible) */
+	if(name[0] == '/') return strdup(name);
+
+	/* Validate bare name: non-empty, no '/', no '..', bounded length */
+	if(name[0] == '\0') return NULL;
+	if(strchr(name, '/')) return NULL;
+	if(strstr(name, "..")) return NULL;
+	{
+		size_t len = strlen(name);
+		size_t pathlen;
+		char *path;
+		if(len > NETNS_MAX_NAME_LEN) return NULL;
+		pathlen = NETNS_RUN_DIR_LEN + len + 1;
+		path = malloc(pathlen);
+		if(!path) return NULL;
+		memcpy(path, NETNS_RUN_DIR, NETNS_RUN_DIR_LEN);
+		memcpy(path + NETNS_RUN_DIR_LEN, name, len + 1);
+		return path;
+	}
+}
 #endif
 
 #define param ((struct clientparam *) p)
@@ -458,8 +487,24 @@ int MODULEMAINFUNC (int argc, char** argv){
 			break;
 		 case 'n':
 #ifdef __linux__
-			if(argv[i][2] == 'i') { if(srv.inetns) free(srv.inetns); srv.inetns = strdup(argv[i] + 3); }
-			else if(argv[i][2] == 'e') { if(srv.onetns) free(srv.onetns); srv.onetns = strdup(argv[i] + 3); }
+			if(argv[i][2] == 'i') {
+				if(srv.inetns) free(srv.inetns);
+				srv.inetns = resolve_netns_path(argv[i] + 3);
+				if(!srv.inetns) {
+					dolog(&defparam, (unsigned char *)"invalid inetns name");
+					freesrvstrings(&srv, cbc_string, cbl_string);
+					return -13;
+				}
+			}
+			else if(argv[i][2] == 'e') {
+				if(srv.onetns) free(srv.onetns);
+				srv.onetns = resolve_netns_path(argv[i] + 3);
+				if(!srv.onetns) {
+					dolog(&defparam, (unsigned char *)"invalid onetns name");
+					freesrvstrings(&srv, cbc_string, cbl_string);
+					return -14;
+				}
+			}
 #endif
 			break;
 		 case 'p':
