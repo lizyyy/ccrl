@@ -46,7 +46,8 @@ check_PROGRAMS = \
     uri_encode_fails_to_handle_high_bytes_regression_suite \
     uri_get_port_overflow_regression_suite \
     string_replace_infinite_loop_regression_suite \
-    web_socket_frame_parse_regression_suite
+    web_socket_frame_parse_regression_suite \
+    service_suppress_parameterised_route_regression_suite
 
 if BUILD_IPC
 check_PROGRAMS += ipc_connection_timeout_error_handler_regression_suite
@@ -92,6 +93,7 @@ uri_get_parameter_fails_to_handle_empty_values_regression_suite_SOURCES = uri_ge
 uri_encode_fails_to_handle_high_bytes_regression_suite_SOURCES         = uri_encode_fails_to_handle_high_bytes_regression_suite.cpp
 uri_get_port_overflow_regression_suite_SOURCES                         = uri_get_port_overflow_regression_suite.cpp
 string_replace_infinite_loop_regression_suite_SOURCES                  = string_replace_infinite_loop_regression_suite.cpp
+service_suppress_parameterised_route_regression_suite_SOURCES          = service_suppress_parameterised_route_regression_suite.cpp
 
 # This suite exercises restbed::detail::WebSocketManagerImpl, whose symbols are
 # compiled with hidden visibility and therefore absent from the shared library's
