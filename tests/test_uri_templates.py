@@ -461,6 +461,28 @@ def test_single_trailing_slash(client):
     assert resource4.id is None
 
 
+@pytest.mark.parametrize('strip', [True, False])
+def test_path_converter_trailing_slash_strip_invariant(client, resource, strip):
+    """A trailing slash must not change a ``path`` capture, end-to-end.
+
+    Whether or not :attr:`~falcon.RequestOptions.strip_url_path_trailing_slash`
+    is enabled, requesting ``/prefix/a/b`` and ``/prefix/a/b/`` must both route
+    to the same resource and capture the same value (``'a/b'``, with no spurious
+    trailing slash).
+    """
+    client.app.req_options.strip_url_path_trailing_slash = strip
+    client.app.add_route('/prefix/{rest:path}', resource)
+
+    result = client.simulate_get('/prefix/a/b')
+    assert result.status_code == 200
+    assert resource.called
+    assert resource.captured_kwargs['rest'] == 'a/b'
+
+    result = client.simulate_get('/prefix/a/b/')
+    assert result.status_code == 200
+    assert resource.captured_kwargs['rest'] == 'a/b'
+
+
 def test_multiple(client):
     resource = NameResource()
     client.app.add_route('/messages/{id}/names/{name}', resource)

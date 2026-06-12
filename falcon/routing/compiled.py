@@ -1168,7 +1168,14 @@ class _CxSetFragmentFromRemainingPaths(_CxChild):
         self._segment_idx = segment_idx
 
     def src(self, indentation: int) -> str:
-        return '{0}fragment = path[{1}:]'.format(
+        # NOTE: A trailing slash in the request path produces a trailing empty
+        # segment after splitting on '/'. Exclude it from the captured path
+        # value so the result does not depend on whether
+        # strip_url_path_trailing_slash is enabled (e.g. so that both
+        # '/prefix/x' and '/prefix/x/' capture 'x'). This branch only runs
+        # when path_len > segment_idx, so path is non-empty and path[-1] is
+        # always safe to index.
+        return "{0}fragment = path[{1}:-1] if path[-1] == '' else path[{1}:]".format(
             _TAB_STR * indentation,
             self._segment_idx,
         )

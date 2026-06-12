@@ -904,7 +904,7 @@ def capture_path_router():
         ('/foo/bar/bar', {'foo': 'bar'}, 3),
         (
             '/foo/bar/bar-1/2/3/4/5/5/6/7/8/98/9/0/-/9/',
-            {'foo': 'bar-1/2/3/4/5/5/6/7/8/98/9/0/-/9/'},
+            {'foo': 'bar-1/2/3/4/5/5/6/7/8/98/9/0/-/9'},
             3,
         ),
         ('/x/1/2/3', {'v1': 1, 'v2': '2', 'other': '3'}, 5),
@@ -935,3 +935,56 @@ def test_capture_path_no_match():
     router.add_route('/foo/bar/{foo:path}', ResourceWithId(3))
 
     assert router.find('/foo') is None
+
+
+@pytest.mark.parametrize(
+    'template, path_no_slash, path_slash, expected',
+    (
+        ('/prefix/{rest:path}', '/prefix/a/b', '/prefix/a/b/', 'a/b'),
+        ('/prefix/{rest:path}', '/prefix/x', '/prefix/x/', 'x'),
+        ('/{rest:path}', '/x/y', '/x/y/', 'x/y'),
+        ('/foo/bar/{rest:path}', '/foo/bar/baz', '/foo/bar/baz/', 'baz'),
+    ),
+)
+def test_capture_path_trailing_slash_invariant(
+    template, path_no_slash, path_slash, expected
+):
+    """A trailing slash must not leak into a ``path`` converter capture.
+
+    The compiled router must produce the same captured value whether or not the
+    request path has a trailing slash, so that the result does not depend on the
+    :attr:`~falcon.RequestOptions.strip_url_path_trailing_slash` request option
+    (which strips the slash before routing).
+    """
+    router = DefaultRouter()
+    router.add_route(template, ResourceWithId(1))
+
+    field = template[template.index('{') + 1 : template.index(':')]
+
+    resource_a, __, params_a, __ = router.find(path_no_slash)
+    resource_b, __, params_b, __ = router.find(path_slash)
+
+    assert resource_a.resource_id == 1
+    assert resource_b.resource_id == 1
+    assert params_a[field] == expected
+    assert params_b[field] == expected
+    # The trailing slash must not change the captured value at all.
+    assert params_a == params_b
+
+
+def test_capture_path_prefix_root_slash():
+    """The documented "prefix root" behavior is preserved (strip disabled).
+
+    For ``'/foo/bar/{mp:path}'``, the path ``'/foo/bar/'`` matches with
+    ``mp=''`` while ``'/foo/bar'`` does not match at all. See the
+    :class:`~falcon.routing.converters.PathConverter` docstring and
+    :ref:`trailing_slash_in_path`.
+    """
+    router = DefaultRouter()
+    router.add_route('/foo/bar/{mp:path}', ResourceWithId(1))
+
+    assert router.find('/foo/bar') is None
+
+    resource, __, params, __ = router.find('/foo/bar/')
+    assert resource.resource_id == 1
+    assert params == {'mp': ''}
