@@ -87,6 +87,71 @@ class OpTest(TestBase):
         )
         context.assert_("ALTER TABLE t1 ADD c1 INTEGER NOT NULL DEFAULT '12'")
 
+    def test_add_column_fk_inline_references(self):
+        context = op_fixture("mssql")
+        op.add_column(
+            "t1",
+            Column("c1", Integer, ForeignKey("c2.id"), nullable=False),
+            inline_references=True,
+        )
+        context.assert_(
+            "ALTER TABLE t1 ADD c1 INTEGER NOT NULL REFERENCES c2 (id)"
+        )
+
+    def test_add_column_fk_no_inline_references(self):
+        context = op_fixture("mssql")
+        op.add_column(
+            "t1",
+            Column("c1", Integer, ForeignKey("c2.id"), nullable=False),
+        )
+        context.assert_(
+            "ALTER TABLE t1 ADD c1 INTEGER NOT NULL",
+            "ALTER TABLE t1 ADD FOREIGN KEY(c1) REFERENCES c2 (id)",
+        )
+
+    def test_add_column_fk_self_referential_inline_references(self):
+        context = op_fixture("mssql")
+        op.add_column(
+            "t1",
+            Column("c1", Integer, ForeignKey("t1.c2"), nullable=False),
+            inline_references=True,
+        )
+        context.assert_(
+            "ALTER TABLE t1 ADD c1 INTEGER NOT NULL REFERENCES t1 (c2)"
+        )
+
+    def test_add_column_fk_schema_inline_references(self):
+        context = op_fixture("mssql")
+        op.add_column(
+            "t1",
+            Column("c1", Integer, ForeignKey("remote.t2.c2"), nullable=False),
+            inline_references=True,
+        )
+        context.assert_(
+            "ALTER TABLE t1 ADD c1 INTEGER NOT NULL "
+            "REFERENCES remote.t2 (c2)"
+        )
+
+    def test_add_column_inline_primary_key(self):
+        context = op_fixture("mssql")
+        op.add_column(
+            "t1",
+            Column("c1", Integer, primary_key=True),
+            inline_primary_key=True,
+        )
+        context.assert_(
+            "ALTER TABLE t1 ADD c1 INTEGER NOT NULL PRIMARY KEY"
+        )
+
+    def test_add_column_inline_primary_key_no_pk_flag(self):
+        context = op_fixture("mssql")
+        op.add_column(
+            "t1",
+            Column("c1", String),
+            inline_primary_key=True,
+        )
+        context.assert_("ALTER TABLE t1 ADD c1 VARCHAR(max)")
+
     def test_alter_column_rename_mssql(self):
         context = op_fixture("mssql")
         op.alter_column(

@@ -359,9 +359,11 @@ def add_column(
     if_not_exists: Optional[bool] = None,
     inline_references: Optional[bool] = None,
     inline_primary_key: Optional[bool] = None,
+    omit_column_keyword: bool = False,
     **kw,
 ) -> str:
-    text = "ADD COLUMN %s%s" % (
+    text = "ADD %s%s%s" % (
+        "" if omit_column_keyword else "COLUMN ",
         "IF NOT EXISTS " if if_not_exists else "",
         compiler.get_column_specification(column, **kw),
     )

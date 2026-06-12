@@ -17,6 +17,7 @@ from sqlalchemy.schema import CreateIndex
 from sqlalchemy.sql.base import Executable
 from sqlalchemy.sql.elements import ClauseElement
 
+from .base import add_column
 from .base import AddColumn
 from .base import alter_column
 from .base import alter_table
@@ -370,14 +371,34 @@ exec('alter table %(tname_quoted)s drop constraint ' + @const_name)""" % {
 def visit_add_column(element: AddColumn, compiler: MSDDLCompiler, **kw) -> str:
     return "%s %s" % (
         alter_table(compiler, element.table_name, element.schema),
-        mssql_add_column(compiler, element.column, **kw),
+        mssql_add_column(
+            compiler,
+            element.column,
+            if_not_exists=element.if_not_exists,
+            inline_references=element.inline_references,
+            inline_primary_key=element.inline_primary_key,
+            **kw,
+        ),
     )
 
 
 def mssql_add_column(
-    compiler: MSDDLCompiler, column: Column[Any], **kw
+    compiler: MSDDLCompiler,
+    column: Column[Any],
+    if_not_exists: Optional[bool] = None,
+    inline_references: Optional[bool] = None,
+    inline_primary_key: Optional[bool] = None,
+    **kw,
 ) -> str:
-    return "ADD %s" % compiler.get_column_specification(column, **kw)
+    return add_column(
+        compiler,
+        column,
+        if_not_exists=if_not_exists,
+        inline_references=inline_references,
+        inline_primary_key=inline_primary_key,
+        omit_column_keyword=True,
+        **kw,
+    )
 
 
 @compiles(ColumnNullable, "mssql")
