@@ -73,6 +73,9 @@ func (r RouterJSR311) detectRoute(routes []Route, httpRequest *http.Request) (*R
 		for _, fn := range each.If {
 			if !fn(httpRequest) {
 				ok = false
+				if trace {
+					traceLogger.Printf("route %s %s is filtered out because a conditional (If) function returned false\n", each.Method, each.Path)
+				}
 				break
 			}
 		}

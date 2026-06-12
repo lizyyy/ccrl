@@ -3,10 +3,12 @@ package restful
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -255,6 +257,116 @@ func TestDetectRouteReturns404IfNoRoutePassesConditions(t *testing.T) {
 
 	if shouldNotBeCalledButWas {
 		t.Fatal("expected condition function to not be called, but it was")
+	}
+}
+
+// recordingLogger captures trace output so tests can assert on what was logged.
+type recordingLogger struct {
+	messages []string
+}
+
+func (l *recordingLogger) Print(v ...interface{}) {
+	l.messages = append(l.messages, fmt.Sprint(v...))
+}
+
+func (l *recordingLogger) Printf(format string, v ...interface{}) {
+	l.messages = append(l.messages, fmt.Sprintf(format, v...))
+}
+
+func (l *recordingLogger) contains(substr string) bool {
+	for _, m := range l.messages {
+		if strings.Contains(m, substr) {
+			return true
+		}
+	}
+	return false
+}
+
+// When tracing is enabled, a route that is filtered out by an If condition
+// should be reported individually (by method+path) so that a 404 caused by a
+// failing gray-release condition can be told apart from a path-not-matched 404.
+// The response status code must remain 404 (the diagnostic only adds logging).
+func TestDetectRouteTracesConditionFailureWhenTracingEnabled(t *testing.T) {
+	prevTrace, prevLogger := trace, traceLogger
+	defer func() { trace, traceLogger = prevTrace, prevLogger }()
+
+	rec := &recordingLogger{}
+	TraceLogger(rec) // sets the logger and enables tracing
+
+	routes := []Route{
+		new(RouteBuilder).Method("GET").Path("/gray").To(dummy).
+			If(func(req *http.Request) bool { return false }).
+			Build(),
+	}
+
+	selected, err := RouterJSR311{}.detectRoute(routes, (*http.Request)(nil))
+	if selected != nil {
+		t.Fatalf("expected no route to be selected, got %v", selected)
+	}
+	se, ok := err.(ServiceError)
+	if !ok || se.Code != 404 {
+		t.Fatalf("expected 404 ServiceError (unchanged status), got %v", err)
+	}
+
+	if !rec.contains("route GET /gray is filtered out because a conditional (If) function returned false") {
+		t.Fatalf("expected a trace line naming the route excluded by its If condition, got: %v", rec.messages)
+	}
+}
+
+// With tracing disabled, a condition failure must not emit any output.
+func TestDetectRouteDoesNotTraceConditionFailureWhenTracingDisabled(t *testing.T) {
+	prevTrace, prevLogger := trace, traceLogger
+	defer func() { trace, traceLogger = prevTrace, prevLogger }()
+
+	rec := &recordingLogger{}
+	traceLogger = rec
+	EnableTracing(false)
+
+	routes := []Route{
+		new(RouteBuilder).Method("GET").Path("/gray").To(dummy).
+			If(func(req *http.Request) bool { return false }).
+			Build(),
+	}
+
+	selected, err := RouterJSR311{}.detectRoute(routes, (*http.Request)(nil))
+	if selected != nil {
+		t.Fatalf("expected no route to be selected, got %v", selected)
+	}
+	se, ok := err.(ServiceError)
+	if !ok || se.Code != 404 {
+		t.Fatalf("expected 404 ServiceError (unchanged status), got %v", err)
+	}
+
+	if len(rec.messages) != 0 {
+		t.Fatalf("expected no trace output when tracing is disabled, got: %v", rec.messages)
+	}
+}
+
+// A route whose If conditions all pass must be selected and must not produce a
+// condition-failure trace line, even when tracing is enabled.
+func TestDetectRouteDoesNotTraceWhenConditionPasses(t *testing.T) {
+	prevTrace, prevLogger := trace, traceLogger
+	defer func() { trace, traceLogger = prevTrace, prevLogger }()
+
+	rec := &recordingLogger{}
+	TraceLogger(rec)
+
+	routes := []Route{
+		new(RouteBuilder).Method("GET").Path("/gray").To(dummy).
+			If(func(req *http.Request) bool { return true }).
+			Build(),
+	}
+
+	req, _ := http.NewRequest(http.MethodGet, "/gray", nil)
+	selected, err := RouterJSR311{}.detectRoute(routes, req)
+	if err != nil {
+		t.Fatalf("expected route to be selected, got error %v", err)
+	}
+	if selected == nil {
+		t.Fatal("expected a route to be selected")
+	}
+	if rec.contains("is filtered out because a conditional (If) function returned false") {
+		t.Fatalf("did not expect a condition-failure trace line, got: %v", rec.messages)
 	}
 }
 
