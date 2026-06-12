@@ -2,10 +2,27 @@ from __future__ import absolute_import, print_function, division
 
 
 import operator
-from functools import partial
 
 from petl.compat import text_type, binary_type, numeric_types
 
+
+# ---------------------------------------------------------------------------
+# Type-name helper (preserves Python 2 ordering for bytes/unicode)
+# ---------------------------------------------------------------------------
+
+def _typestr(x):
+    """Return a type name string, using Python 2 names for bytes/unicode so
+    that sort ordering stays consistent across Python versions."""
+    if isinstance(x, binary_type):
+        return 'str'
+    if isinstance(x, text_type):
+        return 'unicode'
+    return type(x).__name__
+
+
+# ---------------------------------------------------------------------------
+# Comparable
+# ---------------------------------------------------------------------------
 
 class Comparable(object):
     """Wrapper class to allow for flexible comparison of objects of different
@@ -21,45 +38,19 @@ class Comparable(object):
     def __init__(self, obj):
         # store wrapped object unchanged
         self.inner = obj
-        # handle lists and tuples
+        # wrap elements of lists/tuples so that nested comparisons also
+        # benefit from the relaxed ordering
         if isinstance(obj, (list, tuple)):
             obj = tuple(Comparable(o) for o in obj)
         self.obj = obj
 
-    def __lt__(self, other):
+    # -- ordering -----------------------------------------------------------
 
-        # convenience
+    def __lt__(self, other):
         obj = self.obj
         if isinstance(other, Comparable):
             other = other.obj
-
-        # None < everything else
-        if other is None:
-            return False
-        if obj is None:
-            return True
-
-        # numbers < everything else (except None)
-        if isinstance(obj, numeric_types) \
-                and not isinstance(other, numeric_types):
-            return True
-        if not isinstance(obj, numeric_types) \
-                and isinstance(other, numeric_types):
-            return False
-
-        # binary < unicode
-        if isinstance(obj, text_type) and isinstance(other, binary_type):
-            return False
-        if isinstance(obj, binary_type) and isinstance(other, text_type):
-            return True
-
-        try:
-            # attempt native comparison
-            return obj < other
-
-        except TypeError:
-            # fall back to comparing type names
-            return _typestr(obj) < _typestr(other)
+        return _less_than(obj, other)
 
     def __eq__(self, other):
         if isinstance(other, Comparable):
@@ -75,6 +66,8 @@ class Comparable(object):
     def __ge__(self, other):
         return not (self < other)
 
+    # -- string representations ---------------------------------------------
+
     def __str__(self):
         return str(self.obj)
 
@@ -83,6 +76,8 @@ class Comparable(object):
 
     def __repr__(self):
         return 'Comparable(' + repr(self.obj) + ')'
+
+    # -- container protocol -------------------------------------------------
 
     def __iter__(self, *args, **kwargs):
         return iter(self.obj, *args, **kwargs)
@@ -94,36 +89,87 @@ class Comparable(object):
         return self.obj.__getitem__(item)
 
 
-def _typestr(x):
-    # attempt to preserve Python 2 name orderings
-    if isinstance(x, binary_type):
-        return 'str'
-    if isinstance(x, text_type):
-        return 'unicode'
-    return type(x).__name__
+# ---------------------------------------------------------------------------
+# Core comparison logic (module-level for clarity and testability)
+# ---------------------------------------------------------------------------
 
+# Priority bands used by _less_than.  Lower number == sorts first.
+#   None      -> 0  (always smallest)
+#   numeric   -> 1
+#   bytes     -> 2
+#   unicode   -> 3
+#   other     -> 4  (resolved by type name)
+
+def _sort_key(obj):
+    """Return an integer priority band for *obj* so that different types
+    can be ordered consistently even when they are not mutually comparable."""
+    if obj is None:
+        return 0
+    if isinstance(obj, numeric_types):
+        return 1
+    if isinstance(obj, binary_type):
+        return 2
+    if isinstance(obj, text_type):
+        return 3
+    return 4
+
+
+def _less_than(obj, other):
+    """Return ``True`` when *obj* should sort before *other*.
+
+    The rules, applied in order, are:
+
+    1. ``None`` is smaller than everything.
+    2. Values in different *priority bands* (numeric, bytes, unicode, other)
+       are ordered by band number.
+    3. Within the same band a native ``<`` is attempted.
+    4. If the native comparison raises ``TypeError`` (e.g. datetime vs.
+       datetime-subclass that doesn't support it), fall back to comparing
+       type-name strings (preserving Python 2 behaviour).
+    """
+    # -- 1. None is always smallest -----------------------------------------
+    if obj is None:
+        return other is not None
+    if other is None:
+        return False
+
+    # -- 2. different priority bands ----------------------------------------
+    obj_band = _sort_key(obj)
+    other_band = _sort_key(other)
+    if obj_band != other_band:
+        return obj_band < other_band
+
+    # -- 3 & 4. same band: try native, fall back to type name ---------------
+    try:
+        return obj < other
+    except TypeError:
+        return _typestr(obj) < _typestr(other)
+
+
+# ---------------------------------------------------------------------------
+# itemgetter compatible with mixed / missing data
+# ---------------------------------------------------------------------------
 
 def comparable_itemgetter(*args):
-    getter = operator.itemgetter(*args)
-    getter_with_default = _itemgetter_with_default(*args)
+    """Return a callable that extracts one or more fields from a record and
+    wraps the result in :class:`Comparable`.
 
-    def _getter_with_fallback(obj):
-        try:
-            return getter(obj)
-        except (IndexError, KeyError):
-            return getter_with_default(obj)
-    g = lambda x: Comparable(_getter_with_fallback(x))
-    return g
-
-
-def _itemgetter_with_default(*args):
-    """ itemgetter compatible with `operator.itemgetter` behavior, filling missing
-    values with default instead of raising IndexError or KeyError """
-    def _get_default(obj, item, default):
-        try:
-            return obj[item]
-        except (IndexError, KeyError):
-            return default
+    Unlike :func:`operator.itemgetter`, missing keys or indices are silently
+    replaced with ``None`` instead of raising an exception.
+    """
     if len(args) == 1:
-        return partial(_get_default, item=args[0], default=None)
-    return lambda obj: tuple(_get_default(obj, item=item, default=None) for item in args)
+        key = args[0]
+        def getter(record):
+            return Comparable(_safe_get(record, key))
+    else:
+        def getter(record):
+            return Comparable(tuple(_safe_get(record, key) for key in args))
+    return getter
+
+
+def _safe_get(record, key, default=None):
+    """Retrieve ``record[key]``, returning *default* on IndexError or KeyError."""
+    try:
+        return record[key]
+    except (IndexError, KeyError):
+        return default
