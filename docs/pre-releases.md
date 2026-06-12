@@ -70,6 +70,36 @@ Notes:
 - You can still override individual options, e.g. `release-it --preRelease=rc --npm.tag=next`.
 - See [semver.org][3] for more details about semantic versioning.
 
+## Snapshot releases
+
+A snapshot is an immutable, throwaway release that can be published from any branch (e.g. a feature branch or pull
+request), without affecting the stable or pre-release version range. Provide a snapshot identifier:
+
+```bash
+release-it --snapshot=feat-x
+```
+
+This releases `0.0.0-feat-x.0`, and a subsequent run releases `0.0.0-feat-x.1`, and so on. Install it with its [npm
+tag][1]: `npm install awesome-pkg@feat-x`.
+
+A string `--snapshot` is a shortcut that presets a number of options. Each preset still respects explicit user
+configuration, so any of them can be overridden (e.g. `release-it --snapshot=feat-x --git.requireBranch=false`):
+
+- **version** — forces a `prerelease` increment from a `0.0.0-<snapshot>` base, so the version becomes
+  `0.0.0-<snapshot>.N`.
+- **git tag matching** — sets `git.tagMatch` to `0.0.0-<snapshot>.[0-9]*` and `git.getLatestTagFromAllRefs` to `true`,
+  so the previous snapshot tag is found across all refs (not only those reachable from the current branch) to compute
+  the next counter. It also sets `git.requireBranch` to `!main` and `git.requireUpstream` to `false` so snapshots can be
+  cut from ad-hoc branches.
+- **npm version source** — sets `npm.ignoreVersion` to `true`, so the next version is derived from the matching git tag
+  instead of the `version` in `package.json`.
+
+Combine it with an npm dist-tag to keep snapshots off the `latest` tag:
+
+```bash
+release-it --snapshot=feat-x --npm.tag=feat-x
+```
+
 [1]: https://docs.npmjs.com/cli/dist-tag
 [2]: https://github.com/release-it/conventional-changelog
 [3]: http://semver.org

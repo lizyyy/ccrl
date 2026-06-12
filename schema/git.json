@@ -14,6 +14,7 @@
       "default": true
     },
     "requireBranch": {
+      "description": "Require the release to run from a specific branch: a branch name, a negation such as \"!main\", or a list of patterns. A snapshot presets this to \"!main\".",
       "oneOf": [
         { "type": "boolean", "enum": [false] },
         { "type": "string" },
@@ -23,6 +24,7 @@
     },
     "requireUpstream": {
       "type": "boolean",
+      "description": "Require an upstream tracking branch to be configured. A snapshot presets this to false so snapshots can be released from ad-hoc branches.",
       "default": true
     },
     "requireCommits": {
@@ -67,10 +69,12 @@
     },
     "tagMatch": {
       "type": "string",
+      "description": "Glob pattern used to find the latest matching tag as the base for the next version (e.g. \"v[0-9]*\"). A snapshot presets this to \"0.0.0-<snapshot>.[0-9]*\".",
       "default": null
     },
     "getLatestTagFromAllRefs": {
       "type": "boolean",
+      "description": "Find the latest matching tag across all refs instead of only tags reachable from the current branch. A snapshot presets this to true.",
       "default": false
     },
     "tagAnnotation": {

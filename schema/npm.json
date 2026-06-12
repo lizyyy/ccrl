@@ -39,6 +39,7 @@
     },
     "ignoreVersion": {
       "type": "boolean",
+      "description": "Ignore the version in package.json and derive the next version from the latest matching git tag instead. A snapshot presets this to true.",
       "default": false
     },
     "allowSameVersion": {

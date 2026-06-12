@@ -89,6 +89,49 @@
         "default": false
       }
     },
+    "increment": {
+      "$comment": "Boolean, semver level, or explicit version",
+      "description": "The version increment: a semver level (\"patch\", \"minor\", \"major\", \"prerelease\", ...), an explicit version (e.g. \"1.2.0\"), or false to skip incrementing. Overridden by preRelease/snapshot when those are set.",
+      "default": false
+    },
+    "preRelease": {
+      "$comment": "Boolean or pre-release identifier",
+      "description": "Shortcut to create a pre-release. A string sets the pre-release identifier (e.g. \"beta\" results in 2.0.0-beta.0); true continues the current pre-release. Sets version.isPreRelease and uses a prerelease increment.",
+      "if": {
+        "type": "string"
+      },
+      "then": {
+        "type": "string"
+      },
+      "else": {
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "preReleaseId": {
+      "type": "string",
+      "description": "The pre-release identifier appended to the version (e.g. \"beta\", \"rc\"), resulting in versions such as 2.0.0-beta.0."
+    },
+    "preReleaseBase": {
+      "$comment": "String or integer (0 or 1)",
+      "description": "The base number the pre-release counter starts at. Use 1 to start counting at 2.0.0-beta.1 instead of 2.0.0-beta.0.",
+      "oneOf": [{ "type": "string" }, { "type": "integer" }],
+      "default": "0"
+    },
+    "snapshot": {
+      "$comment": "Boolean or snapshot identifier",
+      "description": "Shortcut to publish an immutable snapshot release from any branch. A string is used as the snapshot identifier and presets several options (explicit configuration still takes priority): version — forces a `prerelease` increment so the version becomes `0.0.0-<snapshot>.N`; git tag matching — sets `git.tagMatch` to `0.0.0-<snapshot>.[0-9]*` and `git.getLatestTagFromAllRefs` to find the previous snapshot tag across all refs; npm version source — sets `npm.ignoreVersion` so the next version is derived from the matching git tag instead of package.json.",
+      "if": {
+        "type": "string"
+      },
+      "then": {
+        "type": "string"
+      },
+      "else": {
+        "type": "boolean",
+        "default": false
+      }
+    },
     "quiet": {
       "type": "boolean",
       "default": false,

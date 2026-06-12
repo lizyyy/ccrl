@@ -186,8 +186,36 @@ describe('config', async () => {
       preReleaseBase: undefined,
       preReleaseId: 'feat'
     });
+    // git tag matching: find the previous snapshot tag across all refs
     assert.equal(config.options.git.tagMatch, '0.0.0-feat.[0-9]*');
     assert.equal(config.options.git.getLatestTagFromAllRefs, true);
+    assert.equal(config.options.git.requireBranch, '!main');
+    assert.equal(config.options.git.requireUpstream, false);
+    // npm version source: derive from the matching git tag, not package.json
+    assert.equal(config.options.npm.ignoreVersion, true);
+  });
+
+  test('should keep user config priority over snapshot presets (git.tagMatch)', async () => {
+    const config = new Config({ config: false, snapshot: 'feat', git: { tagMatch: 'v[0-9]*' } });
+    await config.init();
+    assert.equal(config.options.git.tagMatch, 'v[0-9]*');
+    // Remaining snapshot presets are still applied
+    assert.equal(config.options.git.getLatestTagFromAllRefs, true);
+    assert.equal(config.options.npm.ignoreVersion, true);
+  });
+
+  test('should keep user config priority over snapshot presets (npm.ignoreVersion)', async () => {
+    const config = new Config({ config: false, snapshot: 'feat', npm: { ignoreVersion: false } });
+    await config.init();
+    assert.equal(config.options.npm.ignoreVersion, false);
+    assert.equal(config.options.git.tagMatch, '0.0.0-feat.[0-9]*');
+  });
+
+  test('should keep user config priority over snapshot presets (git.requireBranch)', async () => {
+    const config = new Config({ config: false, snapshot: 'feat', git: { requireBranch: 'develop' } });
+    await config.init();
+    assert.equal(config.options.git.requireBranch, 'develop');
+    assert.equal(config.options.git.requireUpstream, false);
   });
 });
 
