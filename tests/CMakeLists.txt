@@ -80,44 +80,95 @@ set(CLI11_MULTIONLY_TESTS TimerTest)
 find_package(Catch2 CONFIG QUIET)
 
 if(Catch2_FOUND)
+  message(STATUS "Found system Catch2 ${Catch2_VERSION} (${Catch2_DIR})")
+
   if(NOT TARGET Catch2::Catch2)
-    message(FATAL_ERROR "Found Catch2 at ${Catch2_DIR} but targets are missing.")
+    message(
+      FATAL_ERROR
+        "Found Catch2 ${Catch2_VERSION} at ${Catch2_DIR}, but the imported target "
+        "Catch2::Catch2 is missing. The Catch2 installation looks broken; reinstall "
+        "it or set Catch2_ROOT to point at a working copy.")
   endif()
-  message(STATUS "Found Catch2 ${Catch2_VERSION}")
 
   if(Catch2_VERSION VERSION_LESS 3)
+    # Catch2 v2: single-header style. main.cpp plus the catch.hpp shim provide the
+    # test runner; the shim pulls in <catch2/catch.hpp> via the Catch2::Catch2 target.
     add_library(catch_main main.cpp catch.hpp)
     target_include_directories(catch_main PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(catch_main PUBLIC Catch2::Catch2)
   else()
+    # Catch2 v3: reuse the prebuilt main and switch the shim to the v3 headers.
+    if(NOT TARGET Catch2::Catch2WithMain)
+      message(
+        FATAL_ERROR
+          "Found Catch2 ${Catch2_VERSION} at ${Catch2_DIR}, but the imported target "
+          "Catch2::Catch2WithMain is missing. Install Catch2 with the WithMain "
+          "library enabled, or set Catch2_ROOT to such an install.")
+    endif()
     add_library(catch_main ALIAS Catch2::Catch2WithMain)
     target_compile_definitions(Catch2::Catch2WithMain INTERFACE -DCLI11_CATCH3)
   endif()
 else()
-  set(catch2_url https://github.com/philsquared/Catch/releases/download/v2.13.10/catch.hpp)
-  set(catch2_header "${CMAKE_CURRENT_BINARY_DIR}/catch2/catch.hpp")
+  # No system Catch2: fall back to the Catch2 v2 single header. A single
+  # file(DOWNLOAD) is used deliberately -- it is lighter than FetchContent for a
+  # one-file dependency and works on every CMake version we support (>= 3.14).
+  set(catch2_version 2.13.10)
+  set(catch2_url
+      "https://github.com/catchorg/Catch2/releases/download/v${catch2_version}/catch.hpp")
+  set(catch2_dir "${CMAKE_CURRENT_BINARY_DIR}/catch2")
+  set(catch2_header "${catch2_dir}/catch.hpp")
   set(catch2_hash "3725c0f0a75f376a5005dde31ead0feb8f7da7507644c201b814443de8355170")
 
+  set(catch2_have_header FALSE)
   if(EXISTS "${catch2_header}")
     file(SHA256 "${catch2_header}" catch2_cached_hash)
-  endif()
-
-  if(EXISTS "${catch2_header}" AND catch2_cached_hash STREQUAL catch2_hash)
-    message(STATUS "Using cached Catch2 header")
-  else()
-    message(STATUS "Catch2 not found; downloading Catch2")
-
-    # FetchContent would be better, but requires newer CMake.
-    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/catch2")
-    file(
-      DOWNLOAD ${catch2_url} "${catch2_header}"
-      STATUS status
-      EXPECTED_HASH SHA256=${catch2_hash})
-    list(GET status 0 error)
-    if(error)
-      message(FATAL_ERROR "Could not download ${catch2_url}, and Catch2 not found on your system.")
+    if(catch2_cached_hash STREQUAL catch2_hash)
+      set(catch2_have_header TRUE)
+      message(STATUS "Using cached Catch2 ${catch2_version} header (${catch2_header})")
+    else()
+      message(STATUS "Cached Catch2 header is stale (hash mismatch); re-downloading")
     endif()
   endif()
+
+  if(NOT catch2_have_header)
+    message(
+      STATUS "System Catch2 not found; downloading Catch2 ${catch2_version} single header")
+    file(MAKE_DIRECTORY "${catch2_dir}")
+
+    # Verify the hash manually (instead of EXPECTED_HASH) so we stay in control of
+    # retries and emit clear diagnostics on a corrupted or interrupted download.
+    set(catch2_download_ok FALSE)
+    foreach(catch2_attempt RANGE 1 3)
+      file(
+        DOWNLOAD "${catch2_url}" "${catch2_header}"
+        STATUS catch2_status
+        TLS_VERIFY ON
+        INACTIVITY_TIMEOUT 60)
+      list(GET catch2_status 0 catch2_error_code)
+      list(GET catch2_status 1 catch2_error_msg)
+      if(catch2_error_code EQUAL 0)
+        file(SHA256 "${catch2_header}" catch2_actual_hash)
+        if(catch2_actual_hash STREQUAL catch2_hash)
+          set(catch2_download_ok TRUE)
+          break()
+        endif()
+        set(catch2_error_msg
+            "hash mismatch (expected ${catch2_hash}, got ${catch2_actual_hash})")
+      endif()
+      message(STATUS "Catch2 download attempt ${catch2_attempt}/3 failed: ${catch2_error_msg}")
+    endforeach()
+
+    if(NOT catch2_download_ok)
+      message(
+        FATAL_ERROR
+          "Could not download Catch2 from ${catch2_url} (${catch2_error_msg}), and no "
+          "system Catch2 was found.\n"
+          "To fix, do one of:\n"
+          "  * install Catch2 (v2 or v3) and/or set Catch2_ROOT so find_package locates it;\n"
+          "  * for an offline build, place a verified catch.hpp at ${catch2_header}.")
+    endif()
+  endif()
+
   add_library(catch_main main.cpp catch.hpp)
   target_include_directories(catch_main PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
                                                "${CMAKE_CURRENT_BINARY_DIR}")
