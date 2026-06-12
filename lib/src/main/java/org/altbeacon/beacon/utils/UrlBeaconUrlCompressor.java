@@ -9,7 +9,105 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Provides encoding / decoding functions for the URL beacon https://github.com/google/uribeacon
+ * Compresses and decompresses URLs for Eddystone-URL (Uri Beacon) BLE advertisements.
+ *
+ * <p>The Eddystone-URL frame encodes a URL into a compact byte array suitable for
+ * broadcasting inside a Bluetooth Low Energy advertisement packet, where every byte
+ * counts.  This class implements the compression scheme defined by the
+ * <a href="https://github.com/google/uribeacon">Uri Beacon / Eddystone-URL</a>
+ * specification.</p>
+ *
+ * <h3>Supported URL schemes</h3>
+ *
+ * <p>The URL <strong>must</strong> begin with one of the following schemes
+ * (matched case-insensitively, e.g. {@code HTTP://} is accepted):</p>
+ *
+ * <table>
+ *   <caption>URL scheme encoding</caption>
+ *   <tr><th>Scheme</th><th>Protocol byte</th></tr>
+ *   <tr><td>{@code http://www.}</td><td>{@code 0x00}</td></tr>
+ *   <tr><td>{@code https://www.}</td><td>{@code 0x01}</td></tr>
+ *   <tr><td>{@code http://}</td><td>{@code 0x02}</td></tr>
+ *   <tr><td>{@code https://}</td><td>{@code 0x03}</td></tr>
+ * </table>
+ *
+ * <p>Any other scheme (e.g. {@code ftp://}) causes
+ * {@link #compress(String) compress} to throw
+ * {@link java.net.MalformedURLException MalformedURLException}.</p>
+ *
+ * <h3>Encodable top-level domains (TLDs)</h3>
+ *
+ * <p>Only the following seven TLDs are mapped to a single byte.  When the TLD is
+ * immediately followed by a {@code /} (i.e. a non-empty path follows), the
+ * <em>slash variant</em> is used, absorbing the slash into the same byte.</p>
+ *
+ * <table>
+ *   <caption>TLD encoding table</caption>
+ *   <tr><th>TLD (no path)</th><th>Byte</th><th>TLD + {@code /} (path follows)</th><th>Byte</th></tr>
+ *   <tr><td>{@code .com}</td><td>{@code 0x07}</td><td>{@code .com/}</td><td>{@code 0x00}</td></tr>
+ *   <tr><td>{@code .org}</td><td>{@code 0x08}</td><td>{@code .org/}</td><td>{@code 0x01}</td></tr>
+ *   <tr><td>{@code .edu}</td><td>{@code 0x09}</td><td>{@code .edu/}</td><td>{@code 0x02}</td></tr>
+ *   <tr><td>{@code .net}</td><td>{@code 0x0a}</td><td>{@code .net/}</td><td>{@code 0x03}</td></tr>
+ *   <tr><td>{@code .info}</td><td>{@code 0x0b}</td><td>{@code .info/}</td><td>{@code 0x04}</td></tr>
+ *   <tr><td>{@code .biz}</td><td>{@code 0x0c}</td><td>{@code .biz/}</td><td>{@code 0x05}</td></tr>
+ *   <tr><td>{@code .gov}</td><td>{@code 0x0d}</td><td>{@code .gov/}</td><td>{@code 0x06}</td></tr>
+ * </table>
+ *
+ * <p>Any TLD not listed above (e.g. {@code .ca}, {@code .co}, {@code .io}) is
+ * <strong>not</strong> compressed and is instead written as literal ASCII bytes.</p>
+ *
+ * <h3>Case handling</h3>
+ *
+ * <ul>
+ *   <li>The URL scheme ({@code http}/{@code https}) and the optional
+ *       {@code www.} prefix are matched case-insensitively.</li>
+ *   <li>The hostname (including subdomains and the TLD) is
+ *       <strong>normalized to lower case</strong> before encoding.  For example,
+ *       {@code HTTP://WWW.Example.COM} is compressed identically to
+ *       {@code http://www.example.com}.</li>
+ *   <li>The path component <strong>preserves its original case</strong>.
+ *       For example, in {@code http://goo.gl/C2HC48} the path {@code C2HC48}
+ *       keeps its mixed case.</li>
+ * </ul>
+ *
+ * <h3>Path handling</h3>
+ *
+ * <p>The path component (everything after the hostname and optional trailing slash)
+ * is always written as literal bytes without any compression.  If the URL contains
+ * a {@code /} between the hostname and the path and the TLD is encodable, the slash
+ * is absorbed into the TLD byte (the slash variant).  Otherwise the slash is written
+ * as a literal {@code /} byte.</p>
+ *
+ * <h3>When {@code MalformedURLException} is thrown</h3>
+ *
+ * <p>{@link #compress(String) compress} throws
+ * {@link java.net.MalformedURLException MalformedURLException} when:</p>
+ * <ul>
+ *   <li>The input string is {@code null}.</li>
+ *   <li>The URL does not match the expected pattern, i.e. it does not start with
+ *       {@code http://} or {@code https://} (case-insensitive).</li>
+ * </ul>
+ *
+ * <h3>Usage example</h3>
+ *
+ * <pre>{@code
+ * import org.altbeacon.beacon.utils.UrlBeaconUrlCompressor;
+ * import java.net.MalformedURLException;
+ *
+ * try {
+ *     // Compress a URL into the Eddystone-URL byte representation.
+ *     byte[] compressed = UrlBeaconUrlCompressor.compress("https://www.example.com/hello");
+ *     // compressed == { 0x01, 'e','x','a','m','p','l','e', 0x00, 'h','e','l','l','o' }
+ *
+ *     // Decompress back to a URL string.
+ *     String url = UrlBeaconUrlCompressor.uncompress(compressed);
+ *     // url == "https://www.example.com/hello"
+ * } catch (MalformedURLException e) {
+ *     // The URL was null or did not start with http:// or https://
+ * }
+ * }</pre>
+ *
+ * @see <a href="https://github.com/google/uribeacon">Eddystone-URL / Uri Beacon specification</a>
  */
 public class UrlBeaconUrlCompressor  {
 
@@ -124,45 +222,34 @@ public class UrlBeaconUrlCompressor  {
     }
 
     /**
-     * Converts the given URL string into a byte array "compressed" version of the URL.
+     * Compresses a URL string into the Eddystone-URL byte representation.
      *
-     * The regex needs to determine what the URL starts with and what the hostname ends
-     * with.  The URL must start with one of the following:
+     * <p>The URL must start with {@code http://} or {@code https://}
+     * (case-insensitive), optionally followed by {@code www.}.  The scheme and
+     * hostname are normalized to lower case; the path preserves its original
+     * case.  Recognized TLDs ({@code .com}, {@code .org}, {@code .edu},
+     * {@code .net}, {@code .info}, {@code .biz}, {@code .gov}) are encoded as a
+     * single byte; all other TLDs are written as literal ASCII.  See the
+     * {@linkplain UrlBeaconUrlCompressor class documentation} for the full
+     * encoding tables.</p>
      *
-     * http://www.
-     * https://www.
-     * http://
-     * https://
+     * <h4>Examples</h4>
+     * <table>
+     *   <caption>Compression examples</caption>
+     *   <tr><th>Input URL</th><th>Compressed bytes (hex)</th></tr>
+     *   <tr><td>{@code http://www.google.com}</td>
+     *       <td>{@code 00 67 6f 6f 67 6c 65 07}</td></tr>
+     *   <tr><td>{@code https://goo.gl/C2HC48}</td>
+     *       <td>{@code 03 67 6f 6f 2e 67 6c 2f 43 32 48 43 34 38}</td></tr>
+     *   <tr><td>{@code http://example.ca/path}</td>
+     *       <td>{@code 02 65 78 61 6d 70 6c 65 2e 63 61 2f 70 61 74 68}</td></tr>
+     * </table>
      *
-     * The hostname may end with one of the following TLDs:
-     *
-     * .com
-     * .org
-     * .edu
-     * .net
-     * .info
-     * .biz
-     * .gov
-     *
-     * If the path component of the URL is non-empty, then the "slash" version of
-     * the matching TLD can be used.  Otherwise, the "non-slash" version of the TLD is used.
-     * If the hostname doesn't end with a TLD, that's fine; it just isn't compressed
-     * into a single byte.
-     *
-     * Therefore, the following regex should tell me what I need to know about the URL:
-     *
-     * ^(http|https):\/\/(www.)?((?:[0-9a-z_-]+\.??)+)(\.[0-9a-z_-]+\/?)(.*)$
-     *
-     * Groups:
-     *
-     * 1: http or https
-     * 2: www. or empty
-     * 3: hostname including optional leading www. but excluding trailing dot up to but not including TLD
-     * 4: TLD with leading dot and optional trailing slash
-     * 5: path without leading slash or empty
-     *
-     * @param urlString
-     * @return
+     * @param urlString the URL to compress; must not be {@code null}
+     * @return a byte array containing the compressed URL
+     * @throws MalformedURLException if {@code urlString} is {@code null} or
+     *         does not match the pattern
+     *         {@code ^(http|https)://(www.)?...} (case-insensitive)
      */
     public static byte[] compress(String urlString) throws MalformedURLException {
         byte[] compressedBytes = null;
@@ -266,7 +353,21 @@ public class UrlBeaconUrlCompressor  {
         return compressedBytes;
     }
 
-    public static String uncompress(byte[] compressedURL) {
+    /**
+     * Decompresses an Eddystone-URL byte array back into a URL string.
+     *
+     * <p>The first byte selects the URL scheme (see the
+     * {@linkplain UrlBeaconUrlCompressor class documentation} for the protocol
+     * byte table).  Subsequent bytes are interpreted as literal ASCII characters,
+     * except for bytes {@code 0x00}–{@code 0x0d} which are expanded to their
+     * corresponding TLD strings (e.g. {@code 0x07} &rarr; {@code .com},
+     * {@code 0x00} &rarr; {@code .com/}).  Decompression stops at the first pair
+     * of consecutive zero bytes or at the end of the array.</p>
+     *
+     * @param compressedURL the compressed URL byte array, as produced by
+     *        {@link #compress(String)}
+     * @return the decompressed URL string
+     */
         StringBuffer url = new StringBuffer();
         switch (compressedURL[0] & 0x0f) {
             case EDDYSTONE_URL_PROTOCOL_HTTP_WWW:
