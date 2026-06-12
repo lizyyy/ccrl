@@ -7,6 +7,7 @@
 */
 
 #include "proxy.h"
+#include "features.h"
 #ifdef WITH_SSL
 void ssl_install(void);
 #endif
@@ -386,6 +387,16 @@ int WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int 
 #endif
 
   conf.stringtable = strings;
+
+  if(argc == 2 && !strcmp((char *)argv[1], "--features")) {
+	print_features();
+	return 0;
+  }
+  if(argc == 2 && !strcmp((char *)argv[1], "--version")) {
+	printf("%s (%s)\n", VERSION, BUILDDATE[0] ? BUILDDATE : "unknown build date");
+	return 0;
+  }
+
 #ifdef _WIN32
 #ifndef _WINCE
   if((argc == 2 || argc == 3)&& !strcmp((char *)argv[1], "--install")) {
@@ -499,6 +510,8 @@ int WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPWSTR lpCmdLine, int 
   if(argc > 2 || !(fp)) {
 
 	fprintf(stderr, "Usage: %s [conffile]\n", argv[0]);
+	fprintf(stderr, "\n\t%s --features\n\tto print compiled-in features and exit\n", argv[0]);
+	fprintf(stderr, "\n\t%s --version\n\tto print version and exit\n", argv[0]);
 #ifdef _WIN32
 	fprintf(stderr, "\n\t%s --install [conffile]\n\tto install as service\n"
 			"\n\t%s --remove\n\tto remove service\n", argv[0], argv[0]);

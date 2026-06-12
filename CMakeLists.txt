@@ -326,6 +326,7 @@ set(3PROXY_CORE_SOURCES
     src/datatypes.c
     src/plugins.c
     src/stringtable.c
+    src/features.c
 )
 
 # BLAKE2 source for 3proxy_crypt

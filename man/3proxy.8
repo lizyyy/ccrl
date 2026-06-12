@@ -1,4 +1,4 @@
-.TH 3proxy "8" "May 2026" "3proxy 0.9" "Universal proxy server"
+.TH 3proxy "8" "Jun 2026" "3proxy 0.9" "Universal proxy server"
 .SH NAME
 .B 3proxy
 \- 3[APA3A] tiny proxy server, or trivial proxy server, or free proxy
@@ -12,6 +12,12 @@ server
 .br
 .B 3proxy
 .RI [ \-\-remove ]
+.br
+.B 3proxy
+.RI [ \-\-features ]
+.br
+.B 3proxy
+.RI [ \-\-version ]
 .SH DESCRIPTION
 .B 3proxy
 is a universal proxy server. It can be used to provide internal users with
@@ -97,6 +103,19 @@ as a system service
 (Windows NT family only) remove
 .BR 3proxy
 from system services
+.TP
+.B --features
+print a list of compile-time features (openssl, pcre2, plugins, unix_sockets,
+netfilter, splice, poll, odbc, ipv6, radius) and exit. Each feature is prefixed
+with
+.B +
+if enabled or
+.B -
+if disabled. When a feature is enabled, the version of the underlying library
+is also printed if available.
+.TP
+.B --version
+print version and build date, then exit
 .SH SIGNALS
 Under Unix there are a few signals
 .BR 3proxy
