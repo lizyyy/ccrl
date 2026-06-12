@@ -85,6 +85,18 @@ function teardown_file() {
   assert_equal "$output" "v${LATEST_VERSION}"
 }
 
+@test "n run --download preserves working directory" {
+  n rm latest || true
+  local project_dir
+  project_dir="$(mktemp -d)"
+  cd "${project_dir}"
+  output="$(n run --download latest -e "console.log(process.cwd())")"
+  assert_equal "$output" "${project_dir}"
+  # Also verify shell PWD after the command returns
+  assert_equal "$(pwd)" "${project_dir}"
+  rm -rf "${project_dir}"
+}
+
 
 # n exec
 
@@ -110,4 +122,16 @@ function teardown_file() {
   output="$(n exec latest node --version)"
   local LATEST_VERSION="$(display_remote_version latest)"
   assert_equal "$output" "v${LATEST_VERSION}"
+}
+
+@test "n exec -d preserves working directory" {
+  n rm latest || true
+  local project_dir
+  project_dir="$(mktemp -d)"
+  cd "${project_dir}"
+  output="$(n exec -d latest node -e "console.log(process.cwd())")"
+  assert_equal "$output" "${project_dir}"
+  # Also verify shell PWD after the command returns
+  assert_equal "$(pwd)" "${project_dir}"
+  rm -rf "${project_dir}"
 }

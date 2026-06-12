@@ -138,6 +138,11 @@ ARCH="${N_ARCH-}"
 SHOW_VERBOSE_LOG="true"
 OFFLINE=false
 
+# Preserve the caller's working directory. install() does `cd` into the cache
+# dir to extract tarballs; without restoring this, `n run --download` and
+# `n exec -d` would leave the shell in the cache directory.
+N_INITIAL_PWD="$(pwd)"
+
 # ANSI escape codes
 # https://en.wikipedia.org/wiki/ANSI_escape_code
 # https://no-color.org
@@ -833,6 +838,11 @@ install() {
   rm -f "$dir/n.lock"
 
   disable_pax_mprotect bin/node
+
+  # Restore the caller's working directory so that subsequent commands
+  # (e.g. exec after a download) run from where the user invoked n,
+  # not from the cache directory.
+  cd "${N_INITIAL_PWD}" || abort "Failed to return to ${N_INITIAL_PWD}"
 
   if [[ "$DOWNLOAD" == "false" ]]; then
     activate "${g_mirror_folder_name}/$version"
