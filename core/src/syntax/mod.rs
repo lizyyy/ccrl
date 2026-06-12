@@ -123,12 +123,12 @@ pub fn get_similar_mail_provider(syntax: &mut SyntaxDetails) {
 		let distance = levenshtein(&syntax.domain, possible_provider);
 
 		if distance < 3 {
-			// Return full address
-			syntax.suggestion = Some(format!(
-				"{}@{}",
-				syntax.username,
-				String::from(*possible_provider),
-			));
+			// Return the full address, normalizing the username according to the
+			// matched provider's rules (e.g. Gmail dot / sub-address handling) so
+			// that the suggestion is consistent with `normalize_email`. For
+			// providers without special rules this is just `username@provider`,
+			// leaving their suggestions unchanged.
+			syntax.suggestion = Some(normalize_email(&syntax.username, possible_provider));
 			break;
 		}
 	}
@@ -195,5 +195,37 @@ mod tests {
 		};
 		get_similar_mail_provider(&mut syntax);
 		assert_eq!(syntax.suggestion, Some("test@gmail.com".to_string()))
+	}
+
+	#[test]
+	fn should_normalize_gmail_username_in_suggestion() {
+		// A misspelled Gmail domain should be suggested with the username
+		// normalized per Gmail rules (drop dots, strip `+tag`, lowercase).
+		let mut syntax = SyntaxDetails {
+			address: Some(EmailAddress::new("A.B+tag@gmali.com".into()).unwrap()),
+			domain: "gmali.com".into(),
+			is_valid_syntax: true,
+			username: "A.B+tag".into(),
+			normalized_email: Some("A.B+tag@gmali.com".into()),
+			suggestion: None,
+		};
+		get_similar_mail_provider(&mut syntax);
+		assert_eq!(syntax.suggestion, Some("ab@gmail.com".to_string()))
+	}
+
+	#[test]
+	fn should_not_normalize_username_for_non_gmail_suggestion() {
+		// Non-Gmail providers have no special normalization, so the username
+		// must be preserved as-is in the suggestion.
+		let mut syntax = SyntaxDetails {
+			address: Some(EmailAddress::new("A.B+tag@yahooo.com".into()).unwrap()),
+			domain: "yahooo.com".into(),
+			is_valid_syntax: true,
+			username: "A.B+tag".into(),
+			normalized_email: Some("A.B+tag@yahooo.com".into()),
+			suggestion: None,
+		};
+		get_similar_mail_provider(&mut syntax);
+		assert_eq!(syntax.suggestion, Some("A.B+tag@yahoo.com".to_string()))
 	}
 }
