@@ -17,6 +17,10 @@ import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Properties;
 
+import org.junit.runner.notification.Failure;
+
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.mockito.Mockito.any;
@@ -39,6 +43,21 @@ public class ZeroCodeUnitRunnerSystemPropertyTest {
         @JsonTestCase("/abcd/path")
         @Test
         public void dummyTestMethod() {
+            // no-op
+        }
+    }
+
+    // Dummy test class with two @JsonTestCase methods for testing state across scenarios
+    public static class TwoMethodDummyTestClass {
+        @JsonTestCase("/test/scenario_pass.json")
+        @Test
+        public void firstTestMethod() {
+            // no-op
+        }
+
+        @JsonTestCase("/test/scenario_fail_load.json")
+        @Test
+        public void secondTestMethod() {
             // no-op
         }
     }
@@ -138,6 +157,69 @@ public class ZeroCodeUnitRunnerSystemPropertyTest {
         // (At least verify fireTestStarted and fireTestFinished were called at some point)
         verify(mockNotifier, atLeastOnce()).fireTestStarted(any(Description.class));
         verify(mockNotifier, atLeastOnce()).fireTestFinished(any(Description.class));
+    }
+
+    /**
+     * Verifies that when a JSON scenario file fails to load (e.g. file not found, malformed JSON),
+     * the {@code passed} field is reset to {@code false} instead of retaining a stale {@code true}
+     * value from a previously passing test.
+     *
+     * Reproduces: run test A (passes, sets passed=true), then run test B whose JSON fails to load.
+     * Before the fix, passed remained stale true. After the fix, passed is correctly false.
+     */
+    @Test
+    public void runLeafJsonTest_shouldSetPassedFalse_whenScenarioFileFailsToLoad() throws Exception {
+        // ---- Arrange: Mocks ----
+        SmartUtils mockSmartUtils = mock(SmartUtils.class);
+        ScenarioSpec mockScenarioSpec = mock(ScenarioSpec.class);
+
+        // First scenario loads and runs successfully
+        when(mockSmartUtils.scenarioFileToJava(eq("/test/scenario_pass.json"), eq(ScenarioSpec.class)))
+                .thenReturn(mockScenarioSpec);
+
+        // Second scenario fails to load (simulates missing/corrupt JSON file)
+        when(mockSmartUtils.scenarioFileToJava(eq("/test/scenario_fail_load.json"), eq(ScenarioSpec.class)))
+                .thenThrow(new RuntimeException("Simulated JSON load failure"));
+
+        ZeroCodeMultiStepsScenarioRunner mockMultiStepsRunner = mock(ZeroCodeMultiStepsScenarioRunner.class);
+        when(mockMultiStepsRunner.runScenario(eq(mockScenarioSpec), any(RunNotifier.class), any(Description.class)))
+                .thenReturn(true);
+
+        Injector mockInjector = mock(Injector.class);
+        when(mockInjector.getInstance(ZeroCodeMultiStepsScenarioRunner.class)).thenReturn(mockMultiStepsRunner);
+
+        // ---- Arrange: Runner ----
+        ZeroCodeUnitRunner runner = new ZeroCodeUnitRunner(TwoMethodDummyTestClass.class) {
+            @Override
+            protected SmartUtils getInjectedSmartUtilsClass() {
+                return mockSmartUtils;
+            }
+
+            @Override
+            public Injector getMainModuleInjector() {
+                return mockInjector;
+            }
+        };
+
+        RunNotifier mockNotifier = mock(RunNotifier.class);
+
+        // ---- Act 1: Run first test (should pass) ----
+        Method firstMethod = TwoMethodDummyTestClass.class.getMethod("firstTestMethod");
+        runner.runChild(new FrameworkMethod(firstMethod), mockNotifier);
+
+        // Verify first test set passed = true
+        assertThat(runner.passed, is(true));
+
+        // ---- Act 2: Run second test (JSON load fails) ----
+        Method secondMethod = TwoMethodDummyTestClass.class.getMethod("secondTestMethod");
+        runner.runChild(new FrameworkMethod(secondMethod), mockNotifier);
+
+        // ---- Assert: passed must be false, NOT stale true from first test ----
+        assertThat("passed should be false after JSON load failure, not stale true from prior test",
+                runner.passed, is(false));
+
+        // Also verify the failure was reported to the notifier
+        verify(mockNotifier, atLeastOnce()).fireTestFailure(any(Failure.class));
     }
 
     //====================== NOW TEST THE "zerocode.env" OVERRIDE BEHAVIOR ======================//
