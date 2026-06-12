@@ -109,6 +109,11 @@ auth iponly
 # Note, that redirect may also be used with proxy or portmapper. It will
 # allow you to redirect requests to different ports or different server
 # for different clients.
+#
+# Hostname matching is case-insensitive by default. Prefix a hostname
+# pattern with ! for case-sensitive matching:
+#deny * * !Internal.Gateway
+#deny * * !*Api.Service*
 
 #  sharing access to internet
 

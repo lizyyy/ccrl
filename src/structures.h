@@ -336,6 +336,7 @@ struct period {
 
 #define MATCHBEGIN 1
 #define MATCHEND 2
+#define MATCHCASE 4
 
 struct hostname {
 	struct hostname *next;

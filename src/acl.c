@@ -34,7 +34,6 @@ int ACLmatches(struct ace* acentry, struct clientparam * param){
 	struct period *periodentry;
 	unsigned char * username;
 	struct hostname * hstentry=NULL;
-	int i;
 	int match = 0;
 
 	username = param->username?param->username:(unsigned char *)"-";
@@ -52,39 +51,64 @@ int ACLmatches(struct ace* acentry, struct clientparam * param){
 		}
 	 if(!ipentry) {
 		 if(acentry->dstnames && param->hostname){
-			for(i=0; param->hostname[i]; i++){
-				param->hostname[i] = tolower(param->hostname[i]);
-			}
-			while(i > 5 && param->hostname[i-1] == '.') param->hostname[i-1] = 0;
+			int hlen;
+			int cs;
+			hlen = strlen((char *)param->hostname);
+			while(hlen > 5 && param->hostname[hlen-1] == '.') param->hostname[--hlen] = 0;
 			for(hstentry = acentry->dstnames; hstentry; hstentry = hstentry->next){
 				int lname, lhost;
-				switch(hstentry->matchtype){
+				cs = hstentry->matchtype & MATCHCASE;
+				switch(hstentry->matchtype & (MATCHBEGIN | MATCHEND)){
 					case 0:
+					if(cs){
+						if(strstr((char *)param->hostname, (char *)hstentry->name)) match = 1;
+					}
+					else{
 #ifndef _WIN32
-					if(strcasestr((char *)param->hostname, (char *)hstentry->name)) match = 1;
+						if(strcasestr((char *)param->hostname, (char *)hstentry->name)) match = 1;
 #else
-					if(strstr((char *)param->hostname, (char *)hstentry->name)) match = 1;
+						if(strstr((char *)param->hostname, (char *)hstentry->name)) match = 1;
 #endif
+					}
 					break;
 
 					case 1:
-					if(!strncasecmp((char *)param->hostname, (char *)hstentry->name, strlen((char *)hstentry->name)))
-						match = 1;
+					if(cs){
+						if(!strncmp((char *)param->hostname, (char *)hstentry->name, strlen((char *)hstentry->name)))
+							match = 1;
+					}
+					else{
+						if(!strncasecmp((char *)param->hostname, (char *)hstentry->name, strlen((char *)hstentry->name)))
+							match = 1;
+					}
 					break;
 
 					case 2:
 					lname = strlen((char *)hstentry->name);
 					lhost = strlen((char *)param->hostname);
 					if(lhost > lname){
-						if(!strncasecmp((char *)param->hostname + (lhost - lname),
-							(char *)hstentry->name,
-							lname))
-								match = 1;
+						if(cs){
+							if(!strncmp((char *)param->hostname + (lhost - lname),
+								(char *)hstentry->name,
+								lname))
+									match = 1;
+						}
+						else{
+							if(!strncasecmp((char *)param->hostname + (lhost - lname),
+								(char *)hstentry->name,
+								lname))
+									match = 1;
+						}
 					}
 					break;
 
 					default:
-					if(!strcasecmp((char *)param->hostname, (char *)hstentry->name)) match = 1;
+					if(cs){
+						if(!strcmp((char *)param->hostname, (char *)hstentry->name)) match = 1;
+					}
+					else{
+						if(!strcasecmp((char *)param->hostname, (char *)hstentry->name)) match = 1;
+					}
 					break;
         			}
 				if(match) break;

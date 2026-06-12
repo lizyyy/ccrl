@@ -975,12 +975,17 @@ struct ace * make_ace (int argc, unsigned char ** argv){
 				memset(hostnamel, 0, sizeof(struct hostname));
 				hostnamel->matchtype = 3;
 				pattern = arg;
-				if(pattern[arglen-1] == '*'){
+				if(arglen > 0 && pattern[0] == '!'){
+					pattern++;
+					arglen--;
+					hostnamel->matchtype |= MATCHCASE;
+				}
+				if(arglen > 0 && pattern[arglen-1] == '*'){
 					arglen --;
 					pattern[arglen] = 0;
 					hostnamel->matchtype ^= MATCHEND;
 				}
-				if(pattern[0] == '*'){
+				if(arglen > 0 && pattern[0] == '*'){
 					pattern++;
 					arglen--;
 					hostnamel->matchtype ^= MATCHBEGIN;

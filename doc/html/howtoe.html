@@ -1061,6 +1061,10 @@ add 'deny *' to the end of the list.
 		in the targetlist. A wildmask may only appear at the beginning or at the
 		end of the hostname, e.g.,
 		192.168.0.0/16,www.example.com,*wrongsite.com,*wrongcontent*.
+		By default, hostname matching is case-insensitive. Prefix a hostname
+		pattern with <code>!</code> for case-sensitive matching, e.g.,
+		<code>!Example.COM</code>, <code>!*Api.Gateway*</code>,
+		<code>!Internal.Gw*</code>.
 	<li>&lt;targetportlist&gt; - comma-delimited list of ports.
 		It's possible to define port ranges with -, e.g., 80,1024-65535
 		means port 80 and all unprivileged ports.

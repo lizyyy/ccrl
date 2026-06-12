@@ -668,6 +668,11 @@ Since 0.6, the targetlist may also contain host names,
 instead of addresses. It\'s possible to use a wildmask in
 the beginning and at the end of the hostname, e.g. *badsite.com or *badcontent*.
 The hostname is only checked if a hostname is present in the request.
+By default, hostname matching is case-insensitive. Prefix a hostname
+pattern with \fB!\fR to enable case-sensitive matching, e.g.
+!Example.COM matches only the exact case, !*Api.Gateway* matches
+case-sensitive substrings, and !Internal.Gw* matches case-sensitive prefixes.
+The \fB!\fR prefix may be combined with wildcards in any position.
 Targetportlist may contain ports (X) or port ranges lists (X-Y). For any field *
 sign means ANY. If access list is empty it\'s assumed to be
 .br
