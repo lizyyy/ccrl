@@ -9,7 +9,48 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Provides encoding / decoding functions for the URL beacon https://github.com/google/uribeacon
+ * Encodes and decodes URLs for use in an Eddystone-URL (formerly UriBeacon) frame, following
+ * Google's open specification at https://github.com/google/uribeacon.
+ *
+ * <p>An Eddystone-URL frame can only carry a heavily abbreviated URL: the scheme prefix and a
+ * small set of top-level domains are each squeezed into a single byte, and everything else is
+ * stored as raw ASCII. {@link #compress(String)} performs that encoding and
+ * {@link #uncompress(byte[])} reverses it.
+ *
+ * <h3>What can be compressed</h3>
+ * The URL must begin with one of these prefixes (the scheme and {@code www.} are matched
+ * case-insensitively):
+ * <ul>
+ *   <li>{@code http://www.}</li>
+ *   <li>{@code https://www.}</li>
+ *   <li>{@code http://}</li>
+ *   <li>{@code https://}</li>
+ * </ul>
+ * Each prefix is encoded as the first byte. The host and path may only contain the characters
+ * {@code [0-9 a-z A-Z _ - . /]}; a URL that contains a port ({@code :}), query string
+ * ({@code ?}), fragment ({@code #}), or any other character cannot be compressed and is
+ * rejected with a {@link java.net.MalformedURLException}.
+ *
+ * <h3>Top-level domains that collapse to one byte</h3>
+ * If the host ends with one of the following TLDs it is replaced by a single byte; any other
+ * TLD (for example {@code .ca}, {@code .co}, {@code .gl}) is left as plain text and the URL is
+ * still compressed, just less aggressively:
+ * <ul>
+ *   <li>{@code .com}&nbsp; {@code .org}&nbsp; {@code .edu}&nbsp; {@code .net}&nbsp;
+ *       {@code .info}&nbsp; {@code .biz}&nbsp; {@code .gov}</li>
+ * </ul>
+ *
+ * <h3>Example</h3>
+ * <pre>{@code
+ * byte[] encoded = UrlBeaconUrlCompressor.compress("https://www.radiusnetworks.com");
+ * // encoded == { 0x01, 'r','a','d','i','u','s','n','e','t','w','o','r','k','s', 0x07 }
+ *
+ * String original = UrlBeaconUrlCompressor.uncompress(encoded);
+ * // original.equals("https://www.radiusnetworks.com")
+ * }</pre>
+ *
+ * @see #compress(String)
+ * @see #uncompress(byte[])
  */
 public class UrlBeaconUrlCompressor  {
 
@@ -124,45 +165,67 @@ public class UrlBeaconUrlCompressor  {
     }
 
     /**
-     * Converts the given URL string into a byte array "compressed" version of the URL.
+     * Converts the given URL string into a "compressed" byte array suitable for an
+     * Eddystone-URL frame.
      *
-     * The regex needs to determine what the URL starts with and what the hostname ends
-     * with.  The URL must start with one of the following:
+     * <p>The URL is parsed in a single pass with a regular expression that splits it into a
+     * scheme, an optional {@code www.}, the host, an optional slash, and a path. The entire
+     * string must match; if it does not match (or if it is {@code null}) a
+     * {@link MalformedURLException} is thrown.
      *
-     * http://www.
-     * https://www.
-     * http://
-     * https://
+     * <p>The URL must start with one of the following (the scheme and {@code www.} are
+     * case-insensitive):
+     * <ul>
+     *   <li>{@code http://www.}</li>
+     *   <li>{@code https://www.}</li>
+     *   <li>{@code http://}</li>
+     *   <li>{@code https://}</li>
+     * </ul>
      *
-     * The hostname may end with one of the following TLDs:
+     * <p>The host may end with one of the TLDs below, each of which is encoded as a single
+     * byte. When the URL has a trailing slash before the path, the "slash" form of the TLD is
+     * used and that slash is folded into the same byte; otherwise the plain form is used:
+     * <ul>
+     *   <li>{@code .com}, {@code .org}, {@code .edu}, {@code .net}, {@code .info},
+     *       {@code .biz}, {@code .gov}</li>
+     * </ul>
+     * A host ending in any other TLD (such as {@code .ca} or {@code .co}) is still accepted;
+     * that TLD is written out as plain text instead of being collapsed into a byte.
      *
-     * .com
-     * .org
-     * .edu
-     * .net
-     * .info
-     * .biz
-     * .gov
+     * <p><b>Case handling:</b> the scheme, {@code www.}, and the TLD are matched
+     * case-insensitively, and the host is normalized to lower case in the output. The path is
+     * copied verbatim, so its case is preserved (for example a path of {@code C2HC48} keeps
+     * its capital letters).
      *
-     * If the path component of the URL is non-empty, then the "slash" version of
-     * the matching TLD can be used.  Otherwise, the "non-slash" version of the TLD is used.
-     * If the hostname doesn't end with a TLD, that's fine; it just isn't compressed
-     * into a single byte.
+     * <p><b>Path handling:</b> the path is stored as raw ASCII without a leading slash. The
+     * separating slash is either folded into the encoded TLD byte (for an encodable TLD) or
+     * written as a single byte before the path. Any additional slashes inside the path are
+     * kept as-is.
      *
-     * Therefore, the following regex should tell me what I need to know about the URL:
+     * <p>A {@link MalformedURLException} is thrown when:
+     * <ul>
+     *   <li>{@code urlString} is {@code null}; or</li>
+     *   <li>the URL does not match the expected shape — for example it uses a scheme other
+     *       than {@code http}/{@code https}, has no host, or contains a port, query string,
+     *       fragment, or any character outside {@code [0-9 a-z A-Z _ - . /]}.</li>
+     * </ul>
      *
-     * ^(http|https):\/\/(www.)?((?:[0-9a-z_-]+\.??)+)(\.[0-9a-z_-]+\/?)(.*)$
+     * <p>The regular expression used to break the URL into components is:
+     * <pre>{@code ^((?i)http|https)://((?i)www\.)?((?:[0-9a-zA-Z_-]+\.?)+)(/?)([./0-9a-zA-Z_-]*)}</pre>
+     * where {@code (?i)} makes the preceding token case-insensitive. The capture groups are:
+     * <ol>
+     *   <li>scheme: {@code http} or {@code https}</li>
+     *   <li>{@code www.} or empty</li>
+     *   <li>the fully-qualified host name, including any subdomains and the trailing TLD</li>
+     *   <li>an optional single {@code /} separating the host from the path</li>
+     *   <li>the path, without a leading slash, or empty</li>
+     * </ol>
      *
-     * Groups:
-     *
-     * 1: http or https
-     * 2: www. or empty
-     * 3: hostname including optional leading www. but excluding trailing dot up to but not including TLD
-     * 4: TLD with leading dot and optional trailing slash
-     * 5: path without leading slash or empty
-     *
-     * @param urlString
-     * @return
+     * @param urlString the absolute {@code http}/{@code https} URL to compress; must not be
+     *                  {@code null}
+     * @return the compressed URL as a byte array
+     * @throws MalformedURLException if {@code urlString} is {@code null} or cannot be parsed
+     *                               as a compressible Eddystone URL
      */
     public static byte[] compress(String urlString) throws MalformedURLException {
         byte[] compressedBytes = null;
