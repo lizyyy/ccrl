@@ -21,7 +21,12 @@ npm install @headlessui/react
 
 ## Documentation
 
-For full documentation, visit [headlessui.dev](https://headlessui.dev/react/menu).
+For full documentation, visit [headlessui.com](https://headlessui.com).
+
+Headless UI provides a set of unstyled, fully accessible components for React, including:
+Button, Checkbox, Combobox, Description, Dialog, Disclosure, Field, Fieldset, FocusTrap, Input,
+Label, Legend, Listbox, Menu, Popover, Portal, Radio Group, Select, Switch, Tabs, Textarea, and
+Transition.
 
 ## Community
 
