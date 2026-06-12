@@ -6,6 +6,7 @@ import org.apache.calcite.sql.JoinType;
 import org.apache.calcite.sql.SqlBasicCall;
 import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlKind;
+import org.apache.calcite.sql.SqlLiteral;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.flink.api.java.typeutils.RowTypeInfo;
 import org.junit.Before;
@@ -89,6 +90,54 @@ public class BaseSideInfoTest {
         sideInfo.setSideSelectFieldsType(null);
         sideInfo.setRowTypeInfo(null);
         sideInfo.setSideSelectFields("");
+    }
+
+    @Test
+    public void dealOneEqualCon_constantWithCaseMismatchedAlias() {
+        RowTypeInfo rti = mock(RowTypeInfo.class);
+        when(rti.getFieldNames()).thenReturn(new String[]{"id"});
+
+        JoinInfo ji = mock(JoinInfo.class);
+        when(ji.getSideTableName()).thenReturn("s");
+        when(ji.getNonSideTable()).thenReturn("src");
+        when(ji.isLeftIsSideTable()).thenReturn(false);
+        when(ji.getRightTableName()).thenReturn("sidetable");
+        when(ji.getRightTableAlias()).thenReturn("s");
+
+        FieldInfo fi = new FieldInfo();
+        fi.setTable("s");
+        fi.setFieldName("status");
+
+        AbstractSideTableInfo sti = mock(AbstractSideTableInfo.class);
+        when(sti.getFieldList()).thenReturn(Lists.newArrayList("status"));
+        when(sti.getFieldTypes()).thenReturn(new String[]{"int"});
+        when(sti.getPhysicalFields()).thenReturn(Maps.newHashMap());
+
+        BaseSideInfo si = new BaseSideInfo(rti, ji, Lists.newArrayList(fi), sti) {
+            @Override
+            public void buildEqualInfo(JoinInfo joinInfo, AbstractSideTableInfo sideTableInfo) {}
+        };
+
+        SqlLiteral literal = mock(SqlLiteral.class);
+        when(literal.getKind()).thenReturn(SqlKind.LITERAL);
+        when(literal.getValue()).thenReturn(1);
+
+        SqlIdentifier tableComp = mock(SqlIdentifier.class);
+        when(tableComp.getSimple()).thenReturn("S");
+
+        SqlIdentifier fieldComp = mock(SqlIdentifier.class);
+        when(fieldComp.getSimple()).thenReturn("status");
+
+        SqlIdentifier identifier = mock(SqlIdentifier.class);
+        when(identifier.getComponent(0)).thenReturn(tableComp);
+        when(identifier.getComponent(1)).thenReturn(fieldComp);
+        when(identifier.toString()).thenReturn("S.status");
+
+        SqlBasicCall sqlNode = mock(SqlBasicCall.class);
+        when(sqlNode.getKind()).thenReturn(SqlKind.EQUALS);
+        when(sqlNode.getOperands()).thenReturn(new SqlNode[]{literal, identifier});
+
+        si.dealOneEqualCon(sqlNode, "s");
     }
 
 

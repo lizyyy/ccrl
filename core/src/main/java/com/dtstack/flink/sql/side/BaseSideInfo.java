@@ -218,7 +218,7 @@ public abstract class BaseSideInfo implements Serializable{
             sideTableName = joinInfo.getRightTableName();
             sideTableAlias = joinInfo.getRightTableAlias();
         }
-        boolean isSide = tableName.equals(sideTableName) || tableName.equals(sideTableAlias);
+        boolean isSide = tableName.equalsIgnoreCase(sideTableName) || tableName.equalsIgnoreCase(sideTableAlias);
         String errorMsg = "only support set side table constant field, error field " + identifier;
         Preconditions.checkState(isSide, errorMsg);
     }
