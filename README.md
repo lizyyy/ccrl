@@ -206,6 +206,16 @@ Since some players don't support HTTP chunked transmission, it's better to speci
 
     http://example.com[:port]/dir/streamname.mpd
 
+When `dash_nested on` is enabled, the MPD is served from a per-stream
+subdirectory:
+
+    http://example.com[:port]/dir/streamname/index.mpd
+
+The filename (`index`) can be changed with `dash_nested_mpd_name`, e.g. to
+`manifest.mpd`:
+
+    http://example.com[:port]/dir/streamname/manifest.mpd
+
 ## Sample Pictures
 
 ### RTMP ([JW Player](https://www.jwplayer.com)) & HTTP-FLV ([VLC](http://www.videolan.org))
@@ -393,6 +403,15 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
                 live on;
                 dash on;
                 dash_path /tmp/dash;
+            }
+
+            # DASH nested mode with custom MPD filename
+            application dash-nested {
+                live on;
+                dash on;
+                dash_path /tmp/dash;
+                dash_nested on;
+                dash_nested_mpd_name manifest;  # default: index
             }
         }
 

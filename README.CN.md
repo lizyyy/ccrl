@@ -206,6 +206,15 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
 
     http://example.com[:port]/dir/streamname.mpd
 
+启用 `dash_nested on` 后，MPD 文件位于每个流的子目录中:
+
+    http://example.com[:port]/dir/streamname/index.mpd
+
+文件名（`index`）可以通过 `dash_nested_mpd_name` 修改，例如改为
+`manifest.mpd`:
+
+    http://example.com[:port]/dir/streamname/manifest.mpd
+
 ## 示例图片
 
 ### RTMP ([JW Player](https://www.jwplayer.com)) & HTTP-FLV ([VLC](http://www.videolan.org))
@@ -392,6 +401,15 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
                 live on;
                 dash on;
                 dash_path /tmp/dash;
+            }
+
+            # DASH nested 模式，自定义 MPD 文件名
+            application dash-nested {
+                live on;
+                dash on;
+                dash_path /tmp/dash;
+                dash_nested on;
+                dash_nested_mpd_name manifest;  # 默认: index
             }
         }
 
