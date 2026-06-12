@@ -214,11 +214,15 @@ function update_mirror_settings_for_version() {
   if is_download_folder "$1" ; then
     g_mirror_folder_name="$1"
     g_mirror_url="${N_NODE_DOWNLOAD_MIRROR}/${g_mirror_folder_name}"
+    verbose_log "mirror" "download mirror: $(display_masked_url "${g_mirror_url}")"
   elif is_download_version "$1"; then
     [[ "$1" =~ ^([^/]+)/(.*) ]]
     local remote_folder="${BASH_REMATCH[1]}"
     g_mirror_folder_name="${remote_folder}"
     g_mirror_url="${N_NODE_DOWNLOAD_MIRROR}/${g_mirror_folder_name}"
+    verbose_log "mirror" "download mirror: $(display_masked_url "${g_mirror_url}")"
+  else
+    verbose_log "mirror" "release mirror: $(display_masked_url "${g_mirror_url}")"
   fi
 }
 
@@ -1522,6 +1526,11 @@ function show_diagnostics() {
   printf "\nn\n"
   echo "node mirror: $(display_masked_url "${N_NODE_MIRROR}")"
   echo "node downloads mirror: $(display_masked_url "${N_NODE_DOWNLOAD_MIRROR}")"
+  echo "release index: $(display_masked_url "${N_NODE_MIRROR}")/index.tab"
+  local stream
+  for stream in nightly next-nightly rc test release v8-canary; do
+    echo "${stream} index: $(display_masked_url "${N_NODE_DOWNLOAD_MIRROR}")/${stream}/index.tab"
+  done
   echo "install destination: ${N_PREFIX}"
   [[ -n "${N_PREFIX}" ]] && echo "PATH: ${PATH}"
   [[ -n "$N_ARCH" ]] && echo "default arch: $N_ARCH"
@@ -1748,6 +1757,7 @@ else
     i|install) shift; install "$1"; exit ;;
     download) shift; DOWNLOAD="true"; install "$1"; exit ;;
     N_TEST_DISPLAY_LATEST_RESOLVED_VERSION) shift; get_latest_resolved_version "$1" > /dev/null || exit 2; echo "${g_target_node}"; exit ;;
+    N_TEST_DISPLAY_MIRROR_URL) shift; update_mirror_settings_for_version "$1"; echo "${g_mirror_url}"; echo "${g_mirror_folder_name}"; echo "$(tarball_url "${2:-0.0.0}")"; exit ;;
     *) install "$1"; exit ;;
   esac
 fi
