@@ -39,6 +39,7 @@ check_PROGRAMS = \
     missing_regex_support_regression_suite \
     resource_error_handler_overflow_regression_suite \
     service_error_handler_overflow_regression_suite \
+    service_set_error_handler_nullptr_regression_suite \
     ssl_settings_to_handle_windows_paths_regression_suite \
     uncaught_exception_when_peer_closes_connection_regression_suite \
     uri_fails_to_handle_file_scheme_relative_paths_regression_suite \
@@ -85,6 +86,7 @@ web_socket_message_integration_suite_SOURCES = web_socket_message_integration_su
 missing_regex_support_regression_suite_SOURCES                         = missing_regex_support_regression_suite.cpp
 resource_error_handler_overflow_regression_suite_SOURCES               = resource_error_handler_overflow_regression_suite.cpp
 service_error_handler_overflow_regression_suite_SOURCES                = service_error_handler_overflow_regression_suite.cpp
+service_set_error_handler_nullptr_regression_suite_SOURCES             = service_set_error_handler_nullptr_regression_suite.cpp
 ssl_settings_to_handle_windows_paths_regression_suite_SOURCES           = ssl_settings_to_handle_windows_paths_regression_suite.cpp
 uncaught_exception_when_peer_closes_connection_regression_suite_SOURCES = uncaught_exception_when_peer_closes_connection_regression_suite.cpp
 uri_fails_to_handle_file_scheme_relative_paths_regression_suite_SOURCES = uri_fails_to_handle_file_scheme_relative_paths_regression_suite.cpp
