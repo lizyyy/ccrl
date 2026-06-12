@@ -117,7 +117,7 @@ public class DbValueConverter {
 	private Object convertColumnValueFromJavaSqlType(int sqlType, String value) throws ParseException {
 		switch (sqlType) {
 		case java.sql.Types.NUMERIC:
-		case java.sql.Types.DECIMAL: return java.math.BigDecimal.valueOf(Double.parseDouble(value));
+		case java.sql.Types.DECIMAL: return new java.math.BigDecimal(value);
 		
 		case java.sql.Types.BIT: //accepts "1" as true (e.g. SqlServer)
 		case java.sql.Types.BOOLEAN: return Boolean.valueOf("1".equals(value) ? "true" : value);

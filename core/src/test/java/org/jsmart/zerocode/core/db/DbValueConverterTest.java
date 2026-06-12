@@ -3,6 +3,7 @@ package org.jsmart.zerocode.core.db;
 import org.junit.Ignore;
 import org.junit.Test;
 
+import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
@@ -39,6 +40,20 @@ public class DbValueConverterTest extends DbTestBase {
 				new String[] { "VEXACT", "VDEC", "VFLOAT", "VREAL" },
 				new String[] { "102", "123.45", "234.56", "3.4561E+2" },
 				"[{VEXACT=102, VDEC=123.45, VFLOAT=234.56, VREAL=345.61}]");
+	}
+
+	@Test
+	public void convertHighPrecisionDecimal_NoDrift() throws SQLException {
+		// 26 significant digits — far beyond double's ~15-17 digit precision.
+		// Before the fix, Double.parseDouble silently corrupted trailing digits.
+		String highPrecisionValue = "1234567890123456.7890123456";
+		List<Map<String, Object>> rows = doTestConversion("", "HPTABLE",
+				"AMOUNT DECIMAL(38,10)",
+				new String[] { "AMOUNT" },
+				new String[] { highPrecisionValue },
+				null);
+		BigDecimal actual = (BigDecimal) rows.get(0).get("AMOUNT");
+		assertThat(actual.compareTo(new BigDecimal(highPrecisionValue)), equalTo(0));
 	}
 
 	@Ignore
