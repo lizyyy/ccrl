@@ -27,10 +27,12 @@
 #define PORT_9 9283
 #define PORT_10 9284
 #define PORT_11 9285
+#define PORT_12 9286
 #define PREFIX_WEBSOCKET "/websocket"
 #define MESSAGE "HelloFrom"
 #define MESSAGE_CLIENT "HelloFromClient"
 #define MESSAGE_SERVER "HelloFromServer"
+#define CLOSE_REASON "Normal closure"
 #define MESSAGE_EXT1 "Grut"
 #define MESSAGE_EXT2 "Plop"
 #define MESSAGE_EXT3 "Gnaa"
@@ -361,6 +363,39 @@ void websocket_origin_onclose_callback (const struct _u_request * request, struc
   o_free(websocket_onclose_user_data);
 }
 
+/* Close code/reason test callbacks */
+void websocket_manager_close_code_server_callback(const struct _u_request * request, struct _websocket_manager * websocket_manager, void * websocket_manager_user_data) {
+  UNUSED(request);
+  UNUSED(websocket_manager_user_data);
+  ck_assert_int_eq(ulfius_websocket_send_close_signal_with_code(websocket_manager, U_WEBSOCKET_CLOSE_STATUS_NORMAL, CLOSE_REASON), U_OK);
+}
+
+void websocket_onclose_close_code_server_callback(const struct _u_request * request, struct _websocket_manager * websocket_manager, void * websocket_onclose_user_data) {
+  UNUSED(request);
+  UNUSED(websocket_manager);
+  ck_assert_ptr_ne(websocket_onclose_user_data, NULL);
+  ck_assert_int_eq(*(uint16_t *)websocket_onclose_user_data, U_WEBSOCKET_CLOSE_STATUS_NORMAL);
+}
+
+void websocket_manager_close_code_client_callback(const struct _u_request * request, struct _websocket_manager * websocket_manager, void * websocket_manager_user_data) {
+  UNUSED(request);
+  UNUSED(websocket_manager_user_data);
+  ck_assert_int_eq(ulfius_websocket_send_close_signal_with_code(websocket_manager, U_WEBSOCKET_CLOSE_STATUS_NORMAL, CLOSE_REASON), U_OK);
+  while (ulfius_websocket_wait_close(websocket_manager, 50) == U_WEBSOCKET_STATUS_OPEN);
+}
+
+void websocket_onclose_close_code_client_callback(const struct _u_request * request, struct _websocket_manager * websocket_manager, void * websocket_onclose_user_data) {
+  UNUSED(request);
+  UNUSED(websocket_onclose_user_data);
+  ck_assert_int_eq(websocket_manager->close_code, U_WEBSOCKET_CLOSE_STATUS_NORMAL);
+}
+
+void websocket_manager_wait_close_callback(const struct _u_request * request, struct _websocket_manager * websocket_manager, void * websocket_manager_user_data) {
+  UNUSED(request);
+  UNUSED(websocket_manager_user_data);
+  while (ulfius_websocket_wait_close(websocket_manager, 50) == U_WEBSOCKET_STATUS_OPEN);
+}
+
 int websocket_extension1_message_out_perform(const uint8_t opcode, const uint64_t data_len_in, const char * data_in, uint64_t * data_len_out, char ** data_out, const uint64_t fragment_len, void * user_data, void * context) {
   UNUSED(opcode);
   UNUSED(fragment_len);
@@ -547,8 +582,24 @@ int callback_websocket_onclose (const struct _u_request * request, struct _u_res
   int ret;
   UNUSED(request);
   UNUSED(user_data);
-  
+
   ret = ulfius_set_websocket_response(response, NULL, NULL, NULL, NULL, &websocket_echo_message_callback, NULL, NULL, NULL);
+  ck_assert_int_eq(ret, U_OK);
+  return (ret == U_OK)?U_CALLBACK_CONTINUE:U_CALLBACK_ERROR;
+}
+
+int callback_websocket_close_code_server (const struct _u_request * request, struct _u_response * response, void * user_data) {
+  int ret;
+  UNUSED(request);
+  ret = ulfius_set_websocket_response(response, NULL, NULL, &websocket_manager_close_code_server_callback, NULL, NULL, NULL, &websocket_onclose_close_code_server_callback, user_data);
+  ck_assert_int_eq(ret, U_OK);
+  return (ret == U_OK)?U_CALLBACK_CONTINUE:U_CALLBACK_ERROR;
+}
+
+int callback_websocket_close_code_client (const struct _u_request * request, struct _u_response * response, void * user_data) {
+  int ret;
+  UNUSED(request);
+  ret = ulfius_set_websocket_response(response, NULL, NULL, &websocket_manager_wait_close_callback, NULL, NULL, NULL, &websocket_onclose_close_code_client_callback, user_data);
   ck_assert_int_eq(ret, U_OK);
   return (ret == U_OK)?U_CALLBACK_CONTINUE:U_CALLBACK_ERROR;
 }
@@ -1278,6 +1329,61 @@ START_TEST(test_ulfius_websocket_json_messages)
 }
 END_TEST
 
+START_TEST(test_ulfius_websocket_close_code_server)
+{
+  struct _u_instance instance;
+  struct _u_request request;
+  struct _u_response response;
+  struct _websocket_client_handler websocket_client_handler = {NULL, NULL};
+  char url[64];
+  uint16_t expected_close_code = U_WEBSOCKET_CLOSE_STATUS_NORMAL;
+
+  ck_assert_int_eq(ulfius_init_instance(&instance, PORT_12, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&instance, "GET", PREFIX_WEBSOCKET, NULL, 0, &callback_websocket_close_code_server, &expected_close_code), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&instance), U_OK);
+  sprintf(url, "ws://localhost:%d/%s", PORT_12, PREFIX_WEBSOCKET);
+
+  ulfius_init_request(&request);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_set_websocket_request(&request, url, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_open_websocket_client_connection(&request, NULL, NULL, &websocket_incoming_message_callback_empty, NULL, &websocket_onclose_close_code_server_callback, &expected_close_code, &websocket_client_handler, &response), U_OK);
+  ck_assert_int_eq(ulfius_websocket_client_connection_wait_close(&websocket_client_handler, 0), U_WEBSOCKET_STATUS_CLOSE);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  usleep(50);
+  ck_assert_int_eq(ulfius_stop_framework(&instance), U_OK);
+  ulfius_clean_instance(&instance);
+}
+END_TEST
+
+START_TEST(test_ulfius_websocket_close_code_client)
+{
+  struct _u_instance instance;
+  struct _u_request request;
+  struct _u_response response;
+  struct _websocket_client_handler websocket_client_handler = {NULL, NULL};
+  char url[64];
+
+  ck_assert_int_eq(ulfius_init_instance(&instance, PORT_12, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&instance, "GET", PREFIX_WEBSOCKET, NULL, 0, &callback_websocket_close_code_client, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&instance), U_OK);
+  sprintf(url, "ws://localhost:%d/%s", PORT_12, PREFIX_WEBSOCKET);
+
+  ulfius_init_request(&request);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_set_websocket_request(&request, url, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_open_websocket_client_connection(&request, &websocket_manager_close_code_client_callback, NULL, NULL, NULL, NULL, NULL, &websocket_client_handler, &response), U_OK);
+  ck_assert_int_eq(ulfius_websocket_client_connection_wait_close(&websocket_client_handler, 0), U_WEBSOCKET_STATUS_CLOSE);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  usleep(50);
+  ck_assert_int_eq(ulfius_stop_framework(&instance), U_OK);
+  ulfius_clean_instance(&instance);
+}
+END_TEST
+
 #endif
 
 static Suite *ulfius_suite(void)
@@ -1303,6 +1409,8 @@ static Suite *ulfius_suite(void)
 #endif
 	tcase_add_test(tc_websocket, test_ulfius_websocket_origin);
 	tcase_add_test(tc_websocket, test_ulfius_websocket_json_messages);
+	tcase_add_test(tc_websocket, test_ulfius_websocket_close_code_server);
+	tcase_add_test(tc_websocket, test_ulfius_websocket_close_code_client);
 #endif
 	tcase_set_timeout(tc_websocket, 30);
 	suite_add_tcase(s, tc_websocket);

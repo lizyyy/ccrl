@@ -673,7 +673,23 @@ static void * ulfius_thread_websocket(void * data) {
     }
     while (websocket->websocket_manager->connected && ret == U_OK) {
       if (websocket->websocket_manager->close_flag) {
-        if (ulfius_websocket_send_message(websocket->websocket_manager, U_WEBSOCKET_OPCODE_CLOSE, 0, NULL) != U_OK) {
+        // Build close payload with code and reason if available
+        char close_payload[125];
+        size_t close_payload_len = 0;
+        if (websocket->websocket_manager->close_code != U_WEBSOCKET_CLOSE_STATUS_NO_STATUS) {
+          close_payload[0] = (uint8_t)((websocket->websocket_manager->close_code >> 8) & 0xFF);
+          close_payload[1] = (uint8_t)(websocket->websocket_manager->close_code & 0xFF);
+          close_payload_len = 2;
+          if (websocket->websocket_manager->close_reason != NULL) {
+            size_t reason_len = o_strlen(websocket->websocket_manager->close_reason);
+            if (reason_len > 123) reason_len = 123;
+            if (reason_len > 0) {
+              memcpy(close_payload + 2, websocket->websocket_manager->close_reason, reason_len);
+              close_payload_len = 2 + reason_len;
+            }
+          }
+        }
+        if (ulfius_websocket_send_message(websocket->websocket_manager, U_WEBSOCKET_OPCODE_CLOSE, close_payload_len, close_payload_len ? close_payload : NULL) != U_OK) {
           y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error sending close message on close_flag");
         }
         websocket->websocket_manager->connected = 0;
@@ -682,8 +698,23 @@ static void * ulfius_thread_websocket(void * data) {
           message = NULL;
           if (ulfius_read_incoming_message(websocket->websocket_manager, &message) == U_OK) {
             if (message->opcode == U_WEBSOCKET_OPCODE_CLOSE && message->fin) {
-              // Send close command back, then close the socket
-              if (message->data_len <= 125) {
+              // Parse and store received close code and reason
+              if (message->data_len >= 2) {
+                websocket->websocket_manager->close_code = (uint16_t)(((uint8_t)message->data[0] << 8) | (uint8_t)message->data[1]);
+                if (message->data_len > 2) {
+                  o_free(websocket->websocket_manager->close_reason);
+                  websocket->websocket_manager->close_reason = o_strndup(message->data + 2, message->data_len - 2);
+                }
+              }
+              // Send close response echoing the received code
+              if (message->data_len >= 2 && message->data_len <= 125) {
+                char close_resp[125];
+                close_resp[0] = message->data[0];
+                close_resp[1] = message->data[1];
+                if (ulfius_send_websocket_message_managed(websocket->websocket_manager, U_WEBSOCKET_OPCODE_CLOSE, 0, 2, close_resp, 0) != U_OK) {
+                  y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error sending close command");
+                }
+              } else {
                 if (ulfius_send_websocket_message_managed(websocket->websocket_manager, U_WEBSOCKET_OPCODE_CLOSE, 0, 0, NULL, 0) != U_OK) {
                   y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error sending close command");
                 }
@@ -1505,7 +1536,23 @@ int ulfius_websocket_send_fragmented_message(struct _websocket_manager * websock
 
   if (websocket_manager != NULL && websocket_manager->connected) {
     if (opcode == U_WEBSOCKET_OPCODE_CLOSE) {
-      if (ulfius_send_websocket_message_managed(websocket_manager, U_WEBSOCKET_OPCODE_CLOSE, 0, 0, NULL, 0) == U_OK) {
+      // Build close payload with code and reason if available
+      char close_payload[125];
+      size_t close_payload_len = 0;
+      if (websocket_manager->close_code != U_WEBSOCKET_CLOSE_STATUS_NO_STATUS) {
+        close_payload[0] = (uint8_t)((websocket_manager->close_code >> 8) & 0xFF);
+        close_payload[1] = (uint8_t)(websocket_manager->close_code & 0xFF);
+        close_payload_len = 2;
+        if (websocket_manager->close_reason != NULL) {
+          size_t reason_len = o_strlen(websocket_manager->close_reason);
+          if (reason_len > 123) reason_len = 123;
+          if (reason_len > 0) {
+            memcpy(close_payload + 2, websocket_manager->close_reason, reason_len);
+            close_payload_len = 2 + reason_len;
+          }
+        }
+      }
+      if (ulfius_send_websocket_message_managed(websocket_manager, U_WEBSOCKET_OPCODE_CLOSE, 0, close_payload_len, close_payload_len ? close_payload : NULL, 0) == U_OK) {
         // If message sent is U_WEBSOCKET_OPCODE_CLOSE, wait for the close response for WEBSOCKET_MAX_CLOSE_TRY messages max, then close the connection
         do {
           if (is_websocket_data_available(websocket_manager)) {
@@ -1513,6 +1560,14 @@ int ulfius_websocket_send_fragmented_message(struct _websocket_manager * websock
             ret_message = ulfius_read_incoming_message(websocket_manager, &message);
             if (ret_message == U_OK && message != NULL) {
               if (message->opcode == U_WEBSOCKET_OPCODE_CLOSE) {
+                // Parse close code/reason from response
+                if (message->data_len >= 2) {
+                  websocket_manager->close_code = (uint16_t)(((uint8_t)message->data[0] << 8) | (uint8_t)message->data[1]);
+                  if (message->data_len > 2) {
+                    o_free(websocket_manager->close_reason);
+                    websocket_manager->close_reason = o_strndup(message->data + 2, message->data_len - 2);
+                  }
+                }
                 websocket_manager->connected = 0;
               }
             } else {
@@ -1766,6 +1821,8 @@ int ulfius_init_websocket_manager(struct _websocket_manager * websocket_manager)
     websocket_manager->tcp_sock = 0;
     websocket_manager->protocol = NULL;
     websocket_manager->extensions = NULL;
+    websocket_manager->close_code = U_WEBSOCKET_CLOSE_STATUS_NO_STATUS;
+    websocket_manager->close_reason = NULL;
     websocket_manager->rsv_expected = 0;
 #ifndef U_DISABLE_WS_MESSAGE_LIST
     websocket_manager->keep_messages = U_WEBSOCKET_KEEP_INCOMING|U_WEBSOCKET_KEEP_OUTCOMING;
@@ -1825,6 +1882,8 @@ void ulfius_clear_websocket_manager(struct _websocket_manager * websocket_manage
 #endif
     o_free(websocket_manager->protocol);
     o_free(websocket_manager->extensions);
+    o_free(websocket_manager->close_reason);
+    websocket_manager->close_reason = NULL;
     if ((len = pointer_list_size(websocket_manager->websocket_extension_list))) {
       for (i=0; i<len; i++) {
         extension = pointer_list_get_at(websocket_manager->websocket_extension_list, i);
@@ -2289,6 +2348,32 @@ int ulfius_add_websocket_deflate_extension(struct _u_response * response) {
 int ulfius_websocket_send_close_signal(struct _websocket_manager * websocket_manager) {
   if (websocket_manager != NULL) {
 
+    websocket_manager->close_flag = 1;
+    return U_OK;
+  } else {
+    return U_ERROR_PARAMS;
+  }
+}
+
+/**
+ * Sets the websocket in closing mode with a specific close code and reason
+ * The websocket will not necessarily be closed at the return of this function,
+ * it will process through the end of the `websocket_manager_callback`
+ * and the `websocket_onclose_callback` calls first.
+ * return U_OK on success
+ * or U_ERROR on error
+ */
+int ulfius_websocket_send_close_signal_with_code(struct _websocket_manager * websocket_manager,
+                                                  const uint16_t close_code,
+                                                  const char * close_reason) {
+  if (websocket_manager != NULL) {
+    websocket_manager->close_code = close_code;
+    o_free(websocket_manager->close_reason);
+    if (close_reason != NULL) {
+      websocket_manager->close_reason = o_strdup(close_reason);
+    } else {
+      websocket_manager->close_reason = NULL;
+    }
     websocket_manager->close_flag = 1;
     return U_OK;
   } else {
@@ -2772,6 +2857,21 @@ int ulfius_add_websocket_client_deflate_extension(struct _websocket_client_handl
 int ulfius_websocket_client_connection_send_close_signal(struct _websocket_client_handler * websocket_client_handler) {
   if (websocket_client_handler != NULL) {
     return ulfius_websocket_send_close_signal(websocket_client_handler->websocket->websocket_manager);
+  } else {
+    return U_ERROR_PARAMS;
+  }
+}
+
+/**
+ * Send a close signal to the websocket with a specific close code and reason
+ * return U_OK when the signal is sent
+ * or U_ERROR on error
+ */
+int ulfius_websocket_client_connection_send_close_signal_with_code(struct _websocket_client_handler * websocket_client_handler,
+                                                                     const uint16_t close_code,
+                                                                     const char * close_reason) {
+  if (websocket_client_handler != NULL) {
+    return ulfius_websocket_send_close_signal_with_code(websocket_client_handler->websocket->websocket_manager, close_code, close_reason);
   } else {
     return U_ERROR_PARAMS;
   }

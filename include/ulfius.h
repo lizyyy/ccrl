@@ -1540,6 +1540,20 @@ int u_map_empty(struct _u_map * u_map);
 #define U_WEBSOCKET_STATUS_CLOSE 1
 #define U_WEBSOCKET_STATUS_ERROR 2
 
+/* WebSocket close status codes (RFC 6455 section 7.4.1) */
+#define U_WEBSOCKET_CLOSE_STATUS_NORMAL          1000
+#define U_WEBSOCKET_CLOSE_STATUS_GOING_AWAY      1001
+#define U_WEBSOCKET_CLOSE_STATUS_PROTOCOL_ERROR  1002
+#define U_WEBSOCKET_CLOSE_STATUS_UNSUPPORTED     1003
+/* 1004 is reserved */
+#define U_WEBSOCKET_CLOSE_STATUS_NO_STATUS       1005
+#define U_WEBSOCKET_CLOSE_STATUS_ABNORMAL        1006
+#define U_WEBSOCKET_CLOSE_STATUS_INVALID_DATA    1007
+#define U_WEBSOCKET_CLOSE_STATUS_POLICY_VIOLATION 1008
+#define U_WEBSOCKET_CLOSE_STATUS_MESSAGE_TOO_BIG 1009
+#define U_WEBSOCKET_CLOSE_STATUS_EXTENSION_NEEDED 1010
+#define U_WEBSOCKET_CLOSE_STATUS_SERVER_ERROR    1011
+
 #define U_WEBSOCKET_RSV1 0x40
 #define U_WEBSOCKET_RSV2 0x20
 #define U_WEBSOCKET_RSV3 0x10
@@ -1630,6 +1644,8 @@ struct _websocket_manager {
   int                              connected; /* !< flag to know if the websocket is connected or not */
   int                              ping_sent; /* !< flag to know if the websocket has sent a ping frame or not, before receiving a pong */
   int                              close_flag; /* !< flag to set before closing a websocket */
+  uint16_t                         close_code; /* !< close code sent or received (RFC 6455), default U_WEBSOCKET_CLOSE_STATUS_NO_STATUS */
+  char                           * close_reason; /* !< close reason sent or received (UTF-8), may be NULL */
   MHD_socket                       mhd_sock; /* !< reference to libmicrohttpd's socket for websocket server */
   int                              tcp_sock; /* !< tcp socket for websocket client */
   int                              tls; /* !< set to 1 if the websocket is in a TLS socket */
@@ -1948,6 +1964,22 @@ int ulfius_add_websocket_deflate_extension(struct _u_response * response);
 int ulfius_websocket_send_close_signal(struct _websocket_manager * websocket_manager);
 
 /**
+ * Sets the websocket in closing mode with a specific close code and reason
+ * The websocket will not necessarily be closed at the return of this function,
+ * it will process through the end of the `websocket_manager_callback`
+ * and the `websocket_onclose_callback` calls first.
+ * This function has no effect if the websocket isn't connected
+ * @param websocket_manager the _websocket_manager to send close signal to
+ * @param close_code the close status code to send (RFC 6455 section 7.4),
+ *        use U_WEBSOCKET_CLOSE_STATUS_* constants
+ * @param close_reason a UTF-8 string containing the reason for closing, may be NULL
+ * @return U_OK on success, U_ERROR on error
+ */
+int ulfius_websocket_send_close_signal_with_code(struct _websocket_manager * websocket_manager,
+                                                  const uint16_t close_code,
+                                                  const char * close_reason);
+
+/**
  * Get the websocket status
  * @param websocket_manager the _websocket_manager to analyze
  * @return the status of the websocket connection
@@ -2068,6 +2100,17 @@ int ulfius_add_websocket_client_deflate_extension(struct _websocket_client_handl
  * @return U_OK when the signal is sent, U_ERROR on error
  */
 int ulfius_websocket_client_connection_send_close_signal(struct _websocket_client_handler * websocket_client_handler);
+
+/**
+ * Send a close signal to the websocket with a specific close code and reason
+ * @param websocket_client_handler the handler to the websocket connection
+ * @param close_code the close status code to send (RFC 6455 section 7.4)
+ * @param close_reason a UTF-8 string containing the reason for closing, may be NULL
+ * @return U_OK when the signal is sent, U_ERROR on error
+ */
+int ulfius_websocket_client_connection_send_close_signal_with_code(struct _websocket_client_handler * websocket_client_handler,
+                                                                     const uint16_t close_code,
+                                                                     const char * close_reason);
 
 /**
  * Closes a websocket client connection
