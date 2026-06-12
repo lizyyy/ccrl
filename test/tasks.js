@@ -579,6 +579,43 @@ describe('tasks', () => {
     ]);
   });
 
+  test('should warn on unknown hook names', async () => {
+    const container = getContainer({
+      hooks: {
+        'before:init': 'echo ok',
+        'before:fakehook': 'echo should-not-run',
+        'after:nonexistent:bump': 'echo also-not-run'
+      }
+    });
+
+    await runTasks({}, container);
+
+    const warnings = log.warn.mock.calls.map(call => call.arguments[0]);
+    assert(warnings.some(msg => msg.includes('before:fakehook')), 'should warn about before:fakehook');
+    assert(warnings.some(msg => msg.includes('after:nonexistent:bump')), 'should warn about after:nonexistent:bump');
+    assert(!warnings.some(msg => msg.includes('before:init')), 'should not warn about valid hooks');
+  });
+
+  test('should accept both string and array hook formats', async t => {
+    const container = getContainer({
+      hooks: {
+        'before:init': 'echo single-string',
+        'after:init': ['echo array-first', 'echo array-second']
+      }
+    });
+    const exec = t.mock.method(container.shell, 'execFormattedCommand');
+
+    await runTasks({}, container);
+
+    const commands = getArgs(exec, 'echo');
+    assert(commands.includes('echo single-string'), 'should run string hook');
+    assert(commands.includes('echo array-first'), 'should run first array hook');
+    assert(commands.includes('echo array-second'), 'should run second array hook');
+    const firstIdx = commands.indexOf('echo array-first');
+    const secondIdx = commands.indexOf('echo array-second');
+    assert(firstIdx < secondIdx, 'array hooks should run in order');
+  });
+
   test('should show changelog preview by default', async () => {
     gitAdd('{"name":"my-package","version":"1.2.3"}', 'package.json', 'Add package.json');
     childProcess.execSync('git tag 1.2.3', execOpts);

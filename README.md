@@ -225,11 +225,11 @@ Use script hooks to run shell commands at any moment during the release process 
 
 The format is `[prefix]:[hook]` or `[prefix]:[plugin]:[hook]`:
 
-| part   | value                                       |
-| ------ | ------------------------------------------- |
-| prefix | `before` or `after`                         |
-| plugin | `version`, `git`, `npm`, `github`, `gitlab` |
-| hook   | `init`, `bump`, `release`                   |
+| part   | value                                                              |
+| ------ | ------------------------------------------------------------------ |
+| prefix | `before` or `after`                                                |
+| plugin | `version`, `git`, `npm`, `github`, `gitlab`                        |
+| hook   | `init`, `beforeBump`, `bump`, `beforeRelease`, `release`, `afterRelease` |
 
 Use the optional `:plugin` part in the middle to hook into a life cycle method exactly before or after any plugin.
 
@@ -271,8 +271,9 @@ available in the `init` hook.
 
 Use `--verbose` to log the output of the commands.
 
-For the sake of verbosity, the full list of hooks is actually: `init`, `beforeBump`, `bump`, `beforeRelease`, `release`
-or `afterRelease`. However, hooks like `before:beforeRelease` look weird and are usually not useful in practice.
+For the sake of verbosity, the full list of hooks is: `init`, `beforeBump`, `bump`, `beforeRelease`, `release`
+or `afterRelease`. Hooks like `before:beforeRelease` look weird and are usually not useful in practice.
+Unknown hook names will be warned about and ignored.
 
 Note that arguments need to be quoted properly when used from the command line:
 

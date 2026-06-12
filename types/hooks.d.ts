@@ -1,47 +1,83 @@
 export type HookPrefix = 'before' | 'after';
 export type InternalPlugin = 'version' | 'git' | 'npm' | 'github' | 'gitlab';
-export type HookName = 'init' | 'bump' | 'release';
+export type HookName = 'init' | 'beforeBump' | 'bump' | 'beforeRelease' | 'release' | 'afterRelease';
 
 export type Hooks = {
   ['before:init']?: string | string[];
+  ['before:beforeBump']?: string | string[];
   ['before:bump']?: string | string[];
+  ['before:beforeRelease']?: string | string[];
   ['before:release']?: string | string[];
+  ['before:afterRelease']?: string | string[];
   ['after:init']?: string | string[];
+  ['after:beforeBump']?: string | string[];
   ['after:bump']?: string | string[];
+  ['after:beforeRelease']?: string | string[];
   ['after:release']?: string | string[];
+  ['after:afterRelease']?: string | string[];
 
   ['before:version:init']?: string | string[];
+  ['before:version:beforeBump']?: string | string[];
   ['before:version:bump']?: string | string[];
+  ['before:version:beforeRelease']?: string | string[];
   ['before:version:release']?: string | string[];
+  ['before:version:afterRelease']?: string | string[];
   ['after:version:init']?: string | string[];
+  ['after:version:beforeBump']?: string | string[];
   ['after:version:bump']?: string | string[];
+  ['after:version:beforeRelease']?: string | string[];
   ['after:version:release']?: string | string[];
+  ['after:version:afterRelease']?: string | string[];
 
   ['before:git:init']?: string | string[];
+  ['before:git:beforeBump']?: string | string[];
   ['before:git:bump']?: string | string[];
+  ['before:git:beforeRelease']?: string | string[];
   ['before:git:release']?: string | string[];
+  ['before:git:afterRelease']?: string | string[];
   ['after:git:init']?: string | string[];
+  ['after:git:beforeBump']?: string | string[];
   ['after:git:bump']?: string | string[];
+  ['after:git:beforeRelease']?: string | string[];
   ['after:git:release']?: string | string[];
+  ['after:git:afterRelease']?: string | string[];
 
   ['before:npm:init']?: string | string[];
+  ['before:npm:beforeBump']?: string | string[];
   ['before:npm:bump']?: string | string[];
+  ['before:npm:beforeRelease']?: string | string[];
   ['before:npm:release']?: string | string[];
+  ['before:npm:afterRelease']?: string | string[];
   ['after:npm:init']?: string | string[];
+  ['after:npm:beforeBump']?: string | string[];
   ['after:npm:bump']?: string | string[];
+  ['after:npm:beforeRelease']?: string | string[];
   ['after:npm:release']?: string | string[];
+  ['after:npm:afterRelease']?: string | string[];
 
   ['before:github:init']?: string | string[];
+  ['before:github:beforeBump']?: string | string[];
   ['before:github:bump']?: string | string[];
+  ['before:github:beforeRelease']?: string | string[];
   ['before:github:release']?: string | string[];
+  ['before:github:afterRelease']?: string | string[];
   ['after:github:init']?: string | string[];
+  ['after:github:beforeBump']?: string | string[];
   ['after:github:bump']?: string | string[];
+  ['after:github:beforeRelease']?: string | string[];
   ['after:github:release']?: string | string[];
+  ['after:github:afterRelease']?: string | string[];
 
   ['before:gitlab:init']?: string | string[];
+  ['before:gitlab:beforeBump']?: string | string[];
   ['before:gitlab:bump']?: string | string[];
+  ['before:gitlab:beforeRelease']?: string | string[];
   ['before:gitlab:release']?: string | string[];
+  ['before:gitlab:afterRelease']?: string | string[];
   ['after:gitlab:init']?: string | string[];
+  ['after:gitlab:beforeBump']?: string | string[];
   ['after:gitlab:bump']?: string | string[];
+  ['after:gitlab:beforeRelease']?: string | string[];
   ['after:gitlab:release']?: string | string[];
+  ['after:gitlab:afterRelease']?: string | string[];
 };
