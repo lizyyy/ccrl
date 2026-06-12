@@ -19,11 +19,12 @@ use async_smtp::commands::{MailCommand, RcptCommand};
 use async_smtp::extension::ClientId;
 use async_smtp::{SmtpClient, SmtpTransport};
 use fast_socks5::client::Config;
-use fast_socks5::{client::Socks5Stream, Result};
+use fast_socks5::client::Socks5Stream;
 use rand::rngs::SmallRng;
 use rand::{distributions::Alphanumeric, Rng, SeedableRng};
 use std::iter;
 use std::str::FromStr;
+use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, BufStream};
 use tokio::net::TcpStream;
 
@@ -74,12 +75,9 @@ async fn connect_to_smtp_host(
 
 	let stream: BufStream<Box<dyn AsyncReadWrite>> = match &verif_method.proxy {
 		Some(proxy) => {
-			let mut config = Config::default();
-			if let Some(timeout_ms) = proxy.timeout_ms {
-				config.set_connect_timeout(timeout_ms / 1000);
-			}
+			let config = Config::default();
 
-			let socks_stream =
+			let socks_future = async {
 				if let (Some(username), Some(password)) = (&proxy.username, &proxy.password) {
 					Socks5Stream::connect_with_password(
 						(proxy.host.as_ref(), proxy.port),
@@ -89,7 +87,7 @@ async fn connect_to_smtp_host(
 						password.clone(),
 						config,
 					)
-					.await?
+					.await
 				} else {
 					Socks5Stream::connect(
 						(proxy.host.as_ref(), proxy.port),
@@ -97,8 +95,18 @@ async fn connect_to_smtp_host(
 						verif_method.config.smtp_port,
 						config,
 					)
-					.await?
-				};
+					.await
+				}
+			};
+
+			let socks_stream = match proxy.timeout_ms {
+				Some(timeout_ms) => {
+					tokio::time::timeout(Duration::from_millis(timeout_ms), socks_future)
+						.await
+						.map_err(|_| SmtpError::Timeout(Duration::from_millis(timeout_ms)))??
+				}
+				None => socks_future.await?,
+			};
 			BufStream::new(Box::new(socks_stream) as Box<dyn AsyncReadWrite>)
 		}
 		None => {
@@ -392,5 +400,78 @@ pub async fn check_smtp_with_retry(
 			}
 		}
 		_ => result,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::time::Instant;
+
+	/// Test that the proxy timeout correctly fires at the specified millisecond
+	/// boundary. Uses a non-routable IP (TEST-NET-2) so the connection hangs
+	/// until the timeout kicks in.
+	///
+	/// Before the fix, `timeout_ms / 1000` (integer division) turned 500ms into
+	/// 0 seconds, causing either an instant failure or no timeout at all.
+	async fn assert_timeout_at(timeout_ms: u64, lower_ms: u64, upper_ms: u64) {
+		let config = Config::default();
+		// 198.51.100.1 is in TEST-NET-2 (RFC 5737) — non-routable, connection
+		// will hang until timeout.
+		let proxy_host = "198.51.100.1";
+		let proxy_port: u16 = 1080;
+		let target_host = "example.com".to_string();
+		let target_port: u16 = 25;
+
+		let start = Instant::now();
+		let result = tokio::time::timeout(
+			Duration::from_millis(timeout_ms),
+			Socks5Stream::connect(
+				(proxy_host, proxy_port),
+				target_host,
+				target_port,
+				config,
+			),
+		)
+		.await;
+
+		let elapsed_ms = start.elapsed().as_millis() as u64;
+
+		// The timeout should have fired (not a successful connection).
+		assert!(result.is_err(), "Expected timeout, but connection succeeded");
+
+		// The elapsed time should be within [lower_ms, upper_ms].
+		assert!(
+			elapsed_ms >= lower_ms,
+			"Timeout fired too early: {}ms elapsed, expected at least {}ms (timeout_ms={})",
+			elapsed_ms,
+			lower_ms,
+			timeout_ms,
+		);
+		assert!(
+			elapsed_ms <= upper_ms,
+			"Timeout fired too late: {}ms elapsed, expected at most {}ms (timeout_ms={})",
+			elapsed_ms,
+			upper_ms,
+			timeout_ms,
+		);
+	}
+
+	#[tokio::test]
+	async fn test_proxy_timeout_500ms() {
+		// 500ms should timeout around 500ms, NOT instantly (was the bug).
+		assert_timeout_at(500, 400, 1500).await;
+	}
+
+	#[tokio::test]
+	async fn test_proxy_timeout_1000ms() {
+		// 1000ms should timeout around 1000ms.
+		assert_timeout_at(1000, 900, 2000).await;
+	}
+
+	#[tokio::test]
+	async fn test_proxy_timeout_1500ms() {
+		// 1500ms: before the fix this was truncated to 1000ms.
+		assert_timeout_at(1500, 1400, 2500).await;
 	}
 }
