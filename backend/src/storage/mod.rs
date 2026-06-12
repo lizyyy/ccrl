@@ -21,7 +21,7 @@ pub mod postgres;
 use crate::worker::do_work::{CheckEmailTask, TaskError};
 use check_if_email_exists::CheckEmailOutput;
 use error::StorageError;
-use postgres::PostgresStorage;
+use postgres::{PostgresStorage, StoreOutcome};
 use std::fmt::Debug;
 
 #[derive(Debug, Default)]
@@ -37,10 +37,11 @@ impl StorageAdapter {
 		task: &CheckEmailTask,
 		worker_output: &Result<CheckEmailOutput, TaskError>,
 		extra: Option<serde_json::Value>,
-	) -> Result<(), StorageError> {
+	) -> Result<StoreOutcome, StorageError> {
 		match self {
 			StorageAdapter::Postgres(storage) => storage.store(task, worker_output, extra).await,
-			StorageAdapter::Noop => Ok(()),
+			// Noop: always report as inserted (nothing to deduplicate).
+			StorageAdapter::Noop => Ok(StoreOutcome { inserted: true }),
 		}
 	}
 

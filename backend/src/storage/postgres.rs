@@ -21,6 +21,15 @@ use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 use tracing::{debug, info};
 
+/// Outcome of a store operation, indicating whether a new row was inserted
+/// or the insert was skipped due to a duplicate (idempotency guard).
+#[derive(Debug)]
+pub struct StoreOutcome {
+	/// `true` if a new row was inserted, `false` if the insert was skipped
+	/// because a result for the same (job_id, email) already exists.
+	pub inserted: bool,
+}
+
 #[derive(Debug)]
 pub struct PostgresStorage {
 	pub pg_pool: PgPool,
@@ -47,53 +56,58 @@ impl PostgresStorage {
 		task: &CheckEmailTask,
 		worker_output: &Result<CheckEmailOutput, TaskError>,
 		extra: Option<serde_json::Value>,
-	) -> Result<(), StorageError> {
+	) -> Result<StoreOutcome, StorageError> {
 		let payload_json = serde_json::to_value(task)?;
+		let email = &task.input.to_email;
+		let job_id = match task.job_id {
+			CheckEmailJobId::Bulk(job_id) => Some(job_id),
+			CheckEmailJobId::SingleShot => None,
+		};
 
-		match worker_output {
+		let rows_affected = match worker_output {
 			Ok(output) => {
 				let output_json = serde_json::to_value(output)?;
 
 				sqlx::query!(
 					r#"
-					INSERT INTO v1_task_result (payload, job_id, extra, result)
-					VALUES ($1, $2, $3, $4)
-					RETURNING id
+					INSERT INTO v1_task_result (payload, job_id, email, extra, result)
+					VALUES ($1, $2, $3, $4, $5)
+					ON CONFLICT DO NOTHING
 					"#,
 					payload_json,
-					match task.job_id {
-						CheckEmailJobId::Bulk(job_id) => Some(job_id),
-						CheckEmailJobId::SingleShot => None,
-					},
+					job_id,
+					email,
 					extra,
 					output_json,
 				)
-				.fetch_one(&self.pg_pool)
-				.await?;
+				.execute(&self.pg_pool)
+				.await?
+				.rows_affected()
 			}
 			Err(err) => {
 				sqlx::query!(
 					r#"
-					INSERT INTO v1_task_result (payload, job_id, extra, error)
-					VALUES ($1, $2, $3, $4)
-					RETURNING id
+					INSERT INTO v1_task_result (payload, job_id, email, extra, error)
+					VALUES ($1, $2, $3, $4, $5)
+					ON CONFLICT DO NOTHING
 					"#,
 					payload_json,
-					match task.job_id {
-						CheckEmailJobId::Bulk(job_id) => Some(job_id),
-						CheckEmailJobId::SingleShot => None,
-					},
+					job_id,
+					email,
 					extra,
 					err.to_string(),
 				)
-				.fetch_one(&self.pg_pool)
-				.await?;
+				.execute(&self.pg_pool)
+				.await?
+				.rows_affected()
 			}
-		}
+		};
 
-		debug!(target: LOG_TARGET, email=?task.input.to_email, "Wrote to DB");
+		let inserted = rows_affected > 0;
 
-		Ok(())
+		debug!(target: LOG_TARGET, email=?task.input.to_email, inserted=inserted, "Wrote to DB");
+
+		Ok(StoreOutcome { inserted })
 	}
 
 	pub fn get_extra(&self) -> Option<serde_json::Value> {

@@ -155,13 +155,24 @@ pub(crate) async fn do_check_email_work(
 
 			// Store the result.
 			let storage = config.get_storage_adapter();
-			storage
+			let outcome = storage
 				.store(task, &worker_output, storage.get_extra())
 				.await?;
 
-			// If we're in the Commercial License Trial, we also store the
-			// result by sending it to back to Reacher.
-			send_to_reacher(config, &task.input.to_email, &worker_output).await?;
+			// Only fire side-effects (send_to_reacher) if this was a genuinely
+			// new result. On redelivery, the result may already exist in DB, and
+			// we skip to avoid duplicate external calls.
+			if outcome.inserted {
+				// If we're in the Commercial License Trial, we also store the
+				// result by sending it to back to Reacher.
+				send_to_reacher(config, &task.input.to_email, &worker_output).await?;
+			} else {
+				info!(target: LOG_TARGET,
+					email=task.input.to_email,
+					job_id=?task.job_id,
+					"Duplicate result skipped (idempotency guard)",
+				);
+			}
 
 			info!(target: LOG_TARGET,
 				email=task.input.to_email,
