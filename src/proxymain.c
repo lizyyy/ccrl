@@ -7,9 +7,22 @@
 */
 
 #include "proxy.h"
+#include "haproxyv2.h"
 #ifdef __linux__
 #include <sched.h>
 #endif
+
+/*
+   Read one byte from the client without consuming it, so the v1 / plain
+   connection handling can run unchanged when the stream is not a PROXY v2
+   header. The byte is already sitting in the client read buffer maintained by
+   sockgetcharcli(); we only rewind the read cursor (clioffset) to put it back.
+*/
+static int haproxy_peekbyte(struct clientparam *param, int to){
+	int c = sockgetcharcli(param, to, 0);
+	if(c != EOF) param->clioffset--;
+	return c;
+}
 
 #define param ((struct clientparam *) p)
 #ifdef _WIN32
@@ -78,33 +91,73 @@ void * threadfunc (void *p) {
 #endif
 
 	if(param->srv->haproxy){
-	    char buf[128];
-	    int i;
-	    i = sockgetlinebuf(param, CLIENT, (unsigned char *)buf, sizeof(buf)-1, '\n', conf.timeouts[STRING_S]);
-	    if(i > 12 && !strncasecmp(buf, "PROXY TCP", 9)){
-		char *token, *token2=NULL;
-		unsigned short u1=0, u2=0;
-		buf[i] = 0;
-		token = strchr(buf, ' ');
-		if(token) token = strchr(token+1, ' ');
-		if(token) token++;
-		if(token) token2 = strchr(token+1, ' ');
-		if(token2) {
-		    *token2 = 0;
-		    getip46(46, (unsigned char*) token, (struct sockaddr *)&param->sincr);
-		    token = token2+1;
-		    token2 = strchr(token, ' ');
+	    int peekc = haproxy_peekbyte(param, conf.timeouts[STRING_S]);
+	    if(peekc == 0x0D){
+		/* PROXY protocol v2 (binary): the signature begins with 0x0D */
+		unsigned char hdr[HAPROXY_V2_HDRLEN], abuf[HAPROXY_V2_HDRLEN + 256];
+		int hlen;
+		hlen = sockgetlinebuf(param, CLIENT, hdr, HAPROXY_V2_HDRLEN, EOF, conf.timeouts[STRING_S]);
+		if(hlen == HAPROXY_V2_HDRLEN && !memcmp(hdr, HAPROXY_V2_SIG, HAPROXY_V2_SIGLEN)){
+		    unsigned advlen = ((unsigned)hdr[14] << 8) | (unsigned)hdr[15];
+		    unsigned toread = (advlen > sizeof(abuf) - HAPROXY_V2_HDRLEN)? (unsigned)(sizeof(abuf) - HAPROXY_V2_HDRLEN) : advlen;
+		    unsigned got = 0, excess;
+		    struct sockaddr_storage src, dst;
+		    memcpy(abuf, hdr, HAPROXY_V2_HDRLEN);
+		    if(toread) got = (unsigned)sockgetlinebuf(param, CLIENT, abuf + HAPROXY_V2_HDRLEN, (int)toread, EOF, conf.timeouts[STRING_S]);
+		    /* drain address bytes / TLVs that did not fit so the client
+		       stream stays byte-aligned for the upper-level protocol */
+		    excess = advlen - got;
+		    while(excess){
+			unsigned char scratch[256];
+			int chunk = (excess > sizeof(scratch))? (int)sizeof(scratch) : (int)excess;
+			int r = sockgetlinebuf(param, CLIENT, scratch, chunk, EOF, conf.timeouts[STRING_S]);
+			if(r <= 0) break;
+			excess -= (unsigned)r;
+		    }
+		    if(haproxy_v2(abuf, (int)(HAPROXY_V2_HDRLEN + got), &src, &dst)){
+			if(src.ss_family == AF_INET){
+			    memcpy(&param->sincr, &src, sizeof(struct sockaddr_in));
+			    memcpy(&param->sincl, &dst, sizeof(struct sockaddr_in));
+			}
+#ifndef NOIPV6
+			else if(src.ss_family == AF_INET6){
+			    memcpy(&param->sincr, &src, sizeof(struct sockaddr_in6));
+			    memcpy(&param->sincl, &dst, sizeof(struct sockaddr_in6));
+			}
+#endif
+		    }
 		}
-		if(token2) {
-		    *token2 = 0;
-		    getip46(46, (unsigned char *) token, (struct sockaddr *)&param->sincl);
-		    token = token2+1;
-		    token2 = strchr(token, ' ');
-		}
-		if(token){
-		    sscanf(token,"%hu%hu", &u1, &u2);
-		    if(u1) *SAPORT(&param->sincr) = htons(u1);
-		    if(u2) *SAPORT(&param->sincl) = htons(u2);
+	    }
+	    else {
+		/* PROXY protocol v1 (text) or a plain connection */
+		char buf[128];
+		int i;
+		i = sockgetlinebuf(param, CLIENT, (unsigned char *)buf, sizeof(buf)-1, '\n', conf.timeouts[STRING_S]);
+		if(i > 12 && !strncasecmp(buf, "PROXY TCP", 9)){
+		    char *token, *token2=NULL;
+		    unsigned short u1=0, u2=0;
+		    buf[i] = 0;
+		    token = strchr(buf, ' ');
+		    if(token) token = strchr(token+1, ' ');
+		    if(token) token++;
+		    if(token) token2 = strchr(token+1, ' ');
+		    if(token2) {
+			*token2 = 0;
+			getip46(46, (unsigned char*) token, (struct sockaddr *)&param->sincr);
+			token = token2+1;
+			token2 = strchr(token, ' ');
+		    }
+		    if(token2) {
+			*token2 = 0;
+			getip46(46, (unsigned char *) token, (struct sockaddr *)&param->sincl);
+			token = token2+1;
+			token2 = strchr(token, ' ');
+		    }
+		    if(token){
+			sscanf(token,"%hu%hu", &u1, &u2);
+			if(u1) *SAPORT(&param->sincr) = htons(u1);
+			if(u2) *SAPORT(&param->sincl) = htons(u2);
+		    }
 		}
 	    }
 	}
