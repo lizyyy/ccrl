@@ -30,6 +30,8 @@ int _config_hosts_file(void *data, int argc, char *argv[]);
 
 int _conf_host_add(const char *hostname, const char *ip, dns_hosts_type host_type, int is_dynamic);
 
+int _conf_host_get_dhcp_lease_ip(const char *hostname, int dns_type, char *ip, int ip_len);
+
 void _config_host_table_init(void);
 
 void _config_host_table_destroy(int only_dynamic);

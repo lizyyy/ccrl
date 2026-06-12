@@ -18,6 +18,7 @@
 
 #include "client_rule.h"
 #include "dns_conf_group.h"
+#include "host_file.h"
 #include "ip_rule.h"
 #include "server_group.h"
 #include "set_file.h"
@@ -156,6 +157,37 @@ static struct client_roue_group_mac *_config_client_rule_group_mac_get_or_add(ui
 	return group_mac;
 }
 
+static int _config_client_rule_hostname_each(const char *hostname, set_rule_add_func callback, void *priv)
+{
+	char ip[DNS_MAX_IPLEN];
+	int dns_types[] = {DNS_T_A, DNS_T_AAAA};
+	int found = 0;
+	size_t i = 0;
+
+	if (hostname == NULL || hostname[0] == '\0') {
+		tlog(TLOG_ERROR, "client-rules: empty hostname.");
+		return -1;
+	}
+
+	for (i = 0; i < sizeof(dns_types) / sizeof(dns_types[0]); i++) {
+		if (_conf_host_get_dhcp_lease_ip(hostname, dns_types[i], ip, sizeof(ip)) != 0) {
+			continue;
+		}
+
+		if (callback(ip, priv) != 0) {
+			return -1;
+		}
+
+		found = 1;
+	}
+
+	if (found == 0) {
+		tlog(TLOG_WARN, "client-rules: hostname '%s' has no dhcp lease, skipping.", hostname);
+	}
+
+	return 0;
+}
+
 static int _config_client_rule_add(const char *ip_cidr, enum client_rule type, void *rule);
 static int _config_client_rule_add_callback(const char *ip_cidr, void *priv)
 {
@@ -196,6 +228,14 @@ static int _config_client_rule_add(const char *ip_cidr, enum client_rule type, v
 			args.type = type;
 			args.rule = rule;
 			return _config_ip_rule_set_each(ip_cidr + sizeof("ip-set:") - 1, _config_client_rule_add_callback, &args);
+		}
+
+		if (strncmp(ip_cidr, "hostname:", sizeof("hostname:") - 1) == 0) {
+			struct dns_set_rule_add_callback_args args;
+			args.type = type;
+			args.rule = rule;
+			return _config_client_rule_hostname_each(ip_cidr + sizeof("hostname:") - 1, _config_client_rule_add_callback,
+													 &args);
 		}
 
 		/* Get existing or create domain rule */
@@ -271,6 +311,14 @@ int _config_client_rule_flag_set(const char *ip_cidr, unsigned int flag, unsigne
 			args.flags = flag;
 			args.is_clear_flag = is_clear;
 			return _config_ip_rule_set_each(ip_cidr + sizeof("ip-set:") - 1, _config_client_rule_flag_callback, &args);
+		}
+
+		if (strncmp(ip_cidr, "hostname:", sizeof("hostname:") - 1) == 0) {
+			struct dns_set_rule_flags_callback_args args;
+			args.flags = flag;
+			args.is_clear_flag = is_clear;
+			return _config_client_rule_hostname_each(ip_cidr + sizeof("hostname:") - 1, _config_client_rule_flag_callback,
+													 &args);
 		}
 
 		/* Get existing or create domain rule */

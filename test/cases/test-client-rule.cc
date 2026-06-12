@@ -212,3 +212,95 @@ group-end
 	EXPECT_EQ(client.GetAnswer()[0].GetName(), "b.cn");
 	EXPECT_EQ(client.GetAnswer()[0].GetData(), "7.8.9.10");
 }
+
+TEST_F(ClientRule, hostname_dnsmasq_lease)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::MockServer server_upstream2;
+	smartdns::Server server;
+	smartdns::TempFile leases_file;
+
+	server_upstream.Start("udp://0.0.0.0:61053", [](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype != DNS_T_A) {
+			return smartdns::SERVER_REQUEST_SOA;
+		}
+
+		smartdns::MockServer::AddIP(request, request->domain.c_str(), "1.2.3.4", 611);
+		return smartdns::SERVER_REQUEST_OK;
+	});
+
+	server_upstream2.Start("udp://0.0.0.0:62053",
+						   [](struct smartdns::ServerRequestContext *request) { return smartdns::SERVER_REQUEST_SOA; });
+
+	/* this ip will be discard, but is reachable */
+	server.MockPing(PING_TYPE_ICMP, "1.2.3.4", 60, 10);
+
+	/* dnsmasq lease: <expire> <mac> <ip> <hostname> <clientid> */
+	leases_file.Write("1750000000 00:11:22:33:44:55 127.0.0.1 kids-tablet 01:00:11:22:33:44:55\n");
+
+	std::string conf = R"""(bind [::]:60053
+server udp://127.0.0.1:61053 -g client -e
+server udp://127.0.0.1:62053
+)""";
+	conf += "dnsmasq-lease-file " + leases_file.GetPath() + "\n";
+	conf += "client-rules hostname:kids-tablet -g client\n";
+
+	server.Start(conf);
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("b.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "b.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.2.3.4");
+}
+
+TEST_F(ClientRule, hostname_no_lease)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::MockServer server_upstream2;
+	smartdns::Server server;
+	smartdns::TempFile leases_file;
+
+	server_upstream.Start("udp://0.0.0.0:61053", [](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype != DNS_T_A) {
+			return smartdns::SERVER_REQUEST_SOA;
+		}
+
+		smartdns::MockServer::AddIP(request, request->domain.c_str(), "1.2.3.4", 611);
+		return smartdns::SERVER_REQUEST_OK;
+	});
+
+	server_upstream2.Start("udp://0.0.0.0:62053", [](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype != DNS_T_A) {
+			return smartdns::SERVER_REQUEST_SOA;
+		}
+
+		smartdns::MockServer::AddIP(request, request->domain.c_str(), "5.6.7.8", 611);
+		return smartdns::SERVER_REQUEST_OK;
+	});
+
+	/* these ips will be discard, but are reachable */
+	server.MockPing(PING_TYPE_ICMP, "1.2.3.4", 60, 10);
+	server.MockPing(PING_TYPE_ICMP, "5.6.7.8", 60, 10);
+
+	/* lease exists but does not contain "ghost-device" */
+	leases_file.Write("1750000000 00:11:22:33:44:55 127.0.0.1 other-host 01:00:11:22:33:44:55\n");
+
+	std::string conf = R"""(bind [::]:60053
+server udp://127.0.0.1:61053 -g client -e
+server udp://127.0.0.1:62053
+)""";
+	conf += "dnsmasq-lease-file " + leases_file.GetPath() + "\n";
+	conf += "client-rules hostname:ghost-device -g client\n";
+
+	/* missing lease must not abort config loading; the rule is simply skipped */
+	server.Start(conf);
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("b.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "b.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "5.6.7.8");
+}

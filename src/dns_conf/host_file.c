@@ -23,6 +23,7 @@
 #include "smartdns/lib/stringutil.h"
 #include "smartdns/util.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
@@ -178,6 +179,56 @@ errout:
 	}
 
 	return NULL;
+}
+
+int _conf_host_get_dhcp_lease_ip(const char *hostname, int dns_type, char *ip, int ip_len)
+{
+	uint32_t key = 0;
+	struct dns_hosts *host = NULL;
+
+	if (hostname == NULL || ip == NULL || ip_len <= 0) {
+		return -1;
+	}
+
+	key = hash_string_case(hostname);
+	key = jhash(&dns_type, sizeof(dns_type), key);
+	hash_for_each_possible(dns_hosts_table.hosts, host, node, key)
+	{
+		if (host->dns_type != dns_type) {
+			continue;
+		}
+
+		if (strncasecmp(host->domain, hostname, DNS_MAX_CNAME_LEN) != 0) {
+			continue;
+		}
+
+		/* skip SOA placeholder entries that have no real address */
+		if (host->is_soa) {
+			return -1;
+		}
+
+		/* only resolve names learned from a dhcp lease */
+		if (host->host_type != DNS_HOST_TYPE_DNSMASQ && host->host_type != DNS_HOST_TYPE_ODHCPD) {
+			return -1;
+		}
+
+		switch (dns_type) {
+		case DNS_T_A:
+			if (inet_ntop(AF_INET, host->ipv4_addr, ip, ip_len) == NULL) {
+				return -1;
+			}
+			return 0;
+		case DNS_T_AAAA:
+			if (inet_ntop(AF_INET6, host->ipv6_addr, ip, ip_len) == NULL) {
+				return -1;
+			}
+			return 0;
+		default:
+			return -1;
+		}
+	}
+
+	return -1;
 }
 
 static int _conf_host_expand_local_domain(struct dns_hosts *host)
