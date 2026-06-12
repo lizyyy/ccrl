@@ -47,7 +47,6 @@ pub struct CliArgs {
     #[arg(
         long,
         value_name = "x",
-        default_value = "2",
         help = "Log level (default: 2)."
     )]
     pub loglevel: Option<String>,
@@ -126,8 +125,8 @@ impl ArgsData {
         let parts = match levels {
             Some(x) => x.split(','),
             None => {
-                // Default log level imposed
-                return Ok(HashMap::from([(String::new(), 2)]));
+                // No CLI log level specified; defer to config file.
+                return Ok(HashMap::new());
             }
         };
 
@@ -251,10 +250,15 @@ impl Settings {
         if !args_data.log_levels.is_empty() {
             log_levels.clone_from(&args_data.log_levels);
         }
-        log_levels.insert(
-            "default".to_string(),
-            *args_data.log_levels.get("").unwrap_or(&2),
-        );
+        // Determine the "default" fallback for services without an explicit level.
+        // Priority: CLI global level → config global level → hardcoded 2.
+        let default_level = args_data
+            .log_levels
+            .get("")
+            .copied()
+            .or_else(|| log_levels.get("").copied())
+            .unwrap_or(2);
+        log_levels.insert("default".to_string(), default_level);
 
         let mut run_dir = PathBuf::from(config.global.rundir.clone());
         if config.global.rundir.is_empty() {
@@ -579,7 +583,7 @@ mod tests {
                     config_file: None,
                     log_file: None,
                     route_lines: vec![],
-                    log_levels: HashMap::from([(String::new(), 2)]),
+                    log_levels: HashMap::new(),
                     socket: None,
                 }),
             },
@@ -815,7 +819,7 @@ mod tests {
                 config_file: None,
                 log_file: None,
                 route_lines: vec![],
-                log_levels: HashMap::from([(String::new(), 2)]),
+                log_levels: HashMap::new(),
                 socket: None,
             },
             output: Ok(Settings {
@@ -898,6 +902,105 @@ mod tests {
                 test_arg.name
             );
         }
+    }
+
+    #[test]
+    fn cli_verbose_overrides_config() {
+        let test_dir = test_dir();
+        ensure_example_config(&test_dir);
+
+        let settings = Settings::new(
+            &test_dir,
+            ArgsData {
+                id: None,
+                config_file: None,
+                log_file: None,
+                route_lines: vec![],
+                // --verbose produces {"": 3}
+                log_levels: HashMap::from([(String::new(), 3)]),
+                socket: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(settings.log_levels.get("").copied(), Some(3));
+        assert_eq!(settings.log_levels.get("default").copied(), Some(3));
+    }
+
+    #[test]
+    fn cli_loglevel_overrides_config() {
+        let test_dir = test_dir();
+        ensure_example_config(&test_dir);
+
+        let settings = Settings::new(
+            &test_dir,
+            ArgsData {
+                id: None,
+                config_file: None,
+                log_file: None,
+                route_lines: vec![],
+                // --loglevel=4
+                log_levels: HashMap::from([(String::new(), 4)]),
+                socket: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(settings.log_levels.get("").copied(), Some(4));
+        assert_eq!(settings.log_levels.get("default").copied(), Some(4));
+    }
+
+    #[test]
+    fn cli_per_service_loglevel_overrides_config() {
+        let test_dir = test_dir();
+        ensure_example_config(&test_dir);
+
+        let settings = Settings::new(
+            &test_dir,
+            ArgsData {
+                id: None,
+                config_file: None,
+                log_file: None,
+                route_lines: vec![],
+                // --loglevel=2,connmgr:4
+                log_levels: HashMap::from([
+                    (String::new(), 2),
+                    (String::from("connmgr"), 4),
+                ]),
+                socket: None,
+            },
+        )
+        .unwrap();
+
+        assert_eq!(settings.log_levels.get("").copied(), Some(2));
+        assert_eq!(settings.log_levels.get("connmgr").copied(), Some(4));
+        assert_eq!(settings.log_levels.get("default").copied(), Some(2));
+        // proxy is NOT in CLI, and CLI replaces config entirely
+        assert_eq!(settings.log_levels.get("proxy"), None);
+    }
+
+    #[test]
+    fn config_log_level_respected_when_no_cli() {
+        let test_dir = test_dir();
+        ensure_example_config(&test_dir);
+
+        let settings = Settings::new(
+            &test_dir,
+            ArgsData {
+                id: None,
+                config_file: None,
+                log_file: None,
+                route_lines: vec![],
+                // No CLI log level at all (empty HashMap).
+                log_levels: HashMap::new(),
+                socket: None,
+            },
+        )
+        .unwrap();
+
+        // example config has log_level=2 → {"": 2}
+        assert_eq!(settings.log_levels.get("").copied(), Some(2));
+        assert_eq!(settings.log_levels.get("default").copied(), Some(2));
     }
 
     fn template_test(out_ex: &mut TestException) -> bool {
