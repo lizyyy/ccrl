@@ -188,7 +188,10 @@ namespace restbed
                 
                 const uint8_t MAX_WRITE_RETRIES = 5;
                 
-                std::queue< std::tuple< Bytes, uint8_t, std::function< void ( const std::error_code&, std::size_t ) > > > m_pending_writes;
+                //Each entry is one logical write: < remaining bytes, retry count, completion callback, bytes already flushed >.
+                //The trailing counter accumulates the bytes drained across partial writes so the callback can report the
+                //full logical size and only fire once, on completion or final failure.
+                std::queue< std::tuple< Bytes, uint8_t, std::function< void ( const std::error_code&, std::size_t ) >, std::size_t > > m_pending_writes;
                 
                 std::shared_ptr< Logger > m_logger;
                 

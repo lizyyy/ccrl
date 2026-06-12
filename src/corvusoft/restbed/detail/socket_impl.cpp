@@ -351,26 +351,45 @@ namespace restbed
                     asio::async_write( stream, asio::buffer( get<0>( m_pending_writes.front() ).data( ), get<0>( m_pending_writes.front() ).size( ) ), asio::bind_executor( *m_strand, [ this, self ]( const error_code & error, size_t length )
                     {
                         m_timer->cancel( );
-                        auto callback = get<2>( m_pending_writes.front() );
-                        auto& retries = get<1>( m_pending_writes.front() );
-                        auto& buffer = get<0>( m_pending_writes.front() );
 
-                        if ( length < buffer.size() &&  retries < MAX_WRITE_RETRIES &&  error not_eq asio::error::operation_aborted )
+                        auto& buffer = get<0>( m_pending_writes.front() );
+                        auto& retries = get<1>( m_pending_writes.front() );
+                        auto callback = get<2>( m_pending_writes.front() );
+                        auto& written = get<3>( m_pending_writes.front() );
+
+                        if ( error == asio::error::operation_aborted )
+                        {
+                            //The socket was closed mid-flight. The logical write is abandoned without invoking its
+                            //callback, matching how the read paths treat aborted operations during teardown.
+                            m_pending_writes.pop();
+
+                            if ( not m_pending_writes.empty() )
+                            {
+                                write();
+                            }
+
+                            return;
+                        }
+
+                        written += length;
+
+                        //asio::async_write only reports fewer bytes than requested when the operation failed, but the
+                        //no-error short-write case is guarded defensively too. A logical write that is not yet fully
+                        //flushed must be resumed - never reported - so that one start_write produces exactly one
+                        //callback: on full completion or on final failure once retries are exhausted.
+                        if ( length < buffer.size() and length > 0 and retries < MAX_WRITE_RETRIES )
                         {
                             ++retries;
                             buffer.erase( buffer.begin(), buffer.begin() + length );
-                        }
-                        else
-                        {
-                            m_pending_writes.pop();
+                            write();
+                            return;
                         }
 
-                        if ( error not_eq asio::error::operation_aborted )
-                        {
-                            callback( error, length );
-                        }
+                        const auto bytes_written = written;
+                        m_pending_writes.pop();
+                        callback( error, bytes_written );
 
-                        if ( !m_pending_writes.empty() )
+                        if ( not m_pending_writes.empty() )
                         {
                             write();
                         }
@@ -389,7 +408,7 @@ namespace restbed
         void SocketImpl::write_helper( const Bytes& data, const function< void ( const error_code&, size_t ) >& callback )
         {
             const uint8_t retries = 0;
-            m_pending_writes.push( make_tuple( data, retries, callback ) );
+            m_pending_writes.push( make_tuple( data, retries, callback, static_cast< size_t >( 0 ) ) );
 
             if ( m_pending_writes.size() == 1 )
             {

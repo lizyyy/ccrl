@@ -46,6 +46,7 @@ check_PROGRAMS = \
     uri_encode_fails_to_handle_high_bytes_regression_suite \
     uri_get_port_overflow_regression_suite \
     string_replace_infinite_loop_regression_suite \
+    partial_write_callback_fires_early_regression_suite \
     web_socket_frame_parse_regression_suite
 
 if BUILD_IPC
@@ -93,11 +94,14 @@ uri_encode_fails_to_handle_high_bytes_regression_suite_SOURCES         = uri_enc
 uri_get_port_overflow_regression_suite_SOURCES                         = uri_get_port_overflow_regression_suite.cpp
 string_replace_infinite_loop_regression_suite_SOURCES                  = string_replace_infinite_loop_regression_suite.cpp
 
-# This suite exercises restbed::detail::WebSocketManagerImpl, whose symbols are
-# compiled with hidden visibility and therefore absent from the shared library's
-# dynamic symbol table. Force a static link so the detail symbols resolve.
+# These suites exercise restbed::detail internals (WebSocketManagerImpl / SocketImpl),
+# whose symbols are compiled with hidden visibility and therefore absent from the
+# shared library's dynamic symbol table. Force a static link so the detail symbols resolve.
 web_socket_frame_parse_regression_suite_SOURCES                        = web_socket_frame_parse_regression_suite.cpp
 web_socket_frame_parse_regression_suite_LDFLAGS                        = -static
+
+partial_write_callback_fires_early_regression_suite_SOURCES            = partial_write_callback_fires_early_regression_suite.cpp
+partial_write_callback_fires_early_regression_suite_LDFLAGS            = -static
 
 if BUILD_IPC
 ipc_connection_timeout_error_handler_regression_suite_SOURCES          = ipc_connection_timeout_error_handler_regression_suite.cpp
