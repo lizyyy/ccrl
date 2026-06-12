@@ -5,6 +5,34 @@ import datetime
 from petl.compat import long
 
 
+# ---------------------------------------------------------------------------
+# Internal: unified strict/lax error-handling wrapper
+# ---------------------------------------------------------------------------
+
+def _wrap_parser(parse_fn, strict):
+    """Wrap *parse_fn* so that error handling is consistent across all
+    parser factories.
+
+    If *strict* is ``True``, any exception raised by *parse_fn* propagates
+    to the caller.  If *strict* is ``False``, the original input *value*
+    is returned unchanged and no exception is raised.
+    """
+
+    def parser(value):
+        try:
+            return parse_fn(value)
+        except Exception as e:
+            if strict:
+                raise e
+            return value
+
+    return parser
+
+
+# ---------------------------------------------------------------------------
+# Public parser factories
+# ---------------------------------------------------------------------------
+
 def datetimeparser(fmt, strict=True):
     """Return a function to parse strings as :class:`datetime.datetime` objects
     using a given format. E.g.::
@@ -25,15 +53,10 @@ def datetimeparser(fmt, strict=True):
 
     """
 
-    def parser(value):
-        try:
-            return datetime.datetime.strptime(value.strip(), fmt)
-        except Exception as e:
-            if strict:
-                raise e
-            else:
-                return value
-    return parser
+    def _parse(value):
+        return datetime.datetime.strptime(value.strip(), fmt)
+
+    return _wrap_parser(_parse, strict)
 
 
 def dateparser(fmt, strict=True):
@@ -56,15 +79,10 @@ def dateparser(fmt, strict=True):
 
     """
 
-    def parser(value):
-        try:
-            return datetime.datetime.strptime(value.strip(), fmt).date()
-        except Exception as e:
-            if strict:
-                raise e
-            else:
-                return value
-    return parser
+    def _parse(value):
+        return datetime.datetime.strptime(value.strip(), fmt).date()
+
+    return _wrap_parser(_parse, strict)
 
 
 def timeparser(fmt, strict=True):
@@ -95,15 +113,10 @@ def timeparser(fmt, strict=True):
 
     """
 
-    def parser(value):
-        try:
-            return datetime.datetime.strptime(value.strip(), fmt).time()
-        except Exception as e:
-            if strict:
-                raise e
-            else:
-                return value
-    return parser
+    def _parse(value):
+        return datetime.datetime.strptime(value.strip(), fmt).time()
+
+    return _wrap_parser(_parse, strict)
 
 
 def boolparser(true_strings=('true', 't', 'yes', 'y', '1'),
@@ -145,21 +158,18 @@ def boolparser(true_strings=('true', 't', 'yes', 'y', '1'),
         true_strings = [s.lower() for s in true_strings]
         false_strings = [s.lower() for s in false_strings]
 
-    def parser(value):
-        value = value.strip()
+    def _parse(value):
+        v = value.strip()
         if not case_sensitive:
-            value = value.lower()
-        if value in true_strings:
+            v = v.lower()
+        if v in true_strings:
             return True
-        elif value in false_strings:
+        if v in false_strings:
             return False
-        elif strict:
-            raise ValueError('value is not one of recognised boolean strings: '
-                             '%r' % value)
-        else:
-            return value
+        raise ValueError('value is not one of recognised boolean strings: '
+                         '%r' % v)
 
-    return parser
+    return _wrap_parser(_parse, strict)
 
 
 def numparser(strict=False):
@@ -170,7 +180,7 @@ def numparser(strict=False):
 
     """
 
-    def f(v):
+    def _parse(v):
         try:
             return int(v)
         except (ValueError, TypeError):
@@ -183,11 +193,6 @@ def numparser(strict=False):
             return float(v)
         except (ValueError, TypeError):
             pass
-        try:
-            return complex(v)
-        except (ValueError, TypeError) as e:
-            if strict:
-                raise e
-        return v
+        return complex(v)
 
-    return f
+    return _wrap_parser(_parse, strict)
