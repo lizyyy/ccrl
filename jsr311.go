@@ -70,8 +70,11 @@ func (r RouterJSR311) detectRoute(routes []Route, httpRequest *http.Request) (*R
 	candidates := make([]*Route, 0, 8)
 	for i, each := range routes {
 		ok := true
-		for _, fn := range each.If {
+		for condIdx, fn := range each.If {
 			if !fn(httpRequest) {
+				if trace {
+					traceLogger.Printf("Route %s rejected by condition function #%d (of %d)\n", each.String(), condIdx+1, len(each.If))
+				}
 				ok = false
 				break
 			}
@@ -82,7 +85,7 @@ func (r RouterJSR311) detectRoute(routes []Route, httpRequest *http.Request) (*R
 	}
 	if len(candidates) == 0 {
 		if trace {
-			traceLogger.Printf("no Route found (from %d) that passes conditional checks", len(routes))
+			traceLogger.Printf("no Route found (from %d) that passes conditional checks\n", len(routes))
 		}
 		return nil, NewError(http.StatusNotFound, "404: Not Found")
 	}

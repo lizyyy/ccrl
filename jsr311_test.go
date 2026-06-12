@@ -3,11 +3,15 @@ package restful
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
+
+	"github.com/emicklei/go-restful/v3/log"
 )
 
 //
@@ -341,3 +345,152 @@ func gzippedDummy() []byte {
 	zw.Close()
 	return buf.Bytes()
 }
+
+// logCapture is a test helper that records trace log output for assertions.
+type logCapture struct {
+	buf bytes.Buffer
+}
+
+func (l *logCapture) Print(v ...interface{}) {
+	l.buf.WriteString(fmt.Sprint(v...))
+	l.buf.WriteString("\n")
+}
+
+func (l *logCapture) Printf(format string, v ...interface{}) {
+	l.buf.WriteString(fmt.Sprintf(format, v...))
+}
+
+// saveTraceState captures and restores the global trace/traceLogger state.
+func saveTraceState() (bool, log.StdLogger) {
+	return trace, traceLogger
+}
+
+func restoreTraceState(t bool, l log.StdLogger) {
+	trace = t
+	traceLogger = l
+}
+
+// TestDetectRouteConditionTraceOn verifies that when tracing is enabled, a route
+// rejected by an If() condition produces a diagnostic log line identifying the
+// route and the failing condition index. The 404 status code must be preserved.
+func TestDetectRouteConditionTraceOn(t *testing.T) {
+	savedTrace, savedLogger := saveTraceState()
+	defer restoreTraceState(savedTrace, savedLogger)
+
+	cap := &logCapture{}
+	trace = true
+	traceLogger = cap
+
+	routes := []Route{
+		new(RouteBuilder).To(dummy).
+			Path("/api/tenant/{id}").
+			Method("GET").
+			If(func(req *http.Request) bool { return false }).
+			Build(),
+	}
+
+	_, err := RouterJSR311{}.detectRoute(routes, &http.Request{Method: "GET"})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	se, ok := err.(ServiceError)
+	if !ok {
+		t.Fatalf("expected ServiceError, got %T", err)
+	}
+	if se.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", se.Code)
+	}
+
+	output := cap.buf.String()
+	// Must mention the route identifier
+	if !strings.Contains(output, "GET /api/tenant/{id}") {
+		t.Errorf("expected log to contain route identifier 'GET /api/tenant/{id}', got: %q", output)
+	}
+	// Must mention which condition failed
+	if !strings.Contains(output, "condition function #1") {
+		t.Errorf("expected log to mention 'condition function #1', got: %q", output)
+	}
+	// Must still emit the summary line
+	if !strings.Contains(output, "no Route found (from 1) that passes conditional checks") {
+		t.Errorf("expected summary log line, got: %q", output)
+	}
+}
+
+// TestDetectRouteConditionTraceOff verifies that when tracing is disabled,
+// rejecting a route via If() produces no log output at all.
+func TestDetectRouteConditionTraceOff(t *testing.T) {
+	savedTrace, savedLogger := saveTraceState()
+	defer restoreTraceState(savedTrace, savedLogger)
+
+	cap := &logCapture{}
+	trace = false
+	traceLogger = cap
+
+	routes := []Route{
+		new(RouteBuilder).To(dummy).
+			Path("/api/tenant/{id}").
+			Method("GET").
+			If(func(req *http.Request) bool { return false }).
+			Build(),
+	}
+
+	_, err := RouterJSR311{}.detectRoute(routes, &http.Request{Method: "GET"})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	se := err.(ServiceError)
+	if se.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", se.Code)
+	}
+
+	if cap.buf.Len() != 0 {
+		t.Errorf("expected no log output when trace is off, got: %q", cap.buf.String())
+	}
+}
+
+// TestDetectRouteConditionMultipleFailing verifies that each failing route
+// produces its own diagnostic log line, and that the condition index reported
+// corresponds to the first failing condition on that route.
+func TestDetectRouteConditionMultipleFailing(t *testing.T) {
+	savedTrace, savedLogger := saveTraceState()
+	defer restoreTraceState(savedTrace, savedLogger)
+
+	cap := &logCapture{}
+	trace = true
+	traceLogger = cap
+
+	routes := []Route{
+		// Route 0: fails on condition #1
+		new(RouteBuilder).To(dummy).
+			Path("/a").Method("GET").
+			If(func(req *http.Request) bool { return false }).
+			If(func(req *http.Request) bool { return true }).
+			Build(),
+		// Route 1: passes condition #1, fails on condition #2
+		new(RouteBuilder).To(dummy).
+			Path("/b").Method("POST").
+			If(func(req *http.Request) bool { return true }).
+			If(func(req *http.Request) bool { return false }).
+			Build(),
+	}
+
+	_, err := RouterJSR311{}.detectRoute(routes, &http.Request{Method: "GET"})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	output := cap.buf.String()
+	if !strings.Contains(output, "GET /a") {
+		t.Errorf("expected log to mention route 'GET /a', got: %q", output)
+	}
+	if !strings.Contains(output, "condition function #1") {
+		t.Errorf("expected log to mention 'condition function #1' for route /a, got: %q", output)
+	}
+	if !strings.Contains(output, "POST /b") {
+		t.Errorf("expected log to mention route 'POST /b', got: %q", output)
+	}
+	if !strings.Contains(output, "condition function #2") {
+		t.Errorf("expected log to mention 'condition function #2' for route /b, got: %q", output)
+	}
+}
+
