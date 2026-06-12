@@ -6,10 +6,16 @@ import hideSensitive from "./lib/hide-sensitive.js";
 const stringList = {
   type: "string",
   array: true,
-  coerce: (values) =>
-    values.length === 1 && values[0].trim() === "false"
-      ? []
-      : values.reduce((values, value) => values.concat(value.split(",").map((value) => value.trim())), []),
+  coerce: (values) => {
+    if (values.length === 1 && values[0].trim() === "false") {
+      return [];
+    }
+
+    return values.reduce(
+      (values, value) => values.concat(value.split(",").map((value) => value.trim()).filter(Boolean)),
+      [],
+    );
+  },
 };
 
 export default async () => {

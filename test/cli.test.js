@@ -19,6 +19,7 @@ test.beforeEach((t) => {
 
   previousArgv = process.argv;
   previousEnv = process.env;
+  process.env = { ...process.env, LC_ALL: "en_US.UTF-8" };
 });
 
 test.afterEach.always((t) => {
@@ -198,6 +199,86 @@ test.serial('Pass empty Array to semantic-release API for list option set to "fa
   const exitCode = await cli();
 
   td.verify(index.default({ publish: [], _: [], $0: "" }));
+
+  t.is(exitCode, 0);
+});
+
+test.serial("Ignore empty segments from trailing comma in list options", async (t) => {
+  const argv = ["", "", "--branches", "master,next,"];
+  const index = await td.replaceEsm("../index.js");
+  process.argv = argv;
+  const cli = (await import("../cli.js")).default;
+
+  const exitCode = await cli();
+
+  td.verify(
+    index.default({
+      branches: ["master", "next"],
+      b: ["master", "next"],
+      _: [],
+      $0: "",
+    }),
+  );
+
+  t.is(exitCode, 0);
+});
+
+test.serial("Ignore empty segments from consecutive commas in list options", async (t) => {
+  const argv = ["", "", "--plugins", "plugin-a,,plugin-b"];
+  const index = await td.replaceEsm("../index.js");
+  process.argv = argv;
+  const cli = (await import("../cli.js")).default;
+
+  const exitCode = await cli();
+
+  td.verify(
+    index.default({
+      plugins: ["plugin-a", "plugin-b"],
+      p: ["plugin-a", "plugin-b"],
+      _: [],
+      $0: "",
+    }),
+  );
+
+  t.is(exitCode, 0);
+});
+
+test.serial("Ignore empty segments from leading comma in list options", async (t) => {
+  const argv = ["", "", "--branches", ",master,next"];
+  const index = await td.replaceEsm("../index.js");
+  process.argv = argv;
+  const cli = (await import("../cli.js")).default;
+
+  const exitCode = await cli();
+
+  td.verify(
+    index.default({
+      branches: ["master", "next"],
+      b: ["master", "next"],
+      _: [],
+      $0: "",
+    }),
+  );
+
+  t.is(exitCode, 0);
+});
+
+test.serial("Ignore empty segments when combining repeated flags and commas", async (t) => {
+  const argv = ["", "", "--branches", "master,,next", "--branches", ",beta,"];
+  const index = await td.replaceEsm("../index.js");
+  process.argv = argv;
+  const cli = (await import("../cli.js")).default;
+
+  const exitCode = await cli();
+
+  td.verify(
+    index.default({
+      branches: ["master", "next", "beta"],
+      b: ["master", "next", "beta"],
+      _: [],
+      $0: "",
+    }),
+  );
 
   t.is(exitCode, 0);
 });
