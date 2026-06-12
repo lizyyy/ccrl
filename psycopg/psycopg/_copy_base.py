@@ -219,7 +219,9 @@ class TextFormatter(Formatter):
 
     def write(self, buffer: Buffer | str) -> Buffer:
         data = self._ensure_bytes(buffer)
-        self._signature_sent = True
+        if self._write_buffer:
+            self._write_buffer += data
+            data, self._write_buffer = self._write_buffer, bytearray()
         return data
 
     def write_row(self, row: Sequence[Any]) -> Buffer:
@@ -274,6 +276,9 @@ class BinaryFormatter(Formatter):
     def write(self, buffer: Buffer | str) -> Buffer:
         data = self._ensure_bytes(buffer)
         self._signature_sent = True
+        if self._write_buffer:
+            self._write_buffer += data
+            data, self._write_buffer = self._write_buffer, bytearray()
         return data
 
     def write_row(self, row: Sequence[Any]) -> Buffer:

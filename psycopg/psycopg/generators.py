@@ -370,7 +370,10 @@ def copy_end(pgconn: PGconn, error: bytes | None) -> PQGen[PGresult]:
             break
 
     # Retrieve the final result of copy
-    (result,) = yield from _fetch_many(pgconn)
+    results = yield from _fetch_many(pgconn)
+    if not results:
+        raise e.OperationalError("no result received at the end of copy")
+    result = results[0]
     if result.status != COMMAND_OK:
         raise e.error_from_result(result, encoding=pgconn._encoding)
 

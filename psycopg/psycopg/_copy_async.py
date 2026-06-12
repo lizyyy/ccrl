@@ -133,11 +133,19 @@ class AsyncCopy(BaseCopy["AsyncConnection[Any]"]):
         using the `Copy` object outside a block.
         """
         if self._direction == COPY_IN:
+            flush_exc: BaseException | None = None
             if not exc:
-                if data := self.formatter.end():
-                    await self._write(data)
-            await self.writer.finish(exc)
-            self._finished = True
+                try:
+                    if data := self.formatter.end():
+                        await self._write(data)
+                except BaseException as ex:
+                    flush_exc = ex
+            try:
+                await self.writer.finish(exc or flush_exc)
+            finally:
+                self._finished = True
+            if flush_exc is not None:
+                raise flush_exc
         else:
             if not exc:
                 return
@@ -211,10 +219,11 @@ class AsyncLibpqWriter(AsyncWriter):
 
         try:
             res = await self.connection.wait(copy_end(self._pgconn, bmsg))
-        # The QueryCanceled is expected if we sent an exception message to
-        # pgconn.put_copy_end(). The Python exception that generated that
-        # cancelling is more important, so don't clobber it.
-        except e.QueryCanceled:
+        # If we sent an error message to pgconn.put_copy_end(), the server
+        # will respond with an error (usually QueryCanceled, but possibly
+        # another error if the data was also bad). The Python exception that
+        # generated the cancelling is more important, so don't clobber it.
+        except e.DatabaseError:
             if not bmsg:
                 raise
         else:
