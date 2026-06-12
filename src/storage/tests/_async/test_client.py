@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 from collections.abc import AsyncGenerator, Generator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -529,6 +531,95 @@ async def test_client_upload_with_custom_metadata(
         "second": "second",
         "third": "third",
     }
+
+
+async def test_client_upload_metadata_header_is_str() -> None:
+    """x-metadata header must be a str (not bytes) so all httpx transports accept it."""
+    from httpx import AsyncClient, Headers
+    from storage3._async.file_api import AsyncBucketProxy
+    from yarl import URL
+
+    mock_http_client = AsyncMock(spec=AsyncClient)
+    mock_response = Mock(spec=Response)
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"Key": "bucket/test.txt"}
+    mock_http_client.request.return_value = mock_response
+    mock_http_client.headers = {}
+
+    proxy = AsyncBucketProxy(
+        id="test-bucket",
+        _base_url=URL("http://localhost/storage/v1"),
+        _headers=Headers(),
+        _client=mock_http_client,
+    )
+
+    metadata = {"key": "value", "number": 42}
+    await proxy.upload(
+        "test-bucket/test.txt",
+        b"file content",
+        {"content-type": "text/plain", "metadata": metadata},
+    )
+
+    call_kwargs = mock_http_client.request.call_args.kwargs
+    headers = call_kwargs["headers"]
+    x_metadata = headers.get("x-metadata")
+
+    assert x_metadata is not None, "x-metadata header must be set"
+    assert isinstance(x_metadata, str), (
+        f"x-metadata header must be str, got {type(x_metadata).__name__}"
+    )
+
+    # Verify the header is valid base64 that decodes to the expected JSON
+    decoded = base64.b64decode(x_metadata).decode("utf-8")
+    assert json.loads(decoded) == metadata
+
+
+async def test_client_upload_metadata_non_ascii() -> None:
+    """Non-ASCII metadata values (CJK, emoji, etc.) must round-trip correctly."""
+    from httpx import AsyncClient, Headers
+    from storage3._async.file_api import AsyncBucketProxy
+    from yarl import URL
+
+    mock_http_client = AsyncMock(spec=AsyncClient)
+    mock_response = Mock(spec=Response)
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"Key": "bucket/test.txt"}
+    mock_http_client.request.return_value = mock_response
+    mock_http_client.headers = {}
+
+    proxy = AsyncBucketProxy(
+        id="test-bucket",
+        _base_url=URL("http://localhost/storage/v1"),
+        _headers=Headers(),
+        _client=mock_http_client,
+    )
+
+    metadata = {
+        "中文名": "测试文件",
+        "description": "hello 🌍🎉",
+        "path": "/データ/ファイル",
+    }
+    await proxy.upload(
+        "test-bucket/test.txt",
+        b"file content",
+        {"content-type": "text/plain", "metadata": metadata},
+    )
+
+    call_kwargs = mock_http_client.request.call_args.kwargs
+    headers = call_kwargs["headers"]
+    x_metadata = headers["x-metadata"]
+
+    # Header must be str
+    assert isinstance(x_metadata, str)
+
+    # Base64-decoded header must preserve all non-ASCII characters
+    decoded = base64.b64decode(x_metadata).decode("utf-8")
+    assert json.loads(decoded) == metadata
+
+    # Form data metadata must also preserve non-ASCII characters
+    form_metadata = call_kwargs["data"]["metadata"]
+    assert isinstance(form_metadata, str)
+    assert json.loads(form_metadata) == metadata
 
 
 async def test_client_info(

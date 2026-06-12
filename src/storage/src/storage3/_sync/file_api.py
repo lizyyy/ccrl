@@ -529,8 +529,10 @@ class SyncBucketActionsMixin:
         }
 
         if metadata:
-            metadata_str = json.dumps(metadata)
-            headers["x-metadata"] = base64.b64encode(metadata_str.encode())
+            metadata_str = json.dumps(metadata, ensure_ascii=False)
+            headers["x-metadata"] = base64.b64encode(metadata_str.encode()).decode(
+                "utf-8"
+            )
             _data.update({"metadata": metadata_str})
 
         if file_opts_headers:
