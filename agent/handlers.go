@@ -192,8 +192,10 @@ func (h *GetSystemdInfoHandler) Handle(hctx *HandlerContext) error {
 	if err := cbor.Unmarshal(hctx.Request.Data, &req); err != nil {
 		return err
 	}
-	if req.ServiceName == "" {
-		return errors.New("service name is required")
+	// Validate at the request boundary; getServiceDetails validates again before
+	// touching dbus.
+	if _, err := validateServiceName(req.ServiceName); err != nil {
+		return err
 	}
 
 	details, err := hctx.Agent.systemdManager.getServiceDetails(req.ServiceName)

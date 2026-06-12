@@ -183,3 +183,25 @@ func TestGetServicePatterns(t *testing.T) {
 		})
 	}
 }
+
+func TestGetServiceDetailsRejectsInvalidNames(t *testing.T) {
+	// Validation runs before any dbus connection, so invalid names are rejected
+	// without a running systemd.
+	sm := &systemdManager{}
+	invalid := []string{
+		"",
+		"foo bar",
+		"../etc/passwd",
+		"/etc/passwd",
+		"nginx*",
+		"foo.socket",
+		"foo.timer",
+	}
+	for _, name := range invalid {
+		t.Run(name, func(t *testing.T) {
+			details, err := sm.getServiceDetails(name)
+			assert.ErrorIs(t, err, errInvalidServiceName)
+			assert.Nil(t, details)
+		})
+	}
+}
