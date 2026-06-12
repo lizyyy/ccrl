@@ -1,3 +1,5 @@
+#![recursion_limit = "512"]
+
 pub mod audit;
 pub mod config;
 pub mod control;

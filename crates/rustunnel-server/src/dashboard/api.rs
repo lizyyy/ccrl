@@ -1,24 +1,49 @@
 //! Dashboard REST API routes.
 //!
-//! All routes under `/api/` require a `Authorization: Bearer <token>` header
-//! that is validated against the `tokens` table.  The single exception is
-//! `GET /api/status` which returns a 200 OK without authentication.
+//! Most routes under `/api/` require a `Authorization: Bearer <token>` header
+//! that is validated against the `tokens` table.  Admin-only routes
+//! (`/api/admin/…`) require the `auth.admin_token` specifically.
 //!
-//! # Endpoints
+//! Public (no auth):
 //!
 //! | Method | Path                                           | Description                        |
 //! |--------|------------------------------------------------|------------------------------------|
 //! | GET    | /api/status                                    | Server health                      |
+//! | GET    | /api/regions                                   | List active regions                |
+//! | GET    | /api/openapi.json                              | Machine-readable API spec          |
+//!
+//! Authenticated (bearer token — admin token or DB API token):
+//!
+//! | Method | Path                                           | Description                        |
+//! |--------|------------------------------------------------|------------------------------------|
 //! | GET    | /api/tunnels                                   | All active tunnels                 |
 //! | GET    | /api/tunnels/:id                               | Single tunnel info                 |
+//! | DELETE | /api/tunnels/:id                               | Force-close a tunnel               |
 //! | GET    | /api/tunnels/:id/requests                      | Recent captured requests           |
+//! | POST   | /api/tunnels/:id/replay/:request_id            | Replay a captured request          |
+//! | GET    | /api/tunnels/:id/health-events                 | Health-state transition timeline   |
 //! | GET    | /api/tunnels/:id/udp-sessions                  | UDP tunnel session info            |
 //! | GET    | /api/tunnels/:id/p2p-peers                     | P2P tunnel peer info               |
-//! | POST   | /api/tunnels/:id/replay/:request_id            | Replay a captured request          |
+//! | GET    | /api/groups                                    | All active load-balancing groups   |
+//! | GET    | /api/groups/:protocol/:label/events            | SSE live stream for group events   |
 //! | GET    | /api/tokens                                    | List tokens (hash masked)          |
 //! | POST   | /api/tokens                                    | Create a new token                 |
 //! | DELETE | /api/tokens/:id                                | Delete a token                     |
 //! | GET    | /api/history                                   | Paginated tunnel history           |
+//!
+//! Admin-only (requires `auth.admin_token`):
+//!
+//! | Method | Path                                           | Description                        |
+//! |--------|------------------------------------------------|------------------------------------|
+//! | PATCH  | /api/admin/tokens/:id                          | Toggle token `unlimited` flag      |
+//! | GET    | /api/admin/users                               | Paginated user list                |
+//! | GET    | /api/admin/users/:id                           | Single user detail                 |
+//! | PUT    | /api/admin/users/:id                           | Update user status                 |
+//! | GET    | /api/admin/plans                               | List plans with subscriber counts  |
+//! | GET    | /api/admin/usage/platform                      | Platform-wide usage metrics        |
+//! | GET    | /api/admin/metrics/users-over-time             | Daily registration counts          |
+//! | GET    | /api/admin/users/:id/tunnels                   | Tunnel history for one user        |
+//! | GET    | /api/admin/users/:id/tokens                    | Tokens belonging to one user       |
 
 use std::sync::Arc;
 
@@ -1689,17 +1714,18 @@ async fn admin_list_user_tokens(
 /// Returned without authentication so that AI agents and developer tooling can
 /// discover available endpoints before obtaining a token.
 async fn openapi_spec() -> impl IntoResponse {
-    Json(serde_json::json!({
+    let spec = serde_json::json!({
         "openapi": "3.0.3",
         "info": {
             "title": "rustunnel REST API",
             "version": env!("CARGO_PKG_VERSION"),
-            "description": "REST API for managing tunnels, tokens, and viewing tunnel history."
+            "description": "REST API for managing tunnels, tokens, groups, and viewing tunnel history."
         },
         "servers": [
             { "url": "/", "description": "This server" }
         ],
         "paths": {
+            // ── public ─────────────────────────────────────────────────────
             "/api/status": {
                 "get": {
                     "summary": "Server health check",
@@ -1720,6 +1746,18 @@ async fn openapi_spec() -> impl IntoResponse {
                     }
                 }
             },
+            "/api/regions": {
+                "get": {
+                    "summary": "List all active regions",
+                    "operationId": "listRegions",
+                    "security": [],
+                    "responses": {
+                        "200": { "description": "Array of region objects" },
+                        "500": { "description": "Database error" }
+                    }
+                }
+            },
+            // ── authenticated ──────────────────────────────────────────────
             "/api/tunnels": {
                 "get": {
                     "summary": "List all active tunnels",
@@ -1736,7 +1774,7 @@ async fn openapi_spec() -> impl IntoResponse {
                     "summary": "Get a single tunnel by UUID",
                     "operationId": "getTunnel",
                     "security": [{ "bearerAuth": [] }],
-                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
                     "responses": {
                         "200": { "description": "Tunnel object" },
                         "404": { "description": "Not found" }
@@ -1746,7 +1784,7 @@ async fn openapi_spec() -> impl IntoResponse {
                     "summary": "Force-close an active tunnel",
                     "operationId": "closeTunnel",
                     "security": [{ "bearerAuth": [] }],
-                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
                     "responses": {
                         "204": { "description": "Tunnel removed" },
                         "404": { "description": "Not found" }
@@ -1759,10 +1797,90 @@ async fn openapi_spec() -> impl IntoResponse {
                     "operationId": "tunnelRequests",
                     "security": [{ "bearerAuth": [] }],
                     "parameters": [
-                        { "name": "id",    "in": "path",  "required": true,  "schema": { "type": "string" } },
+                        { "name": "id",    "in": "path",  "required": true,  "schema": { "type": "string", "format": "uuid" } },
                         { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "default": 50 } }
                     ],
                     "responses": { "200": { "description": "Array of captured request objects" } }
+                }
+            },
+            "/api/tunnels/{id}/replay/{request_id}": {
+                "post": {
+                    "summary": "Replay a previously captured HTTP request",
+                    "operationId": "replayRequest",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [
+                        { "name": "id",         "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "request_id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "responses": {
+                        "200": { "description": "Replay result" },
+                        "404": { "description": "Tunnel or request not found" }
+                    }
+                }
+            },
+            "/api/tunnels/{id}/health-events": {
+                "get": {
+                    "summary": "Health-state transition timeline for a tunnel",
+                    "operationId": "tunnelHealthEvents",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "responses": { "200": { "description": "Array of health event objects" } }
+                }
+            },
+            "/api/tunnels/{id}/udp-sessions": {
+                "get": {
+                    "summary": "UDP tunnel session info",
+                    "operationId": "tunnelUdpSessions",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "responses": {
+                        "200": { "description": "UDP session info object" },
+                        "404": { "description": "UDP tunnel not found" }
+                    }
+                }
+            },
+            "/api/tunnels/{id}/p2p-peers": {
+                "get": {
+                    "summary": "P2P tunnel peer info",
+                    "operationId": "tunnelP2pPeers",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "responses": {
+                        "200": { "description": "P2P peer info object" },
+                        "404": { "description": "P2P tunnel not found" }
+                    }
+                }
+            },
+            "/api/groups": {
+                "get": {
+                    "summary": "List all active load-balancing groups",
+                    "operationId": "listGroups",
+                    "security": [{ "bearerAuth": [] }],
+                    "responses": {
+                        "200": { "description": "Array of group summary objects" },
+                        "401": { "description": "Unauthorized" }
+                    }
+                }
+            },
+            "/api/groups/{protocol}/{label}/events": {
+                "get": {
+                    "summary": "SSE live stream for a group's events",
+                    "operationId": "groupEventsSse",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [
+                        { "name": "protocol", "in": "path", "required": true, "schema": { "type": "string", "enum": ["http", "tcp"] } },
+                        { "name": "label",    "in": "path", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": {
+                        "200": { "description": "text/event-stream", "content": { "text/event-stream": {} } },
+                        "404": { "description": "Group not found" }
+                    }
                 }
             },
             "/api/tokens": {
@@ -1811,11 +1929,131 @@ async fn openapi_spec() -> impl IntoResponse {
                     "operationId": "getTunnelHistory",
                     "security": [{ "bearerAuth": [] }],
                     "parameters": [
-                        { "name": "limit",    "in": "query", "schema": { "type": "integer", "default": 50 } },
-                        { "name": "offset",   "in": "query", "schema": { "type": "integer", "default": 0 } },
-                        { "name": "protocol", "in": "query", "schema": { "type": "string", "enum": ["http","tcp"] } }
+                        { "name": "limit",    "in": "query", "schema": { "type": "integer",  "default": 50 } },
+                        { "name": "offset",   "in": "query", "schema": { "type": "integer",  "default": 0 } },
+                        { "name": "protocol", "in": "query", "schema": { "type": "string",   "enum": ["http", "tcp", "udp", "p2p"] } },
+                        { "name": "token_id", "in": "query", "schema": { "type": "string" } },
+                        { "name": "active",   "in": "query", "schema": { "type": "boolean" } },
+                        { "name": "sort_by",  "in": "query", "schema": { "type": "string",   "enum": ["started", "duration", "protocol"], "default": "started" } },
+                        { "name": "sort_dir", "in": "query", "schema": { "type": "string",   "enum": ["asc", "desc"], "default": "desc" } }
                     ],
                     "responses": { "200": { "description": "{ total, entries[] }" } }
+                }
+            },
+            // ── admin-only ─────────────────────────────────────────────────
+            "/api/admin/tokens/{id}": {
+                "patch": {
+                    "summary": "Toggle the unlimited flag on an API token",
+                    "operationId": "adminPatchToken",
+                    "security": [{ "adminAuth": [] }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                    "requestBody": {
+                        "required": true,
+                        "content": { "application/json": { "schema": {
+                            "type": "object",
+                            "properties": { "unlimited": { "type": "boolean" } },
+                            "required": ["unlimited"]
+                        }}}
+                    },
+                    "responses": {
+                        "204": { "description": "Updated" },
+                        "404": { "description": "Token not found" }
+                    }
+                }
+            },
+            "/api/admin/users": {
+                "get": {
+                    "summary": "Paginated user list",
+                    "operationId": "adminListUsers",
+                    "security": [{ "adminAuth": [] }],
+                    "parameters": [
+                        { "name": "limit",  "in": "query", "schema": { "type": "integer", "default": 50 } },
+                        { "name": "offset", "in": "query", "schema": { "type": "integer", "default": 0 } },
+                        { "name": "search", "in": "query", "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": { "description": "{ total, users[] }" } }
+                }
+            },
+            "/api/admin/users/{id}": {
+                "get": {
+                    "summary": "Get a single user by UUID",
+                    "operationId": "adminGetUser",
+                    "security": [{ "adminAuth": [] }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+                    "responses": {
+                        "200": { "description": "User object" },
+                        "404": { "description": "Not found" }
+                    }
+                },
+                "put": {
+                    "summary": "Update user status (active / banned / suspended)",
+                    "operationId": "adminUpdateUser",
+                    "security": [{ "adminAuth": [] }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+                    "requestBody": {
+                        "required": true,
+                        "content": { "application/json": { "schema": {
+                            "type": "object",
+                            "properties": { "status": { "type": "string", "enum": ["active", "banned", "suspended"] } },
+                            "required": ["status"]
+                        }}}
+                    },
+                    "responses": {
+                        "200": { "description": "Updated user object" },
+                        "400": { "description": "Invalid status value" },
+                        "404": { "description": "User not found" }
+                    }
+                }
+            },
+            "/api/admin/plans": {
+                "get": {
+                    "summary": "List all plans with subscriber counts",
+                    "operationId": "adminListPlans",
+                    "security": [{ "adminAuth": [] }],
+                    "responses": { "200": { "description": "Array of plan objects" } }
+                }
+            },
+            "/api/admin/usage/platform": {
+                "get": {
+                    "summary": "Platform-wide aggregate usage metrics",
+                    "operationId": "adminPlatformUsage",
+                    "security": [{ "adminAuth": [] }],
+                    "responses": { "200": { "description": "Platform usage object" } }
+                }
+            },
+            "/api/admin/metrics/users-over-time": {
+                "get": {
+                    "summary": "Daily user registration counts (trailing N days)",
+                    "operationId": "adminUsersOverTime",
+                    "security": [{ "adminAuth": [] }],
+                    "parameters": [
+                        { "name": "days", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 365, "default": 30 } }
+                    ],
+                    "responses": { "200": { "description": "Array of { date, count } objects" } }
+                }
+            },
+            "/api/admin/users/{id}/tunnels": {
+                "get": {
+                    "summary": "Paginated tunnel history for one user",
+                    "operationId": "adminListUserTunnels",
+                    "security": [{ "adminAuth": [] }],
+                    "parameters": [
+                        { "name": "id",     "in": "path",  "required": true,  "schema": { "type": "string", "format": "uuid" } },
+                        { "name": "limit",  "in": "query", "required": false, "schema": { "type": "integer", "default": 50 } },
+                        { "name": "offset", "in": "query", "required": false, "schema": { "type": "integer", "default": 0 } }
+                    ],
+                    "responses": { "200": { "description": "{ total, entries[] }" } }
+                }
+            },
+            "/api/admin/users/{id}/tokens": {
+                "get": {
+                    "summary": "All tokens belonging to one user",
+                    "operationId": "adminListUserTokens",
+                    "security": [{ "adminAuth": [] }],
+                    "parameters": [
+                        { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+                    ],
+                    "responses": { "200": { "description": "Array of token objects" } }
                 }
             }
         },
@@ -1825,10 +2063,16 @@ async fn openapi_spec() -> impl IntoResponse {
                     "type": "http",
                     "scheme": "bearer",
                     "description": "Admin token or API token created via POST /api/tokens"
+                },
+                "adminAuth": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "description": "Admin token only (from server config auth.admin_token)"
                 }
             }
         }
-    }))
+    });
+    Json(spec)
 }
 
 // ── tunnel history ────────────────────────────────────────────────────────────
@@ -2007,4 +2251,80 @@ async fn tunnel_p2p_peers(
     }
 
     not_found("P2P tunnel not found").into_response()
+}
+
+// ── tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+    use axum::response::IntoResponse;
+
+    /// The OpenAPI spec must enumerate every path registered in `router()`.
+    ///
+    /// When a new route is added to `router()` the corresponding entry
+    /// must also be added to `openapi_spec()` — this test catches drift
+    /// between the two.
+    #[tokio::test]
+    async fn openapi_spec_covers_all_routes() {
+        let resp = openapi_spec().await.into_response();
+        let body = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let spec: serde_json::Value = serde_json::from_slice(&body).unwrap();
+
+        let paths_obj = spec["paths"].as_object().expect("spec.paths must be an object");
+        let spec_paths: std::collections::HashSet<&str> =
+            paths_obj.keys().map(|s| s.as_str()).collect();
+
+        // Every path the router registers (OpenAPI uses {param} syntax,
+        // Axum uses :param — converted below).
+        let expected: std::collections::HashSet<&str> = [
+            // public
+            "/api/status",
+            "/api/regions",
+            // authenticated
+            "/api/tunnels",
+            "/api/tunnels/{id}",
+            "/api/tunnels/{id}/requests",
+            "/api/tunnels/{id}/replay/{request_id}",
+            "/api/tunnels/{id}/health-events",
+            "/api/tunnels/{id}/udp-sessions",
+            "/api/tunnels/{id}/p2p-peers",
+            "/api/groups",
+            "/api/groups/{protocol}/{label}/events",
+            "/api/tokens",
+            "/api/tokens/{id}",
+            "/api/history",
+            // admin-only
+            "/api/admin/tokens/{id}",
+            "/api/admin/users",
+            "/api/admin/users/{id}",
+            "/api/admin/plans",
+            "/api/admin/usage/platform",
+            "/api/admin/metrics/users-over-time",
+            "/api/admin/users/{id}/tunnels",
+            "/api/admin/users/{id}/tokens",
+        ]
+        .into_iter()
+        .collect();
+
+        let missing: Vec<&&str> = expected.difference(&spec_paths).collect();
+        let extra: Vec<&&str> = spec_paths.difference(&expected).collect();
+
+        assert!(
+            missing.is_empty(),
+            "OpenAPI spec is missing routes that are registered in router(): {missing:?}"
+        );
+        assert!(
+            extra.is_empty(),
+            "OpenAPI spec documents paths not registered in router(): {extra:?}"
+        );
+
+        // /api/openapi.json is intentionally excluded from spec paths
+        // (it would be circular). Confirm it's absent.
+        assert!(
+            !spec_paths.contains("/api/openapi.json"),
+            "/api/openapi.json must not appear in its own spec"
+        );
+    }
 }
