@@ -41,11 +41,23 @@ pub async fn send_to_reacher(
 		// Error if not 2xx status code
 		if !res.status().is_success() {
 			let status = StatusCode::from_u16(res.status().as_u16())?;
-			let body: serde_json::Value = res.json().await?;
 
-			// Extract error message from the "error" field, if it exists, or
-			// else just return the whole body.
-			let error_body = body.get("error").unwrap_or(&body).to_owned();
+			// Read the body as raw text first. The upstream occasionally
+			// returns a non-JSON error body (e.g. an HTML or plain-text error
+			// page from a proxy), and parsing it as JSON directly would discard
+			// both the real status code and the body, surfacing only a generic
+			// "error decoding response body" instead. Note that the
+			// Authorization token is only ever sent as a request header, so it
+			// is never part of this response body and cannot leak here.
+			let body = res.text().await?;
+
+			// If the body is valid JSON, surface its "error" field when present,
+			// otherwise the whole JSON value. If it isn't JSON, fall back to the
+			// raw text so the upstream error stays visible.
+			let error_body = match serde_json::from_str::<serde_json::Value>(&body) {
+				Ok(json) => json.get("error").cloned().unwrap_or(json),
+				Err(_) => serde_json::Value::String(body),
+			};
 
 			return Err(ReacherResponseError::new(status, error_body));
 		}
@@ -55,4 +67,90 @@ pub async fn send_to_reacher(
 	}
 
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::net::SocketAddr;
+	use warp::Filter;
+
+	/// Spawn a tiny local HTTP server that always responds with the given
+	/// status code and body, bound to an ephemeral port. Returns its address.
+	async fn spawn_mock_server(status: u16, body: &'static str) -> SocketAddr {
+		let reply = warp::any()
+			.map(move || warp::reply::with_status(body, StatusCode::from_u16(status).unwrap()));
+		let (addr, server) = warp::serve(reply).bind_ephemeral(([127, 0, 0, 1], 0));
+		tokio::spawn(server);
+		addr
+	}
+
+	/// Build a config pointing the Commercial License Trial at the given mock
+	/// server, with a token we assert never leaks into the returned error.
+	fn config_pointing_at(addr: SocketAddr) -> Arc<BackendConfig> {
+		let mut config = BackendConfig::empty();
+		config.commercial_license_trial = Some(CommercialLicenseTrialConfig {
+			api_token: "super-secret-token".to_string(),
+			url: format!("http://{}", addr),
+		});
+		Arc::new(config)
+	}
+
+	fn ok_output() -> Result<CheckEmailOutput, TaskError> {
+		Ok(CheckEmailOutput::default())
+	}
+
+	#[tokio::test]
+	async fn test_send_to_reacher_success() {
+		let addr = spawn_mock_server(200, "stored").await;
+		let config = config_pointing_at(addr);
+
+		let result = send_to_reacher(config, "test@example.com", &ok_output()).await;
+
+		assert!(result.is_ok(), "expected Ok, got {:?}", result);
+	}
+
+	#[tokio::test]
+	async fn test_send_to_reacher_json_error_body() {
+		let addr = spawn_mock_server(400, r#"{"error":"invalid email format"}"#).await;
+		let config = config_pointing_at(addr);
+
+		let err = send_to_reacher(config, "test@example.com", &ok_output())
+			.await
+			.expect_err("expected an error for a non-2xx response");
+
+		// The real upstream status is preserved...
+		assert_eq!(err.code, StatusCode::BAD_REQUEST);
+		// ...and the "error" field from the JSON body is surfaced.
+		let msg = err.to_string();
+		assert!(
+			msg.contains("invalid email format"),
+			"upstream error message lost, got: {}",
+			msg
+		);
+		// The Authorization token must never appear in the error.
+		assert!(!msg.contains("super-secret-token"), "token leaked: {}", msg);
+	}
+
+	#[tokio::test]
+	async fn test_send_to_reacher_non_json_error_body() {
+		// A proxy/gateway returning a plain-text (non-JSON) error body.
+		let addr = spawn_mock_server(502, "502 Bad Gateway: upstream unavailable").await;
+		let config = config_pointing_at(addr);
+
+		let err = send_to_reacher(config, "test@example.com", &ok_output())
+			.await
+			.expect_err("expected an error for a non-2xx response");
+
+		// Before the fix this collapsed into a generic 500 "error decoding
+		// response body"; now the real status and body are preserved.
+		assert_eq!(err.code, StatusCode::BAD_GATEWAY);
+		let msg = err.to_string();
+		assert!(
+			msg.contains("502 Bad Gateway: upstream unavailable"),
+			"upstream error body lost, got: {}",
+			msg
+		);
+		assert!(!msg.contains("super-secret-token"), "token leaked: {}", msg);
+	}
 }
