@@ -22,8 +22,11 @@ use fast_socks5::client::Config;
 use fast_socks5::{client::Socks5Stream, Result};
 use rand::rngs::SmallRng;
 use rand::{distributions::Alphanumeric, Rng, SeedableRng};
+use std::future::Future;
 use std::iter;
+use std::pin::Pin;
 use std::str::FromStr;
+use std::time::Duration;
 use tokio::io::{AsyncBufRead, AsyncRead, AsyncWrite, BufStream};
 use tokio::net::TcpStream;
 
@@ -57,6 +60,17 @@ macro_rules! try_smtp (
     })
 );
 
+/// Convert the proxy connect timeout, expressed in milliseconds, into a
+/// [`Duration`].
+///
+/// `proxy.timeout_ms` is a millisecond value and must keep millisecond
+/// precision. A previous implementation divided it by 1000 before handing it to
+/// `fast_socks5`'s seconds-only connect timeout, which silently collapsed any
+/// sub-second value (e.g. 500ms) to zero.
+fn proxy_connect_timeout(timeout_ms: u64) -> Duration {
+	Duration::from_millis(timeout_ms)
+}
+
 /// Connect to an SMTP host and return the configured client transport.
 async fn connect_to_smtp_host(
 	to_email: &EmailAddress,
@@ -74,31 +88,40 @@ async fn connect_to_smtp_host(
 
 	let stream: BufStream<Box<dyn AsyncReadWrite>> = match &verif_method.proxy {
 		Some(proxy) => {
-			let mut config = Config::default();
-			if let Some(timeout_ms) = proxy.timeout_ms {
-				config.set_connect_timeout(timeout_ms / 1000);
-			}
+			let config = Config::default();
 
-			let socks_stream =
+			// `proxy.timeout_ms` is in milliseconds and must be honored with
+			// millisecond precision. `fast_socks5`'s built-in
+			// `set_connect_timeout` only accepts whole seconds, so we bound the
+			// connection ourselves with a `tokio` timeout instead.
+			let connect_fut: Pin<Box<dyn Future<Output = Result<Socks5Stream<TcpStream>>> + Send>> =
 				if let (Some(username), Some(password)) = (&proxy.username, &proxy.password) {
-					Socks5Stream::connect_with_password(
+					Box::pin(Socks5Stream::connect_with_password(
 						(proxy.host.as_ref(), proxy.port),
 						clean_host.clone(),
 						verif_method.config.smtp_port,
 						username.clone(),
 						password.clone(),
 						config,
-					)
-					.await?
+					))
 				} else {
-					Socks5Stream::connect(
+					Box::pin(Socks5Stream::connect(
 						(proxy.host.as_ref(), proxy.port),
 						clean_host.clone(),
 						verif_method.config.smtp_port,
 						config,
-					)
-					.await?
+					))
 				};
+
+			let socks_stream = match proxy.timeout_ms {
+				Some(timeout_ms) => {
+					let dur = proxy_connect_timeout(timeout_ms);
+					tokio::time::timeout(dur, connect_fut)
+						.await
+						.map_err(|_| SmtpError::Timeout(dur))??
+				}
+				None => connect_fut.await?,
+			};
 			BufStream::new(Box::new(socks_stream) as Box<dyn AsyncReadWrite>)
 		}
 		None => {
@@ -392,5 +415,26 @@ pub async fn check_smtp_with_retry(
 			}
 		}
 		_ => result,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::proxy_connect_timeout;
+	use std::time::Duration;
+
+	#[test]
+	fn proxy_connect_timeout_uses_millisecond_precision() {
+		// 500ms must stay 500ms and not collapse to zero (the old `/ 1000` bug).
+		assert_eq!(proxy_connect_timeout(500), Duration::from_millis(500));
+		assert_ne!(proxy_connect_timeout(500), Duration::from_secs(0));
+
+		// 1000ms is exactly one second.
+		assert_eq!(proxy_connect_timeout(1000), Duration::from_millis(1000));
+		assert_eq!(proxy_connect_timeout(1000), Duration::from_secs(1));
+
+		// A value just past the old truncation boundary keeps its fractional part.
+		assert_eq!(proxy_connect_timeout(1500), Duration::from_millis(1500));
+		assert_ne!(proxy_connect_timeout(1500), Duration::from_secs(1));
 	}
 }
