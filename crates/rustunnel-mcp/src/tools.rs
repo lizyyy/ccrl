@@ -284,7 +284,7 @@ fn build_inline_args(
         a.push(r.into());
     }
     if let Some(h) = local_host {
-        a.push("--local_host".into());
+        a.push("--local-host".into());
         a.push(h.into());
     }
     a
@@ -350,7 +350,7 @@ fn build_p2p_args(
         a.push(r.into());
     }
     if let Some(h) = local_host {
-        a.push("--local_host".into());
+        a.push("--local-host".into());
         a.push(h.into());
     }
     Ok(a)
@@ -790,7 +790,43 @@ mod tests {
         assert!(a.contains(&"--insecure".to_string()));
         assert!(a.windows(2).any(|w| w == ["--subdomain", "myapp"]));
         assert!(a.windows(2).any(|w| w == ["--region", "eu"]));
-        assert!(a.windows(2).any(|w| w == ["--local_host", "0.0.0.0"]));
+        assert!(a.windows(2).any(|w| w == ["--local-host", "0.0.0.0"]));
+    }
+
+    #[test]
+    fn local_host_flag_uses_kebab_case() {
+        // Regression: clap derives the long flag in kebab-case from the
+        // `local_host` field (`--local-host`). Emitting `--local_host` made the
+        // spawned `rustunnel` CLI reject it as an unknown argument.
+        let inline = build_inline_args(
+            "http",
+            3000,
+            "srv:4040",
+            "tok",
+            false,
+            None,
+            None,
+            Some("db.internal"),
+        );
+        assert!(inline
+            .windows(2)
+            .any(|w| w == ["--local-host", "db.internal"]));
+        assert!(!inline.iter().any(|a| a == "--local_host"));
+
+        let p2p = build_p2p_args(
+            3000,
+            "srv:4040",
+            "tok",
+            false,
+            Some("s3cret"),
+            Some("svc"),
+            None,
+            None,
+            Some("db.internal"),
+        )
+        .unwrap();
+        assert!(p2p.windows(2).any(|w| w == ["--local-host", "db.internal"]));
+        assert!(!p2p.iter().any(|a| a == "--local_host"));
     }
 
     #[test]
