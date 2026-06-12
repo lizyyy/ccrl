@@ -180,21 +180,26 @@ Exhibitor
 
 Kubernetes
 ----------
--  **bypass\_api\_service**: (optional) When communicating with the Kubernetes API, Patroni is usually relying on the `kubernetes` service, the address of which is exposed in the pods via the `KUBERNETES_SERVICE_HOST` environment variable. If `bypass_api_service` is set to ``true``, Patroni will resolve the list of API nodes behind the service and connect directly to them.
+
+See also the :ref:`Kubernetes guide <kubernetes>` for an overview of DCS modes,
+:ref:`parameter relationships <kubernetes_config_relationships>`, and
+:ref:`RBAC requirements <kubernetes_rbac>`.
+
+-  **bypass\_api\_service**: (optional) When communicating with the Kubernetes API, Patroni is usually relying on the `kubernetes` service, the address of which is exposed in the pods via the `KUBERNETES_SERVICE_HOST` environment variable. If `bypass_api_service` is set to ``true``, Patroni will resolve the list of API nodes behind the service and connect directly to them. Requires a ``ClusterRole`` granting ``get`` on the ``kubernetes`` Endpoints in the ``default`` namespace — see :ref:`kubernetes_rbac`. Ignored when running ``patronictl``.
 -  **namespace**: (optional) Kubernetes namespace where Patroni pod is running. Default value is `default`.
--  **labels**: Labels in format ``{label1: value1, label2: value2}``. These labels will be used to find existing objects (Pods and either Endpoints or ConfigMaps) associated with the current cluster. Also Patroni will set them on every object (Endpoint or ConfigMap) it creates.
+-  **labels**: Labels in format ``{label1: value1, label2: value2}``. These labels serve two purposes: (1) Patroni uses them as a selector to discover existing Pods, Endpoints, and ConfigMaps belonging to the cluster; (2) Patroni sets them as ``metadata.labels`` on every object it creates. A ``scope_label`` (default: ``cluster-name``) is added automatically from the cluster ``scope``.
 -  **scope\_label**: (optional) name of the label containing cluster name. Default value is `cluster-name`.
 -  **bootstrap\_labels**: (optional) Labels in format ``{label1: value1, label2: value2}``. These labels will be assigned to a Patroni pod when its state is either ``initializing new cluster``, ``running custom bootstrap script``, ``starting after custom bootstrap`` or ``creating replica``.
--  **role\_label**: (optional) name of the label containing role (`primary`, `replica`, or other custom value). Patroni will set this label on the pod it runs in. Default value is ``role``.
+-  **role\_label**: (optional) name of the label containing role (`primary`, `replica`, or other custom value). Patroni will set this label on the pod it runs in. Default value is ``role``. In ConfigMaps mode, the leader Service depends on this label for traffic routing.
 -  **leader\_label\_value**: (optional) value of the pod label when Postgres role is ``primary``. Default value is ``primary``.
 -  **follower\_label\_value**: (optional) value of the pod label when Postgres role is ``replica``. Default value is ``replica``.
 -  **standby\_leader\_label\_value**: (optional) value of the pod label when Postgres role is ``standby_leader``. Default value is ``primary``.
--  **tmp\_role\_label**: (optional) name of the temporary label containing role (`primary` or `replica`). Value of this label will always use the default of corresponding role. Set only when necessary.
--  **use\_endpoints**: (optional) if set to true, Patroni will use Endpoints instead of ConfigMaps to run leader elections and keep cluster state.
--  **pod\_ip**: (optional) IP address of the pod Patroni is running in. This value is required when `use_endpoints` is enabled and is used to populate the leader endpoint subsets when the pod's PostgreSQL is promoted.
--  **ports**: (optional) if the Service object has the name for the port, the same name must appear in the Endpoint object, otherwise service won't work. For example, if your service is defined as ``{Kind: Service, spec: {ports: [{name: postgresql, port: 5432, targetPort: 5432}]}}``, then you have to set ``kubernetes.ports: [{"name": "postgresql", "port": 5432}]`` and Patroni will use it for updating subsets of the leader Endpoint. This parameter is used only if `kubernetes.use_endpoints` is set.
+-  **tmp\_role\_label**: (optional) name of the temporary label containing role (`primary` or `replica`). Value of this label will always use the default of corresponding role. Set only when necessary. See :ref:`kubernetes_role_values` for the migration procedure.
+-  **use\_endpoints**: (optional) if set to ``true``, Patroni will use Endpoints instead of ConfigMaps as the DCS backend. Endpoints mode is :ref:`recommended <kubernetes_dcs_comparison>` because leader annotations and routing subsets are updated atomically. Default is ``false`` for backward compatibility.
+-  **pod\_ip**: (optional) IP address of the pod Patroni is running in. **Required** when ``use_endpoints`` is ``true``: Patroni writes this value into the leader Endpoints ``subsets`` so that the selector-less Service routes traffic to the correct pod. Typically set via the Downward API (``fieldRef: status.podIP``). If omitted, Patroni falls back to ``pod.status.pod_ip`` from the Kubernetes API. Ignored in ConfigMaps mode.
+-  **ports**: (optional) if the Service object has a name for the port, the same name must appear in the Endpoint object, otherwise service won't work. For example, if your service is defined as ``{Kind: Service, spec: {ports: [{name: postgresql, port: 5432, targetPort: 5432}]}}``, then you have to set ``kubernetes.ports: [{"name": "postgresql", "port": 5432}]`` and Patroni will use it for updating subsets of the leader Endpoint. Used only when ``use_endpoints`` is ``true``. If the Service port has no ``name``, the default ``[{port: 5432}]`` is sufficient.
 -  **cacert**: (optional) Specifies the file with the CA_BUNDLE file with certificates of trusted CAs to use while verifying Kubernetes API SSL certs. If not provided, patroni will use the value provided by the ServiceAccount secret.
--  **retriable\_http\_codes**: (optional) list of HTTP status codes from K8s API to retry on. By default Patroni is retrying on ``500``, ``503``, and ``504``, or if K8s API response has ``retry-after`` HTTP header.
+-  **retriable\_http\_codes**: (optional) list of HTTP status codes from K8s API to retry on. The built-in defaults are ``500``, ``503``, and ``504``. Patroni also retries any response that carries a ``retry-after`` HTTP header. During leader renewal, ``403`` is added to the retriable set automatically. Accepts a YAML list, a single integer, or a comma-separated string. Applies to both Endpoints and ConfigMaps modes.
 
 
 .. _raft_settings:
