@@ -354,6 +354,7 @@ struct ace {
 	struct userlist *users;
 	struct iplist *src, *dst;
 	struct hostname *dstnames;
+	struct hostname *alpnlist;
 	struct portlist *ports;
 	struct chain *chains;
 };
@@ -631,6 +632,7 @@ struct clientparam {
 		predatdone;
 
 	unsigned char 	*hostname,
+			*alpn,
 			*username,
 			*password,
 			*extusername,

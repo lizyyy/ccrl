@@ -184,6 +184,13 @@ void * tlsprchild(struct clientparam* param) {
  else {
     lv = param->clibuf[2];
     res = parsehello(1, param->clibuf, (unsigned)res, sni, &snipos, &lv, proto);
+    if(param->alpn){
+	free(param->alpn);
+	param->alpn = NULL;
+    }
+    if(proto[0] && strcmp(proto, "-")){
+	param->alpn = (unsigned char *)strdup(proto);
+    }
     if(res > 0){
 	if(param->hostname){
 	    free(param->hostname);

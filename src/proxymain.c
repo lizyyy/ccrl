@@ -1339,6 +1339,7 @@ void freeparam(struct clientparam * param) {
 	if(param->connlim) stopconnlims(param);
 #endif
 	if(param->hostname) free(param->hostname);
+	if(param->alpn) free(param->alpn);
 	if(param->username) free(param->username);
 	if(param->password) free(param->password);
 	if(param->extusername) free(param->extusername);
@@ -1464,6 +1465,23 @@ struct ace * copyacl (struct ace *ac){
 			}
 		}
 	}
+	if(ac->alpnlist){
+		ac->alpnlist = itcopy(ac->alpnlist, sizeof(struct hostname));
+		if(!ac->alpnlist) goto ERRORALPNLIST;
+		for(hst = ac->alpnlist; hst; hst = hst->next){
+			if(hst->name) {
+				hst->name = (unsigned char*)strdup((char *)hst->name);
+				if(!hst->name) {
+					hst->next = NULL;
+					goto ERRORALPNLIST;
+				}
+			}
+			if(hst->next){
+				hst->next = itcopy(hst->next, sizeof(struct hostname));
+				if(!hst->next) goto ERRORALPNLIST;
+			}
+		}
+	}
 	if(ac->chains){
 		ac->chains = itcopy(ac->chains, sizeof(struct chain));
 		if(!ac->chains) goto ERRORCHAINS;
@@ -1516,6 +1534,8 @@ ERRORPERIODS:
 ERRORUSERS:
 	ac->dstnames = NULL;
 ERRORDSTNAMES:
+	ac->alpnlist = NULL;
+ERRORALPNLIST:
 	ac->chains = NULL;
 ERRORCHAINS:
 	ac->next = NULL;
@@ -1619,6 +1639,9 @@ void freeacl(struct ace *ac){
 			if(ul->user)free(ul->user);
 		}
 		for(hst = ac->dstnames; hst; hst = (struct hostname *)itfree(hst, hst->next)){
+			if(hst->name)free(hst->name);
+		}
+		for(hst = ac->alpnlist; hst; hst = (struct hostname *)itfree(hst, hst->next)){
 			if(hst->name)free(hst->name);
 		}
 		for(ch = ac->chains; ch; ch = (struct chain *) itfree(ch, ch->next)){

@@ -93,6 +93,46 @@ int ACLmatches(struct ace* acentry, struct clientparam * param){
 	 }
 	 if(!ipentry && !hstentry) return 0;
 	}
+	if(acentry->alpnlist) {
+		int alpnmatch = 0;
+		if(param->alpn) {
+			struct hostname *alpnentry;
+			for(alpnentry = acentry->alpnlist; alpnentry; alpnentry = alpnentry->next){
+				int lname, lalpn;
+				switch(alpnentry->matchtype){
+					case 0:
+#ifndef _WIN32
+					if(strcasestr((char *)param->alpn, (char *)alpnentry->name)) alpnmatch = 1;
+#else
+					if(strstr((char *)param->alpn, (char *)alpnentry->name)) alpnmatch = 1;
+#endif
+					break;
+
+					case 1:
+					if(!strncasecmp((char *)param->alpn, (char *)alpnentry->name, strlen((char *)alpnentry->name)))
+						alpnmatch = 1;
+					break;
+
+					case 2:
+					lname = strlen((char *)alpnentry->name);
+					lalpn = strlen((char *)param->alpn);
+					if(lalpn > lname){
+						if(!strncasecmp((char *)param->alpn + (lalpn - lname),
+							(char *)alpnentry->name,
+							lname))
+								alpnmatch = 1;
+					}
+					break;
+
+					default:
+					if(!strcasecmp((char *)param->alpn, (char *)alpnentry->name)) alpnmatch = 1;
+					break;
+				}
+				if(alpnmatch) break;
+			}
+		}
+		if(!alpnmatch) return 0;
+	}
 	if(acentry->ports && (*SAPORT(&param->req) || param->operation == BIND)) {
 	 for (portentry = acentry->ports; portentry; portentry = portentry->next)
 		if(ntohs(*SAPORT(&param->req)) >= portentry->startport &&
