@@ -10,13 +10,13 @@ import json
 import logging
 from types import CodeType
 from typing import Any, TypeAlias
+from weakref import WeakValueDictionary
 from threading import Lock
 from collections.abc import Callable
 
 from .. import _oids, abc
-from .. import errors as e
 from ..pq import Format
-from ..adapt import AdaptersMap, Buffer, Dumper, Loader, PyFormat
+from ..adapt import Buffer, Dumper, Loader, PyFormat
 from ..errors import DataError
 
 JsonDumpsFunction: TypeAlias = Callable[[Any], str | bytes]
@@ -45,22 +45,23 @@ def set_json_dumps(
     of the one set by this function.
     """
     if context is None:
-        # If changing load function globally, just change the default on the
+        # If changing dump function globally, just change the default on the
         # global class
         _JsonDumper._dumps = dumps
     else:
         adapters = context.adapters
 
-        # If the scope is smaller than global, create subclassess and register
-        # them in the appropriate scope.
+        # If the scope is smaller than global, create subclasses and register
+        # them in the appropriate scope. Always use the original default dumper
+        # as the base class (not the currently registered one) to avoid
+        # creating a growing chain of subclasses on repeated calls.
         grid = [
-            (Json, PyFormat.BINARY),
-            (Json, PyFormat.TEXT),
-            (Jsonb, PyFormat.BINARY),
-            (Jsonb, PyFormat.TEXT),
+            (Json, PyFormat.BINARY, JsonBinaryDumper),
+            (Json, PyFormat.TEXT, JsonDumper),
+            (Jsonb, PyFormat.BINARY, JsonbBinaryDumper),
+            (Jsonb, PyFormat.TEXT, JsonbDumper),
         ]
-        for wrapper, format in grid:
-            base = _get_current_dumper(adapters, wrapper, format)
+        for wrapper, format, base in grid:
             dumper = _make_dumper(base, dumps)
             adapters.register_dumper(wrapper, dumper)
 
@@ -85,8 +86,9 @@ def set_json_loads(
         # global class
         _JsonLoader._loads = loads
     else:
-        # If the scope is smaller than global, create subclassess and register
-        # them in the appropriate scope.
+        # If the scope is smaller than global, create subclasses and register
+        # them in the appropriate scope. Always use the original default loader
+        # as the base class to avoid creating a growing chain of subclasses.
         grid = [
             ("json", JsonLoader),
             ("json", JsonBinaryLoader),
@@ -98,11 +100,17 @@ def set_json_loads(
             context.adapters.register_loader(tname, loader)
 
 
-# Cache all dynamically-generated types to avoid leaks in case the types
-# cannot be GC'd.
+# Cache all dynamically-generated types to avoid creating duplicate classes.
+# Use WeakValueDictionary so that classes can be garbage-collected when no
+# longer referenced by any AdaptersMap (i.e. when all connections/cursors
+# using them are closed), preventing unbounded cache growth.
 
-_dumpers_cache: dict[_AdapterKey, type[abc.Dumper]] = {}
-_loaders_cache: dict[_AdapterKey, type[abc.Loader]] = {}
+_dumpers_cache: WeakValueDictionary[_AdapterKey, type[abc.Dumper]] = (
+    WeakValueDictionary()
+)
+_loaders_cache: WeakValueDictionary[_AdapterKey, type[abc.Loader]] = (
+    WeakValueDictionary()
+)
 
 
 def _make_dumper(
@@ -110,10 +118,9 @@ def _make_dumper(
 ) -> type[abc.Dumper]:
     with __lock:
         if key := _get_adapter_key(base, dumps):
-            try:
-                return _dumpers_cache[key]
-            except KeyError:
-                pass
+            cached = _dumpers_cache.get(key)
+            if cached is not None:
+                return cached
 
         if not (name := base.__name__).startswith("Custom"):
             name = f"Custom{name}"
@@ -130,10 +137,9 @@ def _make_loader(
 ) -> type[abc.Loader]:
     with __lock:
         if key := _get_adapter_key(base, loads):
-            try:
-                return _loaders_cache[key]
-            except KeyError:
-                pass
+            cached = _loaders_cache.get(key)
+            if cached is not None:
+                return cached
 
         if not (name := base.__name__).startswith("Custom"):
             name = f"Custom{name}"
@@ -281,23 +287,6 @@ class JsonbBinaryLoader(_JsonLoader):
         if not isinstance((data := data[1:]), bytes):
             data = bytes(data)
         return self.loads(data)
-
-
-def _get_current_dumper(
-    adapters: AdaptersMap, cls: type, format: PyFormat
-) -> type[abc.Dumper]:
-    try:
-        return adapters.get_dumper(cls, format)
-    except e.ProgrammingError:
-        return _default_dumpers[cls, format]
-
-
-_default_dumpers: dict[tuple[type[_JsonWrapper], PyFormat], type[Dumper]] = {
-    (Json, PyFormat.BINARY): JsonBinaryDumper,
-    (Json, PyFormat.TEXT): JsonDumper,
-    (Jsonb, PyFormat.BINARY): JsonbBinaryDumper,
-    (Jsonb, PyFormat.TEXT): JsonDumper,
-}
 
 
 def register_default_adapters(context: abc.AdaptContext) -> None:
