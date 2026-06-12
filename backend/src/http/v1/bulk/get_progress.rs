@@ -104,31 +104,18 @@ async fn http_handler(job_id: i32, conn_pool: PgPool) -> Result<impl warp::Reply
 	.await
 	.map_err(ReacherResponseError::from)?;
 
-	let (job_status, finished_at) = if (agg_info
+	let total_processed = agg_info
 		.total_processed
-		.expect("sql COUNT() returns an int. qed.") as i32)
-		< job_rec.total_records
-	{
-		(ValidStatus::Running, None)
-	} else {
-		(
-			ValidStatus::Completed,
-			Some(
-				agg_info
-					.finished_at
-					.expect("always at least one task in the job. qed."),
-			),
-		)
-	};
+		.expect("sql COUNT() returns an int. qed.") as i32;
+
+	let (job_status, finished_at) = derive_status(total_processed, job_rec.total_records, agg_info.finished_at);
 
 	Ok(warp::reply::json(&Response {
 		job_id: job_rec.id,
 		created_at: job_rec.created_at,
 		finished_at,
 		total_records: job_rec.total_records,
-		total_processed: agg_info
-			.total_processed
-			.expect("sql COUNT returns an int. qed.") as i32,
+		total_processed,
 		summary: ResponseSummary {
 			total_safe: agg_info.safe_count.expect("sql COUNT returns an int. qed.") as i32,
 			total_risky: agg_info
@@ -145,6 +132,33 @@ async fn http_handler(job_id: i32, conn_pool: PgPool) -> Result<impl warp::Reply
 	}))
 }
 
+/// Derive the job status and finished_at timestamp from the aggregation data.
+///
+/// A job is `Completed` only when it has at least one record AND all records
+/// have been processed. A job with `total_records == 0` (e.g. an empty
+/// submission or a stale job with no task results) is treated as `Completed`
+/// with no `finished_at` — it is trivially done but has nothing to report.
+///
+/// This avoids panicking when a historical job has no task results at all.
+fn derive_status(
+	total_processed: i32,
+	total_records: i32,
+	finished_at: Option<DateTime<Utc>>,
+) -> (ValidStatus, Option<DateTime<Utc>>) {
+	if total_records == 0 {
+		// Empty or stale job: no records to process, trivially completed.
+		return (ValidStatus::Completed, None);
+	}
+
+	if total_processed >= total_records {
+		// All records processed — finished_at should be available, but
+		// gracefully fall back to None instead of panicking if it isn't.
+		(ValidStatus::Completed, finished_at)
+	} else {
+		(ValidStatus::Running, None)
+	}
+}
+
 pub fn v1_get_bulk_job_progress(
 	config: Arc<BackendConfig>,
 ) -> impl Filter<Extract = (impl warp::Reply,), Error = warp::Rejection> + Clone {
@@ -154,4 +168,67 @@ pub fn v1_get_bulk_job_progress(
 		.and_then(http_handler)
 		// View access logs by setting `RUST_LOG=reacher`.
 		.with(warp::log(LOG_TARGET))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use sqlx::types::chrono::TimeZone;
+
+	fn fixed_time() -> DateTime<Utc> {
+		Utc.with_ymd_and_hms(2024, 6, 1, 12, 0, 0).unwrap()
+	}
+
+	/// Regression: a job with `total_records = 0` and no task results must
+	/// NOT panic. It should return `Completed` with `finished_at = None`.
+	#[test]
+	fn test_empty_job_no_task_results() {
+		let (status, finished_at) = derive_status(0, 0, None);
+		assert_eq!(status, ValidStatus::Completed);
+		assert!(finished_at.is_none());
+	}
+
+	/// A running job that has processed some but not all records.
+	#[test]
+	fn test_running_job_partial_results() {
+		let (status, finished_at) = derive_status(3, 10, Some(fixed_time()));
+		assert_eq!(status, ValidStatus::Running);
+		assert!(finished_at.is_none());
+	}
+
+	/// A running job where no tasks have been processed yet.
+	#[test]
+	fn test_running_job_no_results_yet() {
+		let (status, finished_at) = derive_status(0, 10, None);
+		assert_eq!(status, ValidStatus::Running);
+		assert!(finished_at.is_none());
+	}
+
+	/// A completed job with all records processed — finished_at should be set.
+	#[test]
+	fn test_completed_job_all_processed() {
+		let ts = fixed_time();
+		let (status, finished_at) = derive_status(10, 10, Some(ts));
+		assert_eq!(status, ValidStatus::Completed);
+		assert_eq!(finished_at, Some(ts));
+	}
+
+	/// Edge case: total_processed equals total_records but finished_at is
+	/// somehow missing. Should NOT panic — return Completed with None.
+	#[test]
+	fn test_completed_job_missing_finished_at() {
+		let (status, finished_at) = derive_status(10, 10, None);
+		assert_eq!(status, ValidStatus::Completed);
+		assert!(finished_at.is_none());
+	}
+
+	/// Edge case: more results than expected (e.g. duplicates). Should still
+	/// be considered Completed.
+	#[test]
+	fn test_more_processed_than_total() {
+		let ts = fixed_time();
+		let (status, finished_at) = derive_status(15, 10, Some(ts));
+		assert_eq!(status, ValidStatus::Completed);
+		assert_eq!(finished_at, Some(ts));
+	}
 }
