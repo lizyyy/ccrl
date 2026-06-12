@@ -25,13 +25,11 @@ use uuid::Uuid;
 
 use rustunnel_protocol::{decode_frame, encode_frame, ControlFrame, TunnelProtocol};
 
-use chrono::Utc;
-
 use crate::audit::{AuditEvent, AuditTx};
 use crate::config::ServerConfig;
 use crate::control::mux::MuxSession;
 use crate::core::{ControlMessage, TunnelCore};
-use crate::db::{self, models::Token, Db};
+use crate::db::{self, models::Token, Db, TokenValidity};
 use crate::error::{Error, Result};
 
 // ── constants ─────────────────────────────────────────────────────────────────
@@ -225,8 +223,43 @@ where
     } else {
         match db::verify_token(&db.pg, &token).await {
             Ok(Some(t)) => {
-                db_token = Some(t);
-                authed = true;
+                // Validate status (suspended/revoked) and expiry at connection time.
+                match t.validate() {
+                    TokenValidity::Valid => {
+                        db_token = Some(t);
+                        authed = true;
+                    }
+                    TokenValidity::SuspendedOrRevoked => {
+                        let _ = send_frame(
+                            &mut ws,
+                            &ControlFrame::AuthError {
+                                message: "token is suspended or revoked".into(),
+                            },
+                        )
+                        .await;
+                        let _ = audit_tx.try_send(AuditEvent::AuthAttempt {
+                            peer: peer_addr.to_string(),
+                            success: false,
+                            token_id: Some(t.id.clone()),
+                        });
+                        return Err(Error::Auth("token is suspended or revoked".into()));
+                    }
+                    TokenValidity::Expired => {
+                        let _ = send_frame(
+                            &mut ws,
+                            &ControlFrame::AuthError {
+                                message: "token has expired".into(),
+                            },
+                        )
+                        .await;
+                        let _ = audit_tx.try_send(AuditEvent::AuthAttempt {
+                            peer: peer_addr.to_string(),
+                            success: false,
+                            token_id: Some(t.id.clone()),
+                        });
+                        return Err(Error::Auth("token has expired".into()));
+                    }
+                }
             }
             _ => {
                 db_token = None;
@@ -546,31 +579,32 @@ where
             // Tunnel limit is enforced at the user level from the plan, not per-token,
             // so creating multiple tokens cannot be used to bypass the plan limit.
             if let Some(token) = db_token {
-                if token.status != "active" {
-                    send_frame(
-                        ws,
-                        &ControlFrame::TunnelError {
-                            request_id,
-                            message: "token is suspended or revoked".into(),
-                        },
-                    )
-                    .await?;
-                    return Ok(());
+                match token.validate() {
+                    TokenValidity::Valid => {}
+                    TokenValidity::SuspendedOrRevoked => {
+                        send_frame(
+                            ws,
+                            &ControlFrame::TunnelError {
+                                request_id,
+                                message: "token is suspended or revoked".into(),
+                            },
+                        )
+                        .await?;
+                        return Ok(());
+                    }
+                    TokenValidity::Expired => {
+                        send_frame(
+                            ws,
+                            &ControlFrame::TunnelError {
+                                request_id,
+                                message: "token has expired".into(),
+                            },
+                        )
+                        .await?;
+                        return Ok(());
+                    }
                 }
                 if !token.unlimited {
-                    if let Some(exp) = token.expires_at {
-                        if Utc::now() > exp {
-                            send_frame(
-                                ws,
-                                &ControlFrame::TunnelError {
-                                    request_id,
-                                    message: "token has expired".into(),
-                                },
-                            )
-                            .await?;
-                            return Ok(());
-                        }
-                    }
                     // Enforce the user's plan tunnel limit globally across all their tokens.
                     // Bypassed for tokens with no user_id (direct/admin/legacy tokens).
                     if let Some(user_id) = token.user_id {

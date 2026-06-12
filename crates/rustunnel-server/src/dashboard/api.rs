@@ -38,7 +38,7 @@ use crate::audit::{AuditEvent, AuditTx};
 use crate::config::RegionSection;
 use crate::core::TunnelCore;
 use crate::dashboard::capture::{load_requests_from_db, CaptureStore};
-use crate::db::{self, Db};
+use crate::db::{self, Db, TokenValidity};
 
 // ── shared state ──────────────────────────────────────────────────────────────
 
@@ -166,10 +166,22 @@ async fn require_auth(
     }
 
     match db::verify_token(&state.db.pg, auth).await {
-        Ok(Some(t)) => match t.user_id {
-            Some(uid) => Ok(AuthScope::User(uid)),
-            None => Ok(AuthScope::Token(t.id)),
-        },
+        Ok(Some(t)) => {
+            // Enforce status (suspended/revoked) and expiry before granting access.
+            match t.validate() {
+                TokenValidity::Valid => {}
+                TokenValidity::SuspendedOrRevoked => {
+                    return Err(forbidden("token is suspended or revoked"));
+                }
+                TokenValidity::Expired => {
+                    return Err(forbidden("token has expired"));
+                }
+            }
+            match t.user_id {
+                Some(uid) => Ok(AuthScope::User(uid)),
+                None => Ok(AuthScope::Token(t.id)),
+            }
+        }
         Ok(None) => Err(unauthorized("invalid token")),
         Err(e) => {
             warn!("token verification DB error: {e}");
@@ -242,6 +254,15 @@ struct ErrBody {
 fn unauthorized(msg: &str) -> (StatusCode, Json<ErrBody>) {
     (
         StatusCode::UNAUTHORIZED,
+        Json(ErrBody {
+            error: msg.to_string(),
+        }),
+    )
+}
+
+fn forbidden(msg: &str) -> (StatusCode, Json<ErrBody>) {
+    (
+        StatusCode::FORBIDDEN,
         Json(ErrBody {
             error: msg.to_string(),
         }),

@@ -61,7 +61,7 @@ use chrono::Utc;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-pub use models::{AdminPlan, AdminTunnelEntry};
+pub use models::{AdminPlan, AdminTunnelEntry, TokenValidity};
 use models::{Region, Token, TokenWithCount, TunnelLogEntry};
 
 /// Hash a raw token value with SHA-256.

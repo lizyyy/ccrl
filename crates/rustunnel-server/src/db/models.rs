@@ -36,6 +36,36 @@ pub struct Token {
     pub unlimited: bool,
 }
 
+/// Outcome of [`Token::validate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenValidity {
+    /// Token is active and not expired (or is unlimited).
+    Valid,
+    /// Token status is `suspended` or `revoked`.
+    SuspendedOrRevoked,
+    /// Token has a non-null `expires_at` in the past and is not unlimited.
+    Expired,
+}
+
+impl Token {
+    /// Business-logic validation: checks `status` and (unless `unlimited`)
+    /// `expires_at`.  Returns a [`TokenValidity`] that callers can map to
+    /// the appropriate error response.
+    pub fn validate(&self) -> TokenValidity {
+        if self.status != "active" {
+            return TokenValidity::SuspendedOrRevoked;
+        }
+        if !self.unlimited {
+            if let Some(exp) = self.expires_at {
+                if Utc::now() > exp {
+                    return TokenValidity::Expired;
+                }
+            }
+        }
+        TokenValidity::Valid
+    }
+}
+
 /// One lifecycle record per tunnel registration.
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct TunnelLog {
@@ -164,5 +194,96 @@ impl CapturedRequest {
     /// Synthetic UUID from the id string field.
     pub fn uuid(&self) -> Option<Uuid> {
         self.id.parse().ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Duration;
+
+    /// Build a minimal `Token` with sensible defaults (active, not expired,
+    /// not unlimited).  Callers override individual fields as needed.
+    fn make_token(status: &str, expires_at: Option<DateTime<Utc>>, unlimited: bool) -> Token {
+        Token {
+            id: "tok-test".to_string(),
+            token_hash: "deadbeef".to_string(),
+            label: "test".to_string(),
+            created_at: Utc::now(),
+            last_used_at: None,
+            scope: None,
+            user_id: None,
+            expires_at,
+            tier: None,
+            tunnel_limit: None,
+            status: status.to_string(),
+            unlimited,
+        }
+    }
+
+    // ── active tokens ──────────────────────────────────────────────────────
+
+    #[test]
+    fn active_no_expiry_is_valid() {
+        let t = make_token("active", None, false);
+        assert_eq!(t.validate(), TokenValidity::Valid);
+    }
+
+    #[test]
+    fn active_future_expiry_is_valid() {
+        let t = make_token("active", Some(Utc::now() + Duration::hours(1)), false);
+        assert_eq!(t.validate(), TokenValidity::Valid);
+    }
+
+    #[test]
+    fn active_expired_is_expired() {
+        let t = make_token("active", Some(Utc::now() - Duration::hours(1)), false);
+        assert_eq!(t.validate(), TokenValidity::Expired);
+    }
+
+    // ── suspended / revoked tokens ─────────────────────────────────────────
+
+    #[test]
+    fn suspended_is_rejected() {
+        let t = make_token("suspended", None, false);
+        assert_eq!(t.validate(), TokenValidity::SuspendedOrRevoked);
+    }
+
+    #[test]
+    fn revoked_is_rejected() {
+        let t = make_token("revoked", None, false);
+        assert_eq!(t.validate(), TokenValidity::SuspendedOrRevoked);
+    }
+
+    #[test]
+    fn suspended_even_if_unlimited() {
+        // `unlimited` bypasses expiry but NOT status.
+        let t = make_token("suspended", None, true);
+        assert_eq!(t.validate(), TokenValidity::SuspendedOrRevoked);
+    }
+
+    // ── unlimited tokens ───────────────────────────────────────────────────
+
+    #[test]
+    fn unlimited_ignores_expired() {
+        // Expired in the past, but `unlimited = true` skips the expiry check.
+        let t = make_token("active", Some(Utc::now() - Duration::days(30)), true);
+        assert_eq!(t.validate(), TokenValidity::Valid);
+    }
+
+    #[test]
+    fn unlimited_no_expiry_is_valid() {
+        let t = make_token("active", None, true);
+        assert_eq!(t.validate(), TokenValidity::Valid);
+    }
+
+    // ── status takes precedence over expiry ────────────────────────────────
+
+    #[test]
+    fn suspended_takes_precedence_over_expired() {
+        // A token that is both suspended and expired should report
+        // SuspendedOrRevoked (status is checked first).
+        let t = make_token("suspended", Some(Utc::now() - Duration::hours(1)), false);
+        assert_eq!(t.validate(), TokenValidity::SuspendedOrRevoked);
     }
 }
