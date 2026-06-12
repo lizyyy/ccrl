@@ -300,6 +300,10 @@ int _config_current_group_push(const char *group_name, const char *inherit_group
 
 	memset(group_info, 0, sizeof(*group_info));
 	group_info->inherit_group = inherit_group_name;
+	/* inherit proxy from parent group, may be overridden by an explicit -proxy */
+	if (dns_conf_current_group_info != NULL) {
+		safe_strncpy(group_info->proxy, dns_conf_current_group_info->proxy, PROXY_NAME_LEN);
+	}
 	INIT_LIST_HEAD(&group_info->list);
 	list_add_tail(&group_info->list, &dns_conf_group_info_list);
 

@@ -31,6 +31,8 @@ struct dns_conf_group_info {
 	const char *group_name;
 	const char *inherit_group;
 	struct dns_conf_group *rule;
+	/* default proxy for servers in this group, inherited by servers without -proxy */
+	char proxy[PROXY_NAME_LEN];
 };
 
 extern struct dns_conf_rule dns_conf_rule;

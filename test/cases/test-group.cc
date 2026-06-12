@@ -18,9 +18,11 @@
 
 #include "client.h"
 #include "smartdns/dns.h"
+#include "smartdns/dns_conf.h"
 #include "include/utils.h"
 #include "server.h"
 #include "gtest/gtest.h"
+#include <map>
 
 class Group : public ::testing::Test
 {
@@ -711,4 +713,42 @@ group-end
 	EXPECT_EQ(client.GetAnswer()[0].GetName(), "a.com");
 	EXPECT_EQ(client.GetAnswer()[0].GetTTL(), 600);
 	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.1.1.0");
+}
+
+TEST_F(Group, server_proxy_inherit)
+{
+	/* run in-process so the parsed dns_conf can be inspected directly */
+	smartdns::Server server(smartdns::Server::CREATE_MODE_THREAD);
+
+	server.Start(R"""(bind [::]:60053
+speed-check-mode none
+proxy-server socks5://127.0.0.1:1080 -name group_proxy
+proxy-server socks5://127.0.0.1:1081 -name server_proxy
+server udp://127.0.0.1:61053
+group-begin proxygroup -proxy group_proxy
+server udp://127.0.0.1:62053
+server udp://127.0.0.1:63053 -proxy server_proxy
+group-begin nestedgroup
+server udp://127.0.0.1:64053
+group-end
+group-end
+server udp://127.0.0.1:65053
+)""");
+
+	std::map<int, std::string> proxy_by_port;
+	for (int i = 0; i < dns_conf.server_num; i++) {
+		proxy_by_port[dns_conf.servers[i].port] = dns_conf.servers[i].proxyname;
+	}
+
+	ASSERT_EQ(dns_conf.server_num, 5);
+	/* server before the group: no proxy */
+	EXPECT_EQ(proxy_by_port[61053], "");
+	/* server in the group without -proxy: inherits the group default proxy */
+	EXPECT_EQ(proxy_by_port[62053], "group_proxy");
+	/* server in the group with its own -proxy: keeps its own, group is ignored */
+	EXPECT_EQ(proxy_by_port[63053], "server_proxy");
+	/* server in a nested group without -proxy: inherits the enclosing group's proxy */
+	EXPECT_EQ(proxy_by_port[64053], "group_proxy");
+	/* server after group-end: no proxy */
+	EXPECT_EQ(proxy_by_port[65053], "");
 }

@@ -20,6 +20,7 @@
 #include "client_rule.h"
 #include "dns_conf_group.h"
 #include "domain_rule.h"
+#include "proxy_names.h"
 #include "smartdns/lib/stringutil.h"
 
 #include <getopt.h>
@@ -30,6 +31,7 @@ int _config_group_begin(void *data, int argc, char *argv[])
 
 	const char *group_name = NULL;
 	const char *inherit_group_name = NULL;
+	const char *proxy_name = NULL;
 	if (argc < 2) {
 		return -1;
 	}
@@ -37,6 +39,7 @@ int _config_group_begin(void *data, int argc, char *argv[])
 	/* clang-format off */
 	static struct option long_options[] = {
 		{"inherit", required_argument, NULL, 'h'},
+		{"proxy", required_argument, NULL, 'p'}, /* default proxy server for the group */
 		{NULL, no_argument, NULL, 0}
 	};
 	/* clang-format on */
@@ -47,7 +50,7 @@ int _config_group_begin(void *data, int argc, char *argv[])
 	}
 
 	while (1) {
-		opt = getopt_long_only(argc, argv, "n", long_options, NULL);
+		opt = getopt_long_only(argc, argv, "np:", long_options, NULL);
 		if (opt == -1) {
 			break;
 		}
@@ -57,6 +60,14 @@ int _config_group_begin(void *data, int argc, char *argv[])
 			inherit_group_name = optarg;
 			break;
 		}
+		case 'p': {
+			if (_dns_conf_get_proxy_name(optarg) == NULL) {
+				tlog(TLOG_ERROR, "add proxy server failed.");
+				return -1;
+			}
+			proxy_name = optarg;
+			break;
+		}
 		default:
 			break;
 		}
@@ -64,6 +75,11 @@ int _config_group_begin(void *data, int argc, char *argv[])
 
 	if (_config_current_group_push(group_name, inherit_group_name) != 0) {
 		return -1;
+	}
+
+	/* explicit -proxy overrides the proxy inherited from the parent group */
+	if (proxy_name != NULL) {
+		safe_strncpy(_config_current_group()->proxy, proxy_name, PROXY_NAME_LEN);
 	}
 
 	return 0;

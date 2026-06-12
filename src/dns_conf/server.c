@@ -289,6 +289,14 @@ static int _config_server(int argc, char *argv[], dns_server_type_t type, int de
 		optind_last = optind;
 	}
 
+	/* if server does not set its own proxy, inherit the group's default proxy */
+	if (server->proxyname[0] == '\0') {
+		struct dns_conf_group_info *group_info = _config_current_group();
+		if (group_info != NULL && group_info->proxy[0] != '\0') {
+			safe_strncpy(server->proxyname, group_info->proxy, PROXY_NAME_LEN);
+		}
+	}
+
 	if (check_is_ipaddr(server->server) != 0) {
 		/* if server is domain name, then verify domain */
 		if (server->tls_host_verify[0] == '\0' && no_tls_host_verify == 0) {
