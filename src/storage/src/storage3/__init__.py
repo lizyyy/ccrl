@@ -35,8 +35,21 @@ def create_client(
 ) -> SyncStorageClient: ...
 
 
+@overload
 def create_client(
-    url: str, headers: dict[str, str], *, is_async: bool, timeout: int = DEFAULT_TIMEOUT
+    url: str,
+    headers: dict[str, str],
+    *,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> SyncStorageClient: ...
+
+
+def create_client(
+    url: str,
+    headers: dict[str, str],
+    *,
+    is_async: bool = False,
+    timeout: int = DEFAULT_TIMEOUT,
 ) -> Union[AsyncStorageClient, SyncStorageClient]:
     if is_async:
         return AsyncStorageClient(url, headers, timeout)

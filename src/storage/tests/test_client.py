@@ -118,3 +118,47 @@ def test_custom_timeout(valid_url, valid_headers) -> None:
         url=valid_url, headers=valid_headers, timeout=custom_timeout
     )
     assert sync_client._client.timeout == Timeout(custom_timeout)
+
+
+def test_create_client_default_sync(valid_url, valid_headers) -> None:
+    """Omitting is_async should create a sync client."""
+    from storage3 import create_client
+
+    client = create_client(valid_url, valid_headers)
+    assert isinstance(client, SyncStorageClient)
+    assert all(
+        client._client.headers[key] == value for key, value in valid_headers.items()
+    )
+    assert client._client.timeout == Timeout(DEFAULT_TIMEOUT)
+
+
+def test_create_client_explicit_sync(valid_url, valid_headers) -> None:
+    """is_async=False should create a sync client."""
+    from storage3 import create_client
+
+    client = create_client(valid_url, valid_headers, is_async=False)
+    assert isinstance(client, SyncStorageClient)
+    assert client._client.timeout == Timeout(DEFAULT_TIMEOUT)
+
+
+def test_create_client_async(valid_url, valid_headers) -> None:
+    """is_async=True should create an async client."""
+    from storage3 import create_client
+
+    client = create_client(valid_url, valid_headers, is_async=True)
+    assert isinstance(client, AsyncStorageClient)
+    assert client._client.timeout == Timeout(DEFAULT_TIMEOUT)
+
+
+def test_create_client_custom_timeout(valid_url, valid_headers) -> None:
+    """create_client should forward custom timeout."""
+    from storage3 import create_client
+
+    custom_timeout = 60
+    sync_client = create_client(valid_url, valid_headers, timeout=custom_timeout)
+    assert sync_client._client.timeout == Timeout(custom_timeout)
+
+    async_client = create_client(
+        valid_url, valid_headers, is_async=True, timeout=custom_timeout
+    )
+    assert async_client._client.timeout == Timeout(custom_timeout)
