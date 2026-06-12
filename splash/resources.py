@@ -223,6 +223,14 @@ class BaseRenderResource(_ValidatingResource):
             key: self._value_for_logging(key, value)
             for key, value in options.items()
         }
+        # Some clients send non UTF-8 User-Agent headers. Decode defensively
+        # so a bad header can't raise here and abort _finish_request before
+        # request.finish() runs. Valid UTF-8 is unaffected by errors="replace".
+        user_agent = request.getHeader(b"user-agent")
+        if user_agent:
+            user_agent = user_agent.decode('utf-8', errors='replace')
+        else:
+            user_agent = None
         msg = {
             # Anything we retrieve from Twisted request object contains bytes.
             # We have to convert it to unicode first for json.dump to succeed.
@@ -236,8 +244,7 @@ class BaseRenderResource(_ValidatingResource):
             "_id": id(request),
             "method": request.method.decode('ascii'),
             "timestamp": int(time.time()),
-            "user-agent": (request.getHeader(b"user-agent").decode('utf-8')
-                           if request.getHeader(b"user-agent") else None),
+            "user-agent": user_agent,
             "args": options,
             "status_code": request.code,
             "client_ip": request.client.host
