@@ -77,6 +77,41 @@ class _SQLCommand(pipelines.Command):
 
         return doc
 
+    def _run_with_file_dependencies(self, dependency_type: str) -> bool:
+        """Execute the command with file dependency tracking.
+
+        When file_dependencies are configured this method:
+        1. Short-circuits with ``True`` when the files are unchanged.
+        2. Deletes the stored hash before running so that a failed run
+           (e.g. after a bad deployment) does not leave behind a stale
+           hash that would skip the next attempt.
+        3. Updates the hash only after a successful run.
+        """
+        if self.file_dependencies:
+            assert self.parent
+            pipeline_base_path = self.parent.parent.base_path()
+            if not file_dependencies.is_modified(self.node_path(), dependency_type,
+                                                 pipeline_base_path,
+                                                 self.file_dependencies):
+                logger.log('no changes')
+                return True
+            else:
+                # delete any old hash to trigger a run in case the next run
+                # is switched back to the old hash.  This prevents an
+                # inconsistent state after a deployment with bad SQL that
+                # fails and is then reverted: the hash would still match
+                # the old state but the produced artefacts (tables, …)
+                # would most likely not exist any more.
+                file_dependencies.delete(self.node_path(), dependency_type)
+
+        if not super().run():
+            return False
+
+        if self.file_dependencies:
+            file_dependencies.update(self.node_path(), dependency_type,
+                                     pipeline_base_path, self.file_dependencies)
+        return True
+
 
 class ExecuteSQL(_SQLCommand):
     """
@@ -106,29 +141,7 @@ class ExecuteSQL(_SQLCommand):
             logger.log(self.sql_file_name, logger.Format.ITALICS)
 
         dependency_type = 'ExecuteSQL ' + (self.sql_file_name or self.sql_statement)
-
-        if self.file_dependencies:
-            assert (self.parent)
-            pipeline_base_path = self.parent.parent.base_path()
-            if not file_dependencies.is_modified(self.node_path(), dependency_type,
-                                                 pipeline_base_path,
-                                                 self.file_dependencies):
-                logger.log('no changes')
-                return True
-            else:
-                # delete any old hash to trigger a run in case the next run is switched back to the old hash
-                # This prevents inconsistent state in case you do a deplyoment with bad SQL which fails and
-                # then revert.
-                # The hash would still be correct for the old state but the results of this file would
-                # probably not be there (usually the first step is a DROP).
-                file_dependencies.delete(self.node_path(), dependency_type)
-
-        if not super().run():
-            return False
-
-        if self.file_dependencies:
-            file_dependencies.update(self.node_path(), dependency_type, pipeline_base_path, self.file_dependencies)
-        return True
+        return self._run_with_file_dependencies(dependency_type)
 
     def shell_command(self):
         return _SQLCommand.shell_command(self) \
@@ -171,27 +184,7 @@ class Copy(_SQLCommand):
             logger.log(self.sql_file_name, logger.Format.ITALICS)
 
         dependency_type = 'Copy ' + (self.sql_file_name or self.sql_statement)
-
-        if self.file_dependencies:
-            assert (self.parent)
-            pipeline_base_path = self.parent.parent.base_path()
-            if not file_dependencies.is_modified(self.node_path(), dependency_type,
-                                                 pipeline_base_path,
-                                                 self.file_dependencies):
-                logger.log('no changes')
-                return True
-            else:
-                # delete any old hash to trigger a run in case the next run is switched back to the old hash
-                # which in most cases would result in an newly created empty table but no load
-                # (see also above in ExecuteSQL)
-                file_dependencies.delete(self.node_path(), dependency_type)
-
-        if not super().run():
-            return False
-
-        if self.file_dependencies:
-            file_dependencies.update(self.node_path(), dependency_type, pipeline_base_path, self.file_dependencies)
-        return True
+        return self._run_with_file_dependencies(dependency_type)
 
     def shell_command(self) -> str:
         return _SQLCommand.shell_command(self) \
