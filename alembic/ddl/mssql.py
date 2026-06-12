@@ -202,6 +202,8 @@ class MSSQLImpl(DefaultImpl):
     def bulk_insert(  # type:ignore[override]
         self, table: Union[TableClause, Table], rows: List[dict], **kw: Any
     ) -> None:
+        if not rows:
+            return
         if self.as_sql:
             self._exec(
                 "SET IDENTITY_INSERT %s ON"

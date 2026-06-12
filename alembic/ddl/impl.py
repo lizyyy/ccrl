@@ -492,6 +492,8 @@ class DefaultImpl(metaclass=ImplMeta):
             raise TypeError("List expected")
         elif rows and not isinstance(rows[0], dict):
             raise TypeError("List of dictionaries expected")
+        if not rows:
+            return
         if self.as_sql:
             for row in rows:
                 self._exec(
