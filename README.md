@@ -162,19 +162,27 @@ The last version form is for specifying [other releases](https://nodejs.org/down
 
 ## Removing Versions
 
-Remove some cached versions:
+`n rm` and `n prune` operate on the **cache** of downloaded versions (`N_CACHE_PREFIX/n/versions`). They do not touch the active node installed in the prefix (the `bin`, `include`, `lib`, and `share` folders).
+
+Remove one or more specific cached versions with `n rm` (alias `n -`):
 
     n rm 0.9.4 v0.10.0
 
-Removing all cached versions except the installed version:
+Remove every cached version except the one matching the active node version with `n prune`:
 
     n prune
 
-Remove the installed Node.js (does not affect the cached versions). This can be useful
+To remove the **active** Node.js installation instead, use `n uninstall`. This deletes `node`, `npm`, `npx`, and `corepack` (along with the related headers and man pages) from the install prefix, but leaves the cached downloads untouched. It can be useful
 to revert to the system version of node (if in a different location), or if you no longer
 wish to use node and npm, or are switching to a different way of managing them.
 
     n uninstall
+
+`n uninstall` does not remove the `n` command itself. To do that, use whichever method you installed `n` with, for example:
+
+    npm uninstall -g n     # if installed with npm
+    brew uninstall n       # if installed with Homebrew
+    make uninstall         # if installed from source: removes PREFIX/bin/n only
 
 ## Using Downloaded Node.js Versions Without Reinstalling
 
