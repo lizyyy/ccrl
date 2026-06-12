@@ -561,7 +561,12 @@ cdef class TimetzBinaryLoader(CLoader):
             m = val % 60
             h = <int>(val // 60)
 
-        tz = _timezone_from_seconds(-off)
+        try:
+            tz = _timezone_from_seconds(-off)
+        except ValueError:
+            raise e.DataError(
+                f"timetz offset not supported by Python: offset={off} s"
+            ) from None
         try:
             return cdt.time_new(h, m, s, us, tz)
         except ValueError:

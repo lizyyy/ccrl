@@ -373,7 +373,13 @@ class TimetzBinaryLoader(Loader):
         h, m = divmod(val, 60)
 
         try:
-            return time(h, m, s, us, timezone(timedelta(seconds=-off)))
+            tz = timezone(timedelta(seconds=-off))
+        except ValueError:
+            raise DataError(
+                f"timetz offset not supported by Python: offset={off} s"
+            ) from None
+        try:
+            return time(h, m, s, us, tz)
         except ValueError:
             raise DataError(f"time not supported by Python: hour={h}") from None
 
@@ -689,7 +695,7 @@ def _get_timestamp_load_error(
             return len(s.split()[-1]) > 4  # year is last token
 
     if s == "-infinity" or s.endswith("BC"):
-        return DataError("timestamp too small (before year 1): {s!r}")
+        return DataError(f"timestamp too small (before year 1): {s!r}")
     elif s == "infinity" or is_overflow(s):
         return DataError(f"timestamp too large (after year 10K): {s!r}")
     else:

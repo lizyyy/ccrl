@@ -611,7 +611,7 @@ class TestTimeTz:
 
     @pytest.mark.parametrize("fmt_out", pq.Format)
     def test_load_timetz_24(self, conn, fmt_out):
-        cur = conn.cursor()
+        cur = conn.cursor(binary=fmt_out)
         cur.execute("select '24:00'::timetz")
         with pytest.raises(DataError):
             cur.fetchone()[0]
