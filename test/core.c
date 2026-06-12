@@ -1337,6 +1337,145 @@ START_TEST(test_url_encode_decode)
 }
 END_TEST
 
+START_TEST(test_cookie_prefix_validation)
+{
+  struct _u_response resp;
+
+  /* --- ulfius_validate_cookie_prefix standalone tests --- */
+
+  /* __Host- valid: secure=1, domain=NULL, path="/" */
+  ck_assert_int_eq(ulfius_validate_cookie_prefix("__Host-session", NULL, "/", 1), U_OK);
+
+  /* __Host- invalid: not secure */
+  ck_assert_int_eq(ulfius_validate_cookie_prefix("__Host-session", NULL, "/", 0), U_ERROR_COOKIE_PREFIX);
+
+  /* __Host- invalid: has domain */
+  ck_assert_int_eq(ulfius_validate_cookie_prefix("__Host-session", "example.com", "/", 1), U_ERROR_COOKIE_PREFIX);
+
+  /* __Host- invalid: path not "/" */
+  ck_assert_int_eq(ulfius_validate_cookie_prefix("__Host-session", NULL, "/app", 1), U_ERROR_COOKIE_PREFIX);
+
+  /* __Host- invalid: path is NULL */
+  ck_assert_int_eq(ulfius_validate_cookie_prefix("__Host-session", NULL, NULL, 1), U_ERROR_COOKIE_PREFIX);
+
+  /* __Secure- valid: secure=1 */
+  ck_assert_int_eq(ulfius_validate_cookie_prefix("__Secure-token", NULL, "/", 1), U_OK);
+  ck_assert_int_eq(ulfius_validate_cookie_prefix("__Secure-token", "example.com", "/path", 1), U_OK);
+
+  /* __Secure- invalid: not secure */
+  ck_assert_int_eq(ulfius_validate_cookie_prefix("__Secure-token", NULL, "/", 0), U_ERROR_COOKIE_PREFIX);
+
+  /* No prefix: always valid regardless of attributes */
+  ck_assert_int_eq(ulfius_validate_cookie_prefix("session", NULL, NULL, 0), U_OK);
+  ck_assert_int_eq(ulfius_validate_cookie_prefix("session", "example.com", "/path", 0), U_OK);
+
+  /* NULL key returns params error */
+  ck_assert_int_eq(ulfius_validate_cookie_prefix(NULL, NULL, "/", 1), U_ERROR_PARAMS);
+
+  /* --- strict add_cookie_to_response: __Host- valid combination --- */
+  ulfius_init_response(&resp);
+  ck_assert_int_eq(
+    ulfius_add_cookie_to_response_strict(&resp, "__Host-id", "val", NULL, 3600, NULL, "/", 1, 1),
+    U_OK);
+  ck_assert_int_eq(resp.nb_cookies, 1);
+  ulfius_clean_response(&resp);
+
+  /* --- strict add_cookie_to_response: __Host- rejected (missing Secure) --- */
+  ulfius_init_response(&resp);
+  ck_assert_int_eq(
+    ulfius_add_cookie_to_response_strict(&resp, "__Host-id", "val", NULL, 3600, NULL, "/", 0, 1),
+    U_ERROR_COOKIE_PREFIX);
+  ck_assert_int_eq(resp.nb_cookies, 0);
+  ulfius_clean_response(&resp);
+
+  /* --- strict add_cookie_to_response: __Host- rejected (Domain set) --- */
+  ulfius_init_response(&resp);
+  ck_assert_int_eq(
+    ulfius_add_cookie_to_response_strict(&resp, "__Host-id", "val", NULL, 3600, "example.com", "/", 1, 1),
+    U_ERROR_COOKIE_PREFIX);
+  ck_assert_int_eq(resp.nb_cookies, 0);
+  ulfius_clean_response(&resp);
+
+  /* --- strict add_cookie_to_response: __Host- rejected (wrong Path) --- */
+  ulfius_init_response(&resp);
+  ck_assert_int_eq(
+    ulfius_add_cookie_to_response_strict(&resp, "__Host-id", "val", NULL, 3600, NULL, "/app", 1, 1),
+    U_ERROR_COOKIE_PREFIX);
+  ck_assert_int_eq(resp.nb_cookies, 0);
+  ulfius_clean_response(&resp);
+
+  /* --- strict add_cookie_to_response: __Secure- valid --- */
+  ulfius_init_response(&resp);
+  ck_assert_int_eq(
+    ulfius_add_cookie_to_response_strict(&resp, "__Secure-token", "val", NULL, 600, "example.com", "/p", 1, 0),
+    U_OK);
+  ck_assert_int_eq(resp.nb_cookies, 1);
+  ulfius_clean_response(&resp);
+
+  /* --- strict add_cookie_to_response: __Secure- rejected (not secure) --- */
+  ulfius_init_response(&resp);
+  ck_assert_int_eq(
+    ulfius_add_cookie_to_response_strict(&resp, "__Secure-token", "val", NULL, 600, NULL, "/", 0, 0),
+    U_ERROR_COOKIE_PREFIX);
+  ck_assert_int_eq(resp.nb_cookies, 0);
+  ulfius_clean_response(&resp);
+
+  /* --- strict: plain (unprefixed) cookie always accepted --- */
+  ulfius_init_response(&resp);
+  ck_assert_int_eq(
+    ulfius_add_cookie_to_response_strict(&resp, "plain", "val", NULL, 0, NULL, NULL, 0, 0),
+    U_OK);
+  ck_assert_int_eq(resp.nb_cookies, 1);
+  ulfius_clean_response(&resp);
+
+  /* --- strict with SameSite: __Host- valid --- */
+  ulfius_init_response(&resp);
+  ck_assert_int_eq(
+    ulfius_add_same_site_cookie_to_response_strict(&resp, "__Host-sid", "v", NULL, 100, NULL, "/", 1, 1, U_COOKIE_SAME_SITE_STRICT),
+    U_OK);
+  ck_assert_int_eq(resp.nb_cookies, 1);
+  ulfius_clean_response(&resp);
+
+  /* --- strict with SameSite: __Host- rejected (not secure) --- */
+  ulfius_init_response(&resp);
+  ck_assert_int_eq(
+    ulfius_add_same_site_cookie_to_response_strict(&resp, "__Host-sid", "v", NULL, 100, NULL, "/", 0, 1, U_COOKIE_SAME_SITE_LAX),
+    U_ERROR_COOKIE_PREFIX);
+  ck_assert_int_eq(resp.nb_cookies, 0);
+  ulfius_clean_response(&resp);
+
+  /* --- strict with SameSite: __Secure- rejected (not secure) --- */
+  ulfius_init_response(&resp);
+  ck_assert_int_eq(
+    ulfius_add_same_site_cookie_to_response_strict(&resp, "__Secure-sid", "v", NULL, 100, NULL, "/", 0, 0, U_COOKIE_SAME_SITE_NONE),
+    U_ERROR_COOKIE_PREFIX);
+  ck_assert_int_eq(resp.nb_cookies, 0);
+  ulfius_clean_response(&resp);
+
+  /* --- Verify the non-strict API is NOT affected (backward compat) --- */
+  ulfius_init_response(&resp);
+  /* __Host- with bad attributes is silently accepted by the non-strict API */
+  ck_assert_int_eq(
+    ulfius_add_cookie_to_response(&resp, "__Host-id", "val", NULL, 3600, "bad.com", "/nope", 0, 0),
+    U_OK);
+  ck_assert_int_eq(resp.nb_cookies, 1);
+  ulfius_clean_response(&resp);
+
+  /* --- Verify serialized Set-Cookie header from a strict-added __Host- cookie --- */
+  ulfius_init_response(&resp);
+  ck_assert_int_eq(
+    ulfius_add_cookie_to_response_strict(&resp, "__Host-sid", "abc", NULL, 3600, NULL, "/", 1, 1),
+    U_OK);
+  {
+    char * export = ulfius_export_response_http(&resp);
+    ck_assert_ptr_ne(export, NULL);
+    ck_assert_ptr_ne(NULL, o_strstr(export, "Set-Cookie: __Host-sid=abc; Max-Age=3600; Path=/; Secure; HttpOnly"));
+    o_free(export);
+  }
+  ulfius_clean_response(&resp);
+}
+END_TEST
+
 static Suite *ulfius_suite(void)
 {
 	Suite *s;
@@ -1356,6 +1495,7 @@ static Suite *ulfius_suite(void)
 	tcase_add_test(tc_core, test_endpoint_weirder);
 	tcase_add_test(tc_core, test_ulfius_start_instance);
 	tcase_add_test(tc_core, test_url_encode_decode);
+	tcase_add_test(tc_core, test_cookie_prefix_validation);
 	tcase_set_timeout(tc_core, 30);
 	suite_add_tcase(s, tc_core);
 

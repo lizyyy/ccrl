@@ -287,6 +287,52 @@ int ulfius_add_same_site_cookie_to_response(struct _u_response * response, const
   }
 }
 
+int ulfius_validate_cookie_prefix(const char * key, const char * domain, const char * path, const int secure) {
+  if (key == NULL) {
+    return U_ERROR_PARAMS;
+  }
+  if (o_strncmp(key, "__Host-", 7) == 0) {
+    /* __Host- prefix: Secure required, no Domain allowed, Path must be "/" */
+    if (!secure) {
+      return U_ERROR_COOKIE_PREFIX;
+    }
+    if (domain != NULL) {
+      return U_ERROR_COOKIE_PREFIX;
+    }
+    if (path == NULL || o_strcmp(path, "/") != 0) {
+      return U_ERROR_COOKIE_PREFIX;
+    }
+    return U_OK;
+  }
+  if (o_strncmp(key, "__Secure-", 9) == 0) {
+    /* __Secure- prefix: Secure required */
+    if (!secure) {
+      return U_ERROR_COOKIE_PREFIX;
+    }
+    return U_OK;
+  }
+  /* No recognized prefix - always valid */
+  return U_OK;
+}
+
+int ulfius_add_cookie_to_response_strict(struct _u_response * response, const char * key, const char * value, const char * expires, const unsigned int max_age,
+                                         const char * domain, const char * path, const int secure, const int http_only) {
+  int ret = ulfius_validate_cookie_prefix(key, domain, path, secure);
+  if (ret != U_OK) {
+    return ret;
+  }
+  return ulfius_add_cookie_to_response(response, key, value, expires, max_age, domain, path, secure, http_only);
+}
+
+int ulfius_add_same_site_cookie_to_response_strict(struct _u_response * response, const char * key, const char * value, const char * expires, const unsigned int max_age,
+                                                    const char * domain, const char * path, const int secure, const int http_only, const int same_site) {
+  int ret = ulfius_validate_cookie_prefix(key, domain, path, secure);
+  if (ret != U_OK) {
+    return ret;
+  }
+  return ulfius_add_same_site_cookie_to_response(response, key, value, expires, max_age, domain, path, secure, http_only, same_site);
+}
+
 int ulfius_clean_cookie(struct _u_cookie * cookie) {
   if (cookie != NULL) {
     o_free(cookie->key);

@@ -115,6 +115,7 @@ int y_close_logs();
 #define U_ERROR_LIBCURL      5 ///< Error in libcurl execution
 #define U_ERROR_NOT_FOUND    6 ///< Something was not found
 #define U_ERROR_DISCONNECTED 7 ///< Connection closed
+#define U_ERROR_COOKIE_PREFIX 8 ///< Error in cookie prefix validation (__Host- or __Secure-)
 
 #define U_CALLBACK_CONTINUE     0 ///< Callback exited with success, continue to next callback
 #define U_CALLBACK_IGNORE       1 ///< Callback decided to be ignored, request.callback_position will not be incremented, continue to next callback
@@ -864,6 +865,41 @@ int ulfius_add_cookie_to_response(struct _u_response * response, const char * ke
  */
 int ulfius_add_same_site_cookie_to_response(struct _u_response * response, const char * key, const char * value, const char * expires, const unsigned int max_age,
                                             const char * domain, const char * path, const int secure, const int http_only, const int same_site);
+
+/**
+ * ulfius_validate_cookie_prefix
+ * Validate that a cookie name with a __Host- or __Secure- prefix is used with
+ * the correct attributes as defined in RFC 6265bis Section 4.1.3.
+ * - __Host- prefix: secure MUST be true, domain MUST be NULL, path MUST be "/"
+ * - __Secure- prefix: secure MUST be true
+ * - Cookies without a recognized prefix always pass validation.
+ * @param key the cookie name (may include a prefix)
+ * @param domain the cookie domain (may be NULL)
+ * @param path the cookie path (may be NULL)
+ * @param secure the cookie secure flag
+ * @return U_OK on success, U_ERROR_COOKIE_PREFIX if the prefix/attribute combination is invalid
+ */
+int ulfius_validate_cookie_prefix(const char * key, const char * domain, const char * path, const int secure);
+
+/**
+ * ulfius_add_cookie_to_response_strict
+ * add a cookie to the cookie map, with strict validation of __Host- and __Secure- prefixes.
+ * Behaves identically to ulfius_add_cookie_to_response, but rejects cookies whose attributes
+ * are inconsistent with their prefix.
+ * @return U_OK on success, U_ERROR_COOKIE_PREFIX on prefix validation failure
+ */
+int ulfius_add_cookie_to_response_strict(struct _u_response * response, const char * key, const char * value, const char * expires, const unsigned int max_age,
+                                         const char * domain, const char * path, const int secure, const int http_only);
+
+/**
+ * ulfius_add_same_site_cookie_to_response_strict
+ * add a cookie to the cookie map with a SameSite attribute, with strict validation of __Host- and __Secure- prefixes.
+ * Behaves identically to ulfius_add_same_site_cookie_to_response, but rejects cookies whose attributes
+ * are inconsistent with their prefix.
+ * @return U_OK on success, U_ERROR_COOKIE_PREFIX on prefix validation failure
+ */
+int ulfius_add_same_site_cookie_to_response_strict(struct _u_response * response, const char * key, const char * value, const char * expires, const unsigned int max_age,
+                                                    const char * domain, const char * path, const int secure, const int http_only, const int same_site);
 
 /**
  * @}
