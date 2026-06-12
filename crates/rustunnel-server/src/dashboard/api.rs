@@ -1811,11 +1811,16 @@ async fn openapi_spec() -> impl IntoResponse {
                     "operationId": "getTunnelHistory",
                     "security": [{ "bearerAuth": [] }],
                     "parameters": [
-                        { "name": "limit",    "in": "query", "schema": { "type": "integer", "default": 50 } },
-                        { "name": "offset",   "in": "query", "schema": { "type": "integer", "default": 0 } },
-                        { "name": "protocol", "in": "query", "schema": { "type": "string", "enum": ["http","tcp"] } }
+                        { "name": "limit",    "in": "query", "schema": { "type": "integer", "default": 50, "minimum": 1, "maximum": 500 } },
+                        { "name": "offset",   "in": "query", "schema": { "type": "integer", "default": 0, "minimum": 0 } },
+                        { "name": "protocol", "in": "query", "schema": { "type": "string", "enum": ["http","tcp","udp","p2p"] } },
+                        { "name": "sort_by",  "in": "query", "schema": { "type": "string", "enum": ["started","duration","protocol"], "default": "started" } },
+                        { "name": "sort_dir", "in": "query", "schema": { "type": "string", "enum": ["asc","desc"], "default": "desc" } }
                     ],
-                    "responses": { "200": { "description": "{ total, entries[] }" } }
+                    "responses": {
+                        "200": { "description": "{ total, entries[] }" },
+                        "400": { "description": "Invalid limit, offset, sort_by, or sort_dir" }
+                    }
                 }
             }
         },
@@ -1832,6 +1837,21 @@ async fn openapi_spec() -> impl IntoResponse {
 }
 
 // ── tunnel history ────────────────────────────────────────────────────────────
+
+/// Maximum number of rows a single `/api/history` request may return.
+/// Caps the SQL `LIMIT` so a caller can't force an unbounded scan of
+/// `tunnel_log` (the dashboard pages at 25, the MCP tool defaults to 25).
+/// Requests above this are rejected with 400 rather than silently
+/// clamped, so the client's paging math stays honest.
+const MAX_HISTORY_LIMIT: i64 = 500;
+
+/// Sort columns accepted by `/api/history`. Must mirror the match arms in
+/// [`db::list_tunnel_history`] — anything outside this set used to fall
+/// through to "started" silently, which made the sort order unpredictable.
+const ALLOWED_HISTORY_SORT_BY: [&str; 3] = ["started", "duration", "protocol"];
+
+/// Sort directions accepted by `/api/history`.
+const ALLOWED_HISTORY_SORT_DIR: [&str; 2] = ["asc", "desc"];
 
 #[derive(Deserialize)]
 struct HistoryQuery {
@@ -1865,6 +1885,38 @@ fn default_sort_dir() -> String {
     "desc".to_string()
 }
 
+impl HistoryQuery {
+    /// Reject out-of-range pagination and unknown sort parameters before
+    /// they reach the database. Returns a human-readable reason on the
+    /// first violation; the handler turns that into a 400. Validating
+    /// here instead of clamping keeps the response predictable: a bad
+    /// `sort_by` is an error, not a silent fall-back to the default order,
+    /// and an oversized or negative `limit`/`offset` can neither trigger a
+    /// slow full scan nor reach PostgreSQL as an illegal `LIMIT`/`OFFSET`
+    /// (which used to surface as a 500).
+    fn validate(&self) -> Result<(), String> {
+        if self.limit < 1 || self.limit > MAX_HISTORY_LIMIT {
+            return Err(format!("limit must be between 1 and {MAX_HISTORY_LIMIT}"));
+        }
+        if self.offset < 0 {
+            return Err("offset must be >= 0".to_string());
+        }
+        if !ALLOWED_HISTORY_SORT_BY.contains(&self.sort_by.as_str()) {
+            return Err(format!(
+                "sort_by must be one of: {}",
+                ALLOWED_HISTORY_SORT_BY.join(", ")
+            ));
+        }
+        if !ALLOWED_HISTORY_SORT_DIR.contains(&self.sort_dir.as_str()) {
+            return Err(format!(
+                "sort_dir must be one of: {}",
+                ALLOWED_HISTORY_SORT_DIR.join(", ")
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Serialize)]
 struct TunnelHistoryResponse {
     entries: Vec<crate::db::models::TunnelLogEntry>,
@@ -1878,6 +1930,13 @@ async fn tunnel_history(
 ) -> impl IntoResponse {
     if let Err(e) = require_auth(&headers, &state).await {
         return e.into_response();
+    }
+
+    // Reject malformed pagination / sort params up front so an oversized
+    // `limit` never runs a slow scan and an unknown `sort_by` never
+    // silently changes the order under the caller.
+    if let Err(msg) = q.validate() {
+        return (StatusCode::BAD_REQUEST, Json(ErrBody { error: msg })).into_response();
     }
 
     let proto = q.protocol.as_deref();

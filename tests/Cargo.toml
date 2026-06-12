@@ -82,3 +82,7 @@ path = "integration/group_events_sse.rs"
 [[test]]
 name = "dashboard_scope"
 path = "integration/dashboard_scope.rs"
+
+[[test]]
+name = "history_params"
+path = "integration/history_params.rs"
