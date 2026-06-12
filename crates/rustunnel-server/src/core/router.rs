@@ -626,27 +626,78 @@ impl TunnelCore {
                 }
             }
             TunnelKey::Tcp(port) => {
-                // Snapshot the group's identity *before* mutating its members
-                // — we need (name, key_hash) to find the index entry to evict
-                // when the last member leaves. We always remove the member;
-                // tcp_group_index cleanup only happens for grouped (key_hash
-                // is Some) and only when the group is now empty.
-                let (group_empty, idx_key) = self
+                use dashmap::mapref::entry::Entry;
+                // Is this a grouped tunnel? A group's `(name, key_hash)` is
+                // immutable for its lifetime, and the route is guaranteed to
+                // still exist here (it holds `tunnel_id` until *we* remove it),
+                // so this peek reliably distinguishes solo (`None`) from grouped
+                // (`Some`) and yields the index key for the grouped case.
+                let idx_key = self
                     .tcp_routes
                     .get(&port)
-                    .map(|g| {
-                        let idx = g.key_hash.as_ref().map(|kh| (g.name.clone(), kh.clone()));
-                        g.members.remove(tunnel_id);
-                        (g.members.is_empty(), idx)
-                    })
-                    .unwrap_or((true, None));
-                if group_empty {
-                    self.tcp_routes.remove(&port);
-                    if let Some(k) = idx_key {
-                        self.tcp_group_index.remove(&k);
+                    .and_then(|g| g.key_hash.as_ref().map(|kh| (g.name.clone(), kh.clone())));
+
+                match idx_key {
+                    // ── grouped ────────────────────────────────────────────
+                    // Serialise the whole teardown on the SAME index entry that
+                    // `register_tcp_tunnel`'s create/join path holds. The old
+                    // code mutated `tcp_routes` first and only touched the index
+                    // last, so a concurrent join could (a) read the index, then
+                    // find the route already gone (the "missing port"
+                    // registration failure), or (b) insert a member into a group
+                    // mid-teardown — orphaning the tunnel and letting both paths
+                    // free the same port.
+                    Some(key) => {
+                        if let Entry::Occupied(idx_occ) = self.tcp_group_index.entry(key) {
+                            let group_empty = self
+                                .tcp_routes
+                                .get(&port)
+                                .map(|g| {
+                                    g.members.remove(tunnel_id);
+                                    g.members.is_empty()
+                                })
+                                .unwrap_or(true);
+                            if group_empty {
+                                self.tcp_routes.remove(&port);
+                                // Ordering is load-bearing (everything below runs
+                                // under the held index entry, released last via
+                                // `idx_occ.remove()`):
+                                //   1. send `Unregistered` BEFORE the port is
+                                //      reusable, so a re-allocation can't enqueue
+                                //      `Registered{port}` ahead of it and leave
+                                //      the edge with no listener on a live port.
+                                //   2. return the port to the pool BEFORE
+                                //      releasing the index entry, so the next
+                                //      first-registration (which then sees the
+                                //      entry vacant) is guaranteed a free port.
+                                let _ = self.tcp_events.send(TcpTunnelEvent::Unregistered { port });
+                                self.available_tcp_ports.lock().push(port);
+                                idx_occ.remove();
+                            }
+                        }
+                        // `Vacant` is unreachable for a still-present member (the
+                        // index lives as long as the group has members), so
+                        // there is nothing to do in that case.
                     }
-                    self.available_tcp_ports.lock().push(port);
-                    let _ = self.tcp_events.send(TcpTunnelEvent::Unregistered { port });
+                    // ── solo ───────────────────────────────────────────────
+                    // Unique port, no index entry, no join path: the route key
+                    // is a sufficient serialisation point. Same event-before-
+                    // pool ordering as the grouped path.
+                    None => {
+                        let group_empty = self
+                            .tcp_routes
+                            .get(&port)
+                            .map(|g| {
+                                g.members.remove(tunnel_id);
+                                g.members.is_empty()
+                            })
+                            .unwrap_or(true);
+                        if group_empty {
+                            self.tcp_routes.remove(&port);
+                            let _ = self.tcp_events.send(TcpTunnelEvent::Unregistered { port });
+                            self.available_tcp_ports.lock().push(port);
+                        }
+                    }
                 }
             }
             TunnelKey::Udp(port) => {
@@ -2000,6 +2051,94 @@ mod tests {
             core.register_tcp_tunnel(&sid_b, Some(solo_group_spec("ssh", "hash-B"))),
             Err(Error::NoPortsAvailable)
         ));
+    }
+
+    /// Regression test for the TCP-group port-reuse race (TUNNEL-7 Phase 3).
+    ///
+    /// Many threads concurrently register and immediately remove members of
+    /// the *same* `(group_name, key_hash)` on a single-port range. This pins
+    /// the group's lifecycle to one port that is allocated and freed over and
+    /// over, hammering the create/teardown boundary where the join path (which
+    /// serialises on `tcp_group_index`) used to race the removal path (which
+    /// serialised on `tcp_routes` and only touched the index last).
+    ///
+    /// On the buggy code this surfaced as intermittent
+    /// `"TCP group index points to missing port"` registration failures, plus
+    /// — when a join inserted into a group mid-teardown — orphaned tunnels and
+    /// double-freed ports.
+    ///
+    /// Invariants:
+    ///   1. No registration ever fails. Every join reuses the live port and
+    ///      every fresh create finds the freed port back in the pool, so a
+    ///      failure can only mean the index and route tables desynced.
+    ///   2. After the storm everything is torn down cleanly: no routes, no
+    ///      index entries, no dangling `tunnel_index` rows, and the port pool
+    ///      holds exactly the original port exactly once (a duplicate is the
+    ///      signature of a double-free).
+    #[test]
+    fn tcp_group_concurrent_churn_is_consistent() {
+        use std::thread;
+
+        // Single-port range: the group's only port is allocated and freed
+        // repeatedly, maximising contention at the create/teardown seam. A
+        // very high per-session tunnel cap keeps the never-pruned
+        // `session.tunnels` Vec from tripping the limit over many iterations.
+        let core = Arc::new(TunnelCore::new([45000, 45000], [0, 0], 100_000, 100, 1000));
+
+        const WORKERS: usize = 8;
+        const ITERS: u64 = 1_000;
+
+        let reg_failures = Arc::new(AtomicU64::new(0));
+        let mut handles = Vec::new();
+
+        for _ in 0..WORKERS {
+            let core = Arc::clone(&core);
+            let reg_failures = Arc::clone(&reg_failures);
+            handles.push(thread::spawn(move || {
+                // Each worker owns a distinct session — a group legitimately
+                // spans many sessions. The control receiver is kept alive for
+                // the worker's lifetime; we never proxy, so it is otherwise
+                // unused.
+                let addr: SocketAddr = "127.0.0.1:1".parse().unwrap();
+                let (tx, _rx) = mpsc::channel(16);
+                let sid = core.register_session(addr, "tok".into(), None, None, tx);
+
+                for _ in 0..ITERS {
+                    match core.register_tcp_tunnel(&sid, Some(solo_group_spec("ssh", "hash-A"))) {
+                        Ok((tid, _port)) => core.remove_tunnel(&tid),
+                        Err(_) => {
+                            reg_failures.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                }
+            }));
+        }
+
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        assert_eq!(
+            reg_failures.load(Ordering::Relaxed),
+            0,
+            "grouped TCP registration must never fail under churn — a failure \
+             means tcp_group_index and tcp_routes desynced"
+        );
+
+        // No routing/index state may leak once every member has left.
+        assert!(core.tcp_routes.is_empty(), "tcp_routes leaked entries");
+        assert!(
+            core.tcp_group_index.is_empty(),
+            "tcp_group_index leaked entries"
+        );
+        assert!(core.tunnel_index.is_empty(), "tunnel_index leaked entries");
+
+        // The port pool must hold exactly the original port, exactly once. A
+        // missing port means a teardown forgot to return it; a duplicate means
+        // it was freed twice (member inserted into a dying group).
+        let pool = core.available_tcp_ports.lock();
+        assert_eq!(pool.len(), 1, "port pool changed size: {:?}", *pool);
+        assert_eq!(pool[0], 45000, "unexpected port in pool: {:?}", *pool);
     }
 
     // ── set_tunnel_healthy / set_tunnel_unhealthy (Phase 4) ──────────────
