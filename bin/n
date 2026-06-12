@@ -785,11 +785,8 @@ install() {
   local dir="${CACHE_DIR}/${g_mirror_folder_name}/${version}"
 
   # Note: decompression flags ignored with default Darwin tar which autodetects.
-  if test "$N_USE_XZ" = "true"; then
-    local tarflag="-Jx"
-  else
-    local tarflag="-zx"
-  fi
+  local tarflag
+  tarflag="$(tarball_extract_flag)"
 
   if test -d "$dir"; then
     if [[ ! -e "$dir/n.lock" ]] ; then
@@ -1079,6 +1076,20 @@ function tarball_url() {
   local ext=gz
   [ "$N_USE_XZ" = "true" ] && ext="xz"
   echo "${g_mirror_url}/v${version}/node-v${version}-$(display_tarball_platform).tar.${ext}"
+}
+
+#
+# Synopsis: tarball_extract_flag
+# tar flags for extracting the download. The compression flag must agree with
+# the file extension chosen by tarball_url (xz => -J, gz => -z).
+#
+
+function tarball_extract_flag() {
+  if [ "$N_USE_XZ" = "true" ]; then
+    echo "-Jx"
+  else
+    echo "-zx"
+  fi
 }
 
 #
@@ -1748,6 +1759,22 @@ else
     i|install) shift; install "$1"; exit ;;
     download) shift; DOWNLOAD="true"; install "$1"; exit ;;
     N_TEST_DISPLAY_LATEST_RESOLVED_VERSION) shift; get_latest_resolved_version "$1" > /dev/null || exit 2; echo "${g_target_node}"; exit ;;
+    N_TEST_XZ) shift
+      # Test hook: report the xz/gz download-format decision for a version without
+      # downloading anything. Output lines, in order:
+      #   1. can_use_xz result (true/false)
+      #   2. N_USE_XZ resolved from env/flags/default, before version adjustment
+      #   3. N_USE_XZ after update_xz_settings_for_version (old-Node downgrade)
+      #   4. tarball_url (extension must match the compression in use)
+      #   5. tarball_extract_flag (tar flag, must agree with the URL extension)
+      n_test_can_use_xz="false"; can_use_xz && n_test_can_use_xz="true"
+      echo "${n_test_can_use_xz}"
+      echo "${N_USE_XZ}"
+      update_xz_settings_for_version "$1"
+      echo "${N_USE_XZ}"
+      tarball_url "$1"
+      tarball_extract_flag
+      exit ;;
     *) install "$1"; exit ;;
   esac
 fi
