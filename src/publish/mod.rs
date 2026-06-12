@@ -198,29 +198,86 @@ fn parse_url(url: &str) -> Result<ParsedUrl, io::Error> {
 
     let s = &s[2..];
 
-    let pos = match s.find('/') {
-        Some(pos) => pos,
-        None => s.len(),
+    // Split authority from path. For IPv6 hosts the authority may contain
+    // `:` inside brackets (e.g. `[::1]:5561`), so we must not mistake
+    // those colons for the path separator.
+    let (authority, path) = if s.starts_with('[') {
+        // Bracketed IPv6 host. Find the closing ']' first.
+        let bracket_end = match s.find(']') {
+            Some(pos) => pos,
+            None => return Err(io::Error::from(io::ErrorKind::InvalidData)),
+        };
+
+        let rest = &s[(bracket_end + 1)..];
+
+        match rest.find('/') {
+            Some(pos) => (&s[..(bracket_end + 1 + pos)], &rest[pos..]),
+            None => (s, ""),
+        }
+    } else {
+        match s.find('/') {
+            Some(pos) => (&s[..pos], &s[pos..]),
+            None => (s, ""),
+        }
     };
 
-    let host = &s[..pos];
-    let path = &s[pos..];
+    // Split authority into host and port.
+    let (host, connect_host, connect_port) = if authority.starts_with('[') {
+        let bracket_end = match authority.find(']') {
+            Some(pos) => pos,
+            None => return Err(io::Error::from(io::ErrorKind::InvalidData)),
+        };
 
-    let (connect_host, connect_port) = match host.find(':') {
-        Some(pos) => {
-            let port = &host[(pos + 1)..];
+        // IPv6 address including the brackets, e.g. `[::1]`.
+        let ipv6_with_brackets = &authority[..(bracket_end + 1)];
+        let rest = &authority[(bracket_end + 1)..];
 
-            let port = match port.parse() {
+        let port = if rest.is_empty() {
+            if scheme == "https" {
+                443
+            } else {
+                80
+            }
+        } else if let Some(port_str) = rest.strip_prefix(':') {
+            match port_str.parse() {
                 Ok(x) => x,
                 Err(_) => return Err(io::Error::from(io::ErrorKind::InvalidData)),
-            };
+            }
+        } else {
+            return Err(io::Error::from(io::ErrorKind::InvalidData));
+        };
 
-            (&host[..pos], port)
-        }
-        None => {
-            let port = if scheme == "https" { 443 } else { 80 };
+        // `host` keeps brackets (and port, if any) for use in the HTTP
+        // `Host:` header, matching the non-IPv6 behaviour where `host`
+        // contains the full authority.  `connect_host` keeps only the
+        // bracketed address; `TcpStream::connect` pairs it with
+        // `connect_port` via `ToSocketAddrs`.
+        let host = if rest.is_empty() {
+            ipv6_with_brackets
+        } else {
+            authority
+        };
 
-            (host, port)
+        (host, ipv6_with_brackets, port)
+    } else {
+        match authority.find(':') {
+            Some(pos) => {
+                let port_str = &authority[(pos + 1)..];
+
+                let port: u16 = match port_str.parse() {
+                    Ok(x) => x,
+                    Err(_) => return Err(io::Error::from(io::ErrorKind::InvalidData)),
+                };
+
+                let h = &authority[..pos];
+                // `host` keeps the full authority (with port) for the HTTP
+                // `Host:` header, matching the original behaviour.
+                (authority, h, port)
+            }
+            None => {
+                let port = if scheme == "https" { 443 } else { 80 };
+                (authority, authority, port)
+            }
         }
     };
 
@@ -630,4 +687,152 @@ pub fn run(config: &Config) -> Result<(), Box<dyn Error>> {
     println!("Published");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_url_ipv6_with_port() {
+        let p = parse_url("http://[::1]:5561").unwrap();
+        assert_eq!(p.scheme, "http");
+        assert_eq!(p.host, "[::1]:5561");
+        assert_eq!(p.path, "");
+        assert_eq!(p.connect_host, "[::1]");
+        assert_eq!(p.connect_port, 5561);
+    }
+
+    #[test]
+    fn parse_url_ipv6_default_port() {
+        let p = parse_url("http://[::1]").unwrap();
+        assert_eq!(p.scheme, "http");
+        assert_eq!(p.host, "[::1]");
+        assert_eq!(p.path, "");
+        assert_eq!(p.connect_host, "[::1]");
+        assert_eq!(p.connect_port, 80);
+    }
+
+    #[test]
+    fn parse_url_ipv6_https_default_port() {
+        let p = parse_url("https://[::1]").unwrap();
+        assert_eq!(p.scheme, "https");
+        assert_eq!(p.host, "[::1]");
+        assert_eq!(p.connect_host, "[::1]");
+        assert_eq!(p.connect_port, 443);
+    }
+
+    #[test]
+    fn parse_url_ipv6_with_base_path() {
+        let p = parse_url("http://[::1]:5561/grip").unwrap();
+        assert_eq!(p.scheme, "http");
+        assert_eq!(p.host, "[::1]:5561");
+        assert_eq!(p.path, "/grip");
+        assert_eq!(p.connect_host, "[::1]");
+        assert_eq!(p.connect_port, 5561);
+    }
+
+    #[test]
+    fn parse_url_ipv6_full_address_with_path() {
+        let p = parse_url("http://[2001:db8::1]:7999/a/b").unwrap();
+        assert_eq!(p.scheme, "http");
+        assert_eq!(p.host, "[2001:db8::1]:7999");
+        assert_eq!(p.path, "/a/b");
+        assert_eq!(p.connect_host, "[2001:db8::1]");
+        assert_eq!(p.connect_port, 7999);
+    }
+
+    #[test]
+    fn parse_url_ipv6_no_port_with_path() {
+        let p = parse_url("http://[::1]/grip").unwrap();
+        assert_eq!(p.scheme, "http");
+        assert_eq!(p.host, "[::1]");
+        assert_eq!(p.path, "/grip");
+        assert_eq!(p.connect_host, "[::1]");
+        assert_eq!(p.connect_port, 80);
+    }
+
+    #[test]
+    fn parse_url_hostname_with_port() {
+        let p = parse_url("http://example.com:8080").unwrap();
+        assert_eq!(p.scheme, "http");
+        assert_eq!(p.host, "example.com:8080");
+        assert_eq!(p.path, "");
+        assert_eq!(p.connect_host, "example.com");
+        assert_eq!(p.connect_port, 8080);
+    }
+
+    #[test]
+    fn parse_url_hostname_default_port() {
+        let p = parse_url("http://example.com").unwrap();
+        assert_eq!(p.scheme, "http");
+        assert_eq!(p.host, "example.com");
+        assert_eq!(p.path, "");
+        assert_eq!(p.connect_host, "example.com");
+        assert_eq!(p.connect_port, 80);
+    }
+
+    #[test]
+    fn parse_url_https_default_port() {
+        let p = parse_url("https://example.com").unwrap();
+        assert_eq!(p.scheme, "https");
+        assert_eq!(p.host, "example.com");
+        assert_eq!(p.connect_host, "example.com");
+        assert_eq!(p.connect_port, 443);
+    }
+
+    #[test]
+    fn parse_url_hostname_with_port_and_path() {
+        let p = parse_url("http://example.com:8080/grip").unwrap();
+        assert_eq!(p.scheme, "http");
+        assert_eq!(p.host, "example.com:8080");
+        assert_eq!(p.path, "/grip");
+        assert_eq!(p.connect_host, "example.com");
+        assert_eq!(p.connect_port, 8080);
+    }
+
+    #[test]
+    fn parse_url_hostname_with_base_path_no_port() {
+        let p = parse_url("http://example.com/grip").unwrap();
+        assert_eq!(p.scheme, "http");
+        assert_eq!(p.host, "example.com");
+        assert_eq!(p.path, "/grip");
+        assert_eq!(p.connect_host, "example.com");
+        assert_eq!(p.connect_port, 80);
+    }
+
+    #[test]
+    fn parse_url_ipv4_with_port() {
+        let p = parse_url("http://127.0.0.1:5561").unwrap();
+        assert_eq!(p.scheme, "http");
+        assert_eq!(p.host, "127.0.0.1:5561");
+        assert_eq!(p.path, "");
+        assert_eq!(p.connect_host, "127.0.0.1");
+        assert_eq!(p.connect_port, 5561);
+    }
+
+    #[test]
+    fn parse_url_invalid_no_scheme() {
+        assert!(parse_url("noscheme").is_err());
+    }
+
+    #[test]
+    fn parse_url_invalid_no_double_slash() {
+        assert!(parse_url("http:no-slashes").is_err());
+    }
+
+    #[test]
+    fn parse_url_invalid_ipv6_no_closing_bracket() {
+        assert!(parse_url("http://[::1").is_err());
+    }
+
+    #[test]
+    fn parse_url_invalid_bad_port() {
+        assert!(parse_url("http://example.com:notaport").is_err());
+    }
+
+    #[test]
+    fn parse_url_invalid_ipv6_bad_port() {
+        assert!(parse_url("http://[::1]:notaport").is_err());
+    }
 }
