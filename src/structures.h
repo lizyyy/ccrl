@@ -575,6 +575,7 @@ struct srvparam {
 	unsigned char *udpbuf;
 	unsigned char *udpbuf2;
 	int udplen;
+	int socks5_udp_idle_to;   /* 0 = use CONNECTION_L (default) */
 };
 
 struct clientparam {
@@ -693,6 +694,7 @@ struct extparam {
 	int filtermaxsize;
 	int gracetraf, gracenum, gracedelay;
 	int maxseg;
+	int socks5_udp_idle_to;   /* 0 = use CONNECTION_L (default) */
 	unsigned char *logname, **archiver;
 	ROTATION logtype, countertype;
 	char * counterfile;

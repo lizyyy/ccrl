@@ -1201,6 +1201,7 @@ void srvinit(struct srvparam * srv, struct clientparam *param){
  srv->so = so;
  srv->authcachetime = conf.authcachetime;
  srv->authcachetype = conf.authcachetype;
+ srv->socks5_udp_idle_to = conf.socks5_udp_idle_to;
 }
 
 void srvinit2(struct srvparam * srv, struct clientparam *param){

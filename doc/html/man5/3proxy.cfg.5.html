@@ -406,6 +406,23 @@ CHAIN</b> timeout for reading data from chained connection
 <br>
 default timeouts 1 5 30 60 180 1800 15 60 15 5</p>
 
+<p style="margin-left:6%; margin-top: 1em"><b>socks5udpto</b>
+<i>&lt;seconds&gt;</i> <br>
+Sets the idle timeout (in seconds) for SOCKS5 UDP
+ASSOCIATE sessions. If no UDP datagram is relayed in
+either direction for this duration, the session is
+closed and all associated sockets (UDP relay and TCP
+control connection) are released. A value of 0 (the
+default) disables this feature and falls back to the
+standard CONNECTION_LONG timeout (1800 seconds by
+default, configurable via the <b>timeouts</b> directive).
+<br>
+This setting only affects SOCKS5 UDP ASSOCIATE. It does
+not apply to TCP CONNECT, TCP BIND, or <b>udppm</b> sessions.
+<br>
+Example: <b>socks5udpto 300</b> closes idle SOCKS5 UDP
+sessions after 5 minutes.</p>
+
 <p style="margin-left:6%; margin-top: 1em"><b>maxseg</b>
 <i>&lt;value&gt;</i> <br>
 Sets TCP maximum segment size (MSS) for outgoing

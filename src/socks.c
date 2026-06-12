@@ -451,7 +451,10 @@ fflush(stderr);
 				break;
 			case 3:
 				param->sinsr = param->req;
-				param->res = udpsockmap(param, conf.timeouts[CONNECTION_L]);
+				param->res = udpsockmap(param,
+					param->srv->socks5_udp_idle_to
+						? param->srv->socks5_udp_idle_to
+						: conf.timeouts[CONNECTION_L]);
 				break;
 			default:
 				param->res = 417;

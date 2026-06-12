@@ -435,6 +435,22 @@ can use %A as produced archive name and %F as filename.
  default timeouts 1 5 30 60 180 1800 15 60 15 5
 
 .br
+.BR socks5udpto
+\fI<seconds>\fR
+.br
+ Sets the idle timeout (in seconds) for SOCKS5 UDP ASSOCIATE sessions.
+If no UDP datagram is relayled in either direction for this duration, the
+session is closed and all associated sockets (UDP relay and TCP control
+connection) are released. A value of 0 (the default) disables this feature
+and falls back to the standard CONNECTION_LONG timeout (1800 seconds by
+default, configurable via the \fBtimeouts\fR directive).
+.br
+ This setting only affects SOCKS5 UDP ASSOCIATE. It does not apply to TCP
+CONNECT, TCP BIND, or \fBudppm\fR sessions.
+.br
+ Example: \fBsocks5udpto 300\fR closes idle SOCKS5 UDP sessions after 5 minutes.
+
+.br
 .BR maxseg
 \fI<value>\fR
 .br

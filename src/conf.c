@@ -452,6 +452,12 @@ static int h_maxseg(int argc, unsigned char **argv){
 	return 0;
 }
 
+static int h_socks5udpto(int argc, unsigned char **argv){
+	conf.socks5_udp_idle_to = atoi((char *)argv[1]);
+	if(conf.socks5_udp_idle_to < 0) conf.socks5_udp_idle_to = 0;
+	return 0;
+}
+
 static int h_logformat(int argc, unsigned char **argv){
 	unsigned char * old = conf.logformat;
 	conf.logformat = (unsigned char *)strdup((char *)argv[1]);
@@ -1604,6 +1610,9 @@ struct commands specificcommands[]={
 	{specificcommands+1, "setuid", h_setuid, 2, 2},
 	{specificcommands+2, "setgid", h_setgid, 2, 2},
 	{specificcommands+3, "chroot", h_chroot, 2, 4},
+	{specificcommands+4, "socks5udpto", h_socks5udpto, 2, 2},
+#else
+	{specificcommands+1, "socks5udpto", h_socks5udpto, 2, 2},
 #endif
 	{NULL, 		"", h_noop, 1, 0}
 };
