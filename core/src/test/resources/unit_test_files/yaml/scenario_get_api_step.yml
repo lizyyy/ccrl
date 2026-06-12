@@ -1,0 +1,10 @@
+name: "get_user_details"
+url: "/users/googlebot"
+operation: "GET"
+request:
+  -
+verify:
+  status: 200
+  body:
+    login: "googlebot"
+    type: "User"
