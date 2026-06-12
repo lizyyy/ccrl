@@ -702,13 +702,27 @@ namespace restbed
             try
             {
                 const auto items = parse_request_line( stream );
-                const auto uri = Uri::parse( "http://localhost" + items.at( "path" ) );
+                const auto& target = items.at( "path" );
                 
                 session->m_pimpl->m_request->m_pimpl->m_body.clear( );
-                session->m_pimpl->m_request->m_pimpl->m_path = Uri::decode( uri.get_path( ) );
                 session->m_pimpl->m_request->m_pimpl->m_method = items.at( "method" );
                 session->m_pimpl->m_request->m_pimpl->m_headers = parse_request_headers( stream );
-                session->m_pimpl->m_request->m_pimpl->m_query_parameters = uri.get_query_parameters( );
+
+                if ( target == "*" )
+                {
+                    //RFC 9110 section 7.1 asterisk-form request-target. It is only valid for
+                    //a server-wide OPTIONS request and is not a URI, so it must be preserved
+                    //verbatim rather than resolved against a host -- doing the latter absorbs
+                    //the '*' into the authority component and leaves an empty path.
+                    session->m_pimpl->m_request->m_pimpl->m_path = "*";
+                    session->m_pimpl->m_request->m_pimpl->m_query_parameters.clear( );
+                }
+                else
+                {
+                    const auto uri = Uri::parse( "http://localhost" + target );
+                    session->m_pimpl->m_request->m_pimpl->m_path = Uri::decode( uri.get_path( ) );
+                    session->m_pimpl->m_request->m_pimpl->m_query_parameters = uri.get_query_parameters( );
+                }
                 
                 char* locale = strdup( setlocale( LC_NUMERIC, nullptr ) );
                 setlocale( LC_NUMERIC, "C" );

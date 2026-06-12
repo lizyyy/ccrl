@@ -41,6 +41,7 @@ check_PROGRAMS = \
     service_error_handler_overflow_regression_suite \
     ssl_settings_to_handle_windows_paths_regression_suite \
     uncaught_exception_when_peer_closes_connection_regression_suite \
+    options_asterisk_form_request_target_regression_suite \
     uri_fails_to_handle_file_scheme_relative_paths_regression_suite \
     uri_get_parameter_fails_to_handle_empty_values_regression_suite \
     uri_encode_fails_to_handle_high_bytes_regression_suite \
@@ -87,6 +88,7 @@ resource_error_handler_overflow_regression_suite_SOURCES               = resourc
 service_error_handler_overflow_regression_suite_SOURCES                = service_error_handler_overflow_regression_suite.cpp
 ssl_settings_to_handle_windows_paths_regression_suite_SOURCES           = ssl_settings_to_handle_windows_paths_regression_suite.cpp
 uncaught_exception_when_peer_closes_connection_regression_suite_SOURCES = uncaught_exception_when_peer_closes_connection_regression_suite.cpp
+options_asterisk_form_request_target_regression_suite_SOURCES           = options_asterisk_form_request_target_regression_suite.cpp
 uri_fails_to_handle_file_scheme_relative_paths_regression_suite_SOURCES = uri_fails_to_handle_file_scheme_relative_paths_regression_suite.cpp
 uri_get_parameter_fails_to_handle_empty_values_regression_suite_SOURCES = uri_get_parameter_fails_to_handle_empty_values_regression_suite.cpp
 uri_encode_fails_to_handle_high_bytes_regression_suite_SOURCES         = uri_encode_fails_to_handle_high_bytes_regression_suite.cpp
