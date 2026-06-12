@@ -54,9 +54,16 @@ public class DirtyConsumerFactory {
         if (Objects.isNull(dirtyType)) {
             dirtyType = DEFAULT_DIRTY_TYPE;
         }
+        String className = CLASS_PRE_STR + "." + dirtyType.toLowerCase() + "." + upperCaseFirstChar(dirtyType + CLASS_POST_STR);
+
+        if (Objects.isNull(pluginPath) || "null".equalsIgnoreCase(pluginPath) || pluginPath.isEmpty()) {
+            Class<?> clazz = Class.forName(className);
+            Constructor<?> constructor = clazz.getConstructor();
+            return (AbstractDirtyDataConsumer) constructor.newInstance();
+        }
+
         String consumerType = DIRTY_CONSUMER_PATH + File.separator + dirtyType;
         String consumerJar = PluginUtil.getJarFileDirPath(consumerType, pluginPath, pluginLoadMode);
-        String className = CLASS_PRE_STR + "." + dirtyType.toLowerCase() + "." + upperCaseFirstChar(dirtyType + CLASS_POST_STR);
         return ClassLoaderManager.newInstance(consumerJar, cl -> {
             Class<?> clazz = cl.loadClass(className);
             Constructor<?> constructor = clazz.getConstructor();
