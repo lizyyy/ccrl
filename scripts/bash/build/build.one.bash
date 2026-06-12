@@ -5,11 +5,21 @@
 set -Eeuo pipefail
 shopt -s nullglob globstar
 [ -z "${RDR:-}" ] && RDR="$HOME/buildAPKs"
+# Debug retain mode: set BUILD_DEBUG_RETAIN=1 or pass --debug-retain to preserve
+# intermediate artifacts (output/, gen/, obj/) on build failure for inspection.
+# Default: disabled (clean up as before to save device storage).
+[ -z "${BUILD_DEBUG_RETAIN:-}" ] && BUILD_DEBUG_RETAIN=""
+for _arg_ in "$@"; do
+	case "$_arg_" in
+		--debug-retain) BUILD_DEBUG_RETAIN=1 ;;
+	esac
+done
 [ "$PWD" = "${PREFIX%/*}" ] || [ "$PWD" = "$PREFIX" ] || [ "$PWD" = "$HOME" ] || [ "$PWD" = "$RDR" ] && { printf "Signal 224 generated in %s;  Command '${0##*/}' cannot be run in directory %s; %s exiting...\\n" "$PWD" "$PWD" "${0##*/} build.one.bash" ; exit 224 ; }
 
 _SBOTRPERROR_() { # run on script error
 	local RV="$?"
 	printf "buildAPKs %s WARNING:  ERROR %s received by build.one.bash!\n" "${0##*/}" "$RV"
+	[ -n "${BUILD_DEBUG_RETAIN:-}" ] && printf "\\e[1;33m%s\\e[0m\\n" "Debug retain mode ON — intermediate artifacts preserved at: $PWD/output $PWD/gen $PWD/obj"
 	[[ $(awk 'NR==1' "$RDR/.conf/QUIET") == false ]] && printf "\\e[?25h\\e[1;7;38;5;0mbuildAPKs %s build.one.bash ERROR:  Signal %s received!  More information in \`%s/var/log/stnderr.%s.log\` file.\\e[0m\\n" "${0##*/}" "$RV" "$RDR" "$JID"
 	[[ $(awk 'NR==1' "$RDR/.conf/QUIET") == false ]] && [ "$RV" = 255 ] && printf "\\e[?25h\\e[1;7;38;5;0mOn Signal 255 try running %s again if the error includes R.java and similar; This error might have been corrected by clean up.  More information in \`%s/var/log/stnderr.%s.log\` file.\\e[0m\\n" "${0##*/}" "$RDR" "$JID"
  	_CLEANUP_
