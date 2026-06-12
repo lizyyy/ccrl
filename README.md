@@ -381,6 +381,7 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             application myapp {
                 live on;
                 gop_cache on; #open GOP cache for reducing the wating time for the first picture of video
+                gop_max_cache_size 10m; #cap total bytes cached per stream; 0 (default) = no byte limit
             }
 
             application hls {
@@ -403,6 +404,7 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             application myapp {
                 live on;
                 gop_cache on; #open GOP cache for reducing the wating time for the first picture of video
+                gop_max_cache_size 10m; #cap total bytes cached per stream; 0 (default) = no byte limit
             }
         }
 
@@ -413,6 +415,7 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             application myapp {
                 live on;
                 gop_cache on; #open GOP cache for reducing the wating time for the first picture of video
+                gop_max_cache_size 10m; #cap total bytes cached per stream; 0 (default) = no byte limit
             }
         }
     }

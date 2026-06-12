@@ -380,6 +380,7 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
             application myapp {
                 live on;
                 gop_cache on; #打开 GOP 缓存，减少首屏等待时间
+                gop_max_cache_size 10m; #限制每路缓存占用的总字节数；0（默认）表示不限制
             }
 
             application hls {
@@ -402,6 +403,7 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
             application myapp {
                 live on;
                 gop_cache on; #打开 GOP 缓存，减少首屏等待时间
+                gop_max_cache_size 10m; #限制每路缓存占用的总字节数；0（默认）表示不限制
             }
         }
 
@@ -412,6 +414,7 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
             application myapp {
                 live on;
                 gop_cache on; #打开 GOP 缓存，减少首屏等待时间
+                gop_max_cache_size 10m; #限制每路缓存占用的总字节数；0（默认）表示不限制
             }
         }
     }

@@ -19,6 +19,7 @@ struct ngx_rtmp_gop_frame_s {
     ngx_rtmp_header_t     h;
     ngx_uint_t            prio;
     ngx_chain_t          *frame;
+    size_t                size;
     ngx_rtmp_gop_frame_t *next;
 };
 
@@ -36,6 +37,8 @@ struct ngx_rtmp_gop_cache_s {
 
     ngx_int_t              video_frame_in_this;
     ngx_int_t              audio_frame_in_this;
+
+    size_t                 gop_size;
 };
 
 
@@ -45,6 +48,7 @@ typedef struct ngx_rtmp_gop_cache_app_conf_s {
     size_t           gop_max_frame_count;
     size_t           gop_max_video_count;
     size_t           gop_max_audio_count;
+    size_t           gop_max_cache_size;
 } ngx_rtmp_gop_cache_app_conf_t;
 
 
@@ -58,6 +62,7 @@ typedef struct ngx_rtmp_gop_cache_ctx_s {
     size_t                      gop_cache_count;
     size_t                      video_frame_in_all;
     size_t                      audio_frame_in_all;
+    size_t                      cache_size;
 } ngx_rtmp_gop_cache_ctx_t;
 
 
