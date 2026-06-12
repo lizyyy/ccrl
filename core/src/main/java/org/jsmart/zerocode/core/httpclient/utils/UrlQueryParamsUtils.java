@@ -16,9 +16,13 @@ public class UrlQueryParamsUtils {
     public static String setQueryParams(final String httpUrl, final Map<String, Object> queryParams) throws URISyntaxException {
         URIBuilder uriBuilder = new URIBuilder(httpUrl);
         Map<String, Object> nullSafeQueryParams = ofNullable(queryParams).orElseGet(HashMap::new);
-        nullSafeQueryParams.keySet().forEach(key ->
-                uriBuilder.addParameter(key, nullSafeQueryParams.get(key).toString())
-        );
+        nullSafeQueryParams.forEach((key, value) -> {
+            if (value != null) {
+                uriBuilder.addParameter(key, value.toString());
+            } else {
+                LOGGER.debug("Query param '{}' has null value, skipping.", key);
+            }
+        });
         String composedURL = uriBuilder.build().toString();
         LOGGER.debug("### Effective url is : {}", composedURL);
         return composedURL;
