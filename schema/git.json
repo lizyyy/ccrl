@@ -19,11 +19,13 @@
         { "type": "string" },
         { "type": "array", "items": { "type": "string" } }
       ],
-      "default": false
+      "default": false,
+      "description": "Branch requirement. Overridden to '!main' by --snapshot=<string>."
     },
     "requireUpstream": {
       "type": "boolean",
-      "default": true
+      "default": true,
+      "description": "Whether to require an upstream branch. Overridden to false by --snapshot=<string>."
     },
     "requireCommits": {
       "type": "boolean",
@@ -67,11 +69,13 @@
     },
     "tagMatch": {
       "type": "string",
-      "default": null
+      "default": null,
+      "description": "Glob pattern to match tags when finding the latest version. Overridden to '0.0.0-<id>.[0-9]*' by --snapshot=<string>."
     },
     "getLatestTagFromAllRefs": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "Use 'git for-each-ref' instead of 'git describe' to find the latest tag. Overridden to true by --snapshot=<string>."
     },
     "tagAnnotation": {
       "type": "string",

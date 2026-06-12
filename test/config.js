@@ -188,6 +188,78 @@ describe('config', async () => {
     });
     assert.equal(config.options.git.tagMatch, '0.0.0-feat.[0-9]*');
     assert.equal(config.options.git.getLatestTagFromAllRefs, true);
+    assert.equal(config.options.git.requireBranch, '!main');
+    assert.equal(config.options.git.requireUpstream, false);
+    assert.equal(config.options.npm.ignoreVersion, true);
+  });
+
+  test('should expand snapshot without string (boolean snapshot)', async () => {
+    const config = new Config({ snapshot: true });
+    await config.init();
+    assert.deepEqual(config.options.version, {
+      increment: 'prerelease',
+      isPreRelease: true,
+      preReleaseBase: undefined,
+      preReleaseId: undefined
+    });
+    // Boolean snapshot should NOT override git/npm options
+    assert.equal(config.options.git.tagMatch, null);
+    assert.equal(config.options.git.getLatestTagFromAllRefs, false);
+    assert.notEqual(config.options.git.requireBranch, '!main');
+    assert.equal(config.options.npm.ignoreVersion, false);
+  });
+
+  test('should resolve preReleaseId priority: preRelease > snapshot > preReleaseId', async () => {
+    // preRelease string wins over snapshot string and preReleaseId
+    const config1 = new Config({ preRelease: 'beta', snapshot: 'feat', preReleaseId: 'rc' });
+    await config1.init();
+    assert.equal(config1.options.version.preReleaseId, 'beta');
+
+    // snapshot string wins over preReleaseId when preRelease is not a string
+    const config2 = new Config({ snapshot: 'feat', preReleaseId: 'rc' });
+    await config2.init();
+    assert.equal(config2.options.version.preReleaseId, 'feat');
+
+    // preReleaseId used as fallback
+    const config3 = new Config({ preRelease: true, preReleaseId: 'rc' });
+    await config3.init();
+    assert.equal(config3.options.version.preReleaseId, 'rc');
+  });
+
+  test('should let constructor options override non-snapshot-forced config values', async () => {
+    // Constructor config has highest priority for non-snapshot-forced options.
+    // Snapshot string overrides are applied AFTER merge, so they always win for the
+    // five hardcoded options (tagMatch, getLatestTagFromAllRefs, requireBranch,
+    // requireUpstream, ignoreVersion). Other git/npm options still respect
+    // constructor > local config > default priority.
+    const config = new Config({
+      snapshot: 'feat',
+      git: { push: false, requireBranch: 'develop', requireUpstream: true },
+      npm: { ignoreVersion: false, publish: false }
+    });
+    await config.init();
+    // Snapshot-forced overrides always win (applied post-merge)
+    assert.equal(config.options.git.tagMatch, '0.0.0-feat.[0-9]*');
+    assert.equal(config.options.git.getLatestTagFromAllRefs, true);
+    assert.equal(config.options.git.requireBranch, '!main');
+    assert.equal(config.options.git.requireUpstream, false);
+    assert.equal(config.options.npm.ignoreVersion, true);
+    // Non-snapshot-forced options respect constructor priority
+    assert.equal(config.options.git.push, false);
+    assert.equal(config.options.npm.publish, false);
+  });
+
+  test('should expand snapshot with preReleaseBase', async () => {
+    const config = new Config({ snapshot: 'dev', preReleaseBase: '1' });
+    await config.init();
+    assert.deepEqual(config.options.version, {
+      increment: 'prerelease',
+      isPreRelease: true,
+      preReleaseBase: '1',
+      preReleaseId: 'dev'
+    });
+    assert.equal(config.options.git.tagMatch, '0.0.0-dev.[0-9]*');
+    assert.equal(config.options.npm.ignoreVersion, true);
   });
 });
 

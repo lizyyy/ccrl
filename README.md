@@ -206,7 +206,7 @@ With release-it, it's easy to create pre-releases: a version of your software th
 it's not in the stable semver range yet. Often "alpha", "beta", and "rc" (release candidate) are used as identifiers for
 pre-releases. An example pre-release version is `2.0.0-beta.0`.
 
-→ See [Manage pre-releases][39] for more details.
+→ See [Manage pre-releases][39] for more details, including [snapshots][39] for CI builds.
 
 ## Update or re-run existing releases
 

@@ -15,7 +15,11 @@ export interface Config {
     /** @default false */
     requireBranch?: false | string;
 
-    /** @default true */
+    /**
+     * Whether to require an upstream branch.
+     * Overridden to false by --snapshot=<string>.
+     * @default true
+     */
     requireUpstream?: boolean;
 
     /** @default false */
@@ -47,10 +51,18 @@ export interface Config {
     /** @default null */
     tagName?: any;
 
-    /** @default null */
+    /**
+     * Glob pattern to match tags when finding the latest version.
+     * Overridden to '0.0.0-<id>.[0-9]*' by --snapshot=<string>.
+     * @default null
+     */
     tagMatch?: any;
 
-    /** @default false */
+    /**
+     * Use 'git for-each-ref' instead of 'git describe' to find the latest tag.
+     * Overridden to true by --snapshot=<string>.
+     * @default false
+     */
     getLatestTagFromAllRefs?: boolean;
 
     /** @default "Release ${version}" */
@@ -89,7 +101,11 @@ export interface Config {
     /** @default null */
     otp?: any;
 
-    /** @default false */
+    /**
+     * Ignore the version check against the registry.
+     * Overridden to true by --snapshot=<string>.
+     * @default false
+     */
     ignoreVersion?: boolean;
 
     /** @default false */
@@ -211,4 +227,31 @@ export interface Config {
 
   /** @default false */
   quiet?: boolean;
+
+  /**
+   * Create a pre-release. When a string is given (e.g. 'beta'), it is used as the
+   * preReleaseId and results in versions like 2.0.0-beta.0. When true, continues the
+   * existing pre-release series. Implies version.isPreRelease=true.
+   */
+  preRelease?: boolean | string;
+
+  /**
+   * Explicit pre-release identifier (e.g. 'alpha', 'beta', 'rc').
+   * Overridden by --preRelease=<string> or --snapshot=<string>.
+   */
+  preReleaseId?: string;
+
+  /**
+   * Starting number for the pre-release counter. Defaults to 0 (omitted).
+   * Set to 1 to start counting at 1 (e.g. 2.0.0-beta.1 instead of 2.0.0-beta.0).
+   */
+  preReleaseBase?: string | number;
+
+  /**
+   * Create a snapshot release. Forces increment to 'prerelease'.
+   * When a string is given (e.g. 'feat'), it is used as the preReleaseId and also
+   * overrides: git.tagMatch, git.getLatestTagFromAllRefs, git.requireBranch,
+   * git.requireUpstream, and npm.ignoreVersion.
+   */
+  snapshot?: boolean | string;
 }

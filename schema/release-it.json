@@ -93,6 +93,31 @@
       "type": "boolean",
       "default": false,
       "description": "Suppress preview output (changelog, changeset, release notes) during the release flow. Does not affect the --changelog mode."
+    },
+    "preRelease": {
+      "description": "Create a pre-release. When a string is given (e.g. 'beta'), it is used as the pre-release identifier (preReleaseId) and results in versions like 2.0.0-beta.0. When true, continues the existing pre-release series. Implies version.isPreRelease=true.",
+      "oneOf": [
+        { "type": "boolean" },
+        { "type": "string" }
+      ]
+    },
+    "preReleaseId": {
+      "type": "string",
+      "description": "Explicit pre-release identifier (e.g. 'alpha', 'beta', 'rc'). Used as the pre-release segment in the semver version string. Overridden by --preRelease=<string> or --snapshot=<string>."
+    },
+    "preReleaseBase": {
+      "description": "Starting number for the pre-release counter. Defaults to 0 (omitted). Set to 1 to start counting at 1 (e.g. 2.0.0-beta.1 instead of 2.0.0-beta.0).",
+      "oneOf": [
+        { "type": "string" },
+        { "type": "number" }
+      ]
+    },
+    "snapshot": {
+      "description": "Create a snapshot release. Forces increment to 'prerelease'. When a string is given (e.g. 'feat'), it is used as the pre-release identifier and also overrides: git.tagMatch='0.0.0-<id>.[0-9]*', git.getLatestTagFromAllRefs=true, git.requireBranch='!main', git.requireUpstream=false, npm.ignoreVersion=true. The latest version is reset to '0.0.0-0' so the counter increments from zero.",
+      "oneOf": [
+        { "type": "boolean" },
+        { "type": "string" }
+      ]
     }
   }
 }

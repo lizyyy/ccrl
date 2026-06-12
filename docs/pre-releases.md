@@ -70,6 +70,61 @@ Notes:
 - You can still override individual options, e.g. `release-it --preRelease=rc --npm.tag=next`.
 - See [semver.org][3] for more details about semantic versioning.
 
+## Snapshots
+
+Snapshots are a special kind of pre-release intended for continuous integration builds. They produce throw-away versions
+like `0.0.0-feat.0`, `0.0.0-feat.1`, etc., resetting the version counter on each run so the build always produces the
+next sequential number regardless of the project's actual version history.
+
+```bash
+release-it --snapshot=feat
+```
+
+### Version
+
+When `--snapshot` is used:
+
+- The increment is forced to `prerelease`.
+- The latest version is reset to `0.0.0-0`, so the resulting version is always `0.0.0-<id>.<N>` where `<N>`
+  increments from the previous snapshot tag (or starts at `0`).
+- If `--snapshot` is given without a string value, the increment is still forced to `prerelease`, but no
+  git/npm overrides are applied and the pre-release identifier falls through to `--preReleaseId` (if set).
+
+### Git tag matching
+
+When `--snapshot=<id>` is a string, the following git options are overridden:
+
+| Option | Value | Effect |
+| --- | --- | --- |
+| `git.tagMatch` | `0.0.0-<id>.[0-9]*` | Only snapshot tags with the same identifier are considered |
+| `git.getLatestTagFromAllRefs` | `true` | Uses `git for-each-ref` with version sort instead of `git describe` |
+| `git.requireBranch` | `!main` | Prevents accidental snapshots on the main branch |
+| `git.requireUpstream` | `false` | No upstream check needed for CI builds |
+
+The changelog is also suppressed for snapshot releases.
+
+### npm version source
+
+When `--snapshot=<id>` is a string, `npm.ignoreVersion` is set to `true`. This skips the registry version check,
+which is necessary because snapshot versions (`0.0.0-feat.N`) are not published as normal semver versions and
+should not conflict with what the registry knows about.
+
+The npm dist-tag is derived from the pre-release identifier (e.g. `feat`), unless `--npm.tag` is set explicitly.
+
+### Configuration priority
+
+CLI options take the highest priority for general settings (e.g. `git.push`, `npm.publish`). However, the five
+snapshot-forced overrides (`git.tagMatch`, `git.getLatestTagFromAllRefs`, `git.requireBranch`, `git.requireUpstream`,
+`npm.ignoreVersion`) are applied after config merging and always take effect when `--snapshot=<id>` is used.
+
+For other options, the merge order is: constructor/CLI options > local config file > defaults.
+
+The pre-release identifier is resolved in this order:
+
+1. `--preRelease=<string>` (highest priority)
+2. `--snapshot=<string>`
+3. `--preReleaseId=<string>` (lowest priority)
+
 [1]: https://docs.npmjs.com/cli/dist-tag
 [2]: https://github.com/release-it/conventional-changelog
 [3]: http://semver.org

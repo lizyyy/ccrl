@@ -39,7 +39,8 @@
     },
     "ignoreVersion": {
       "type": "boolean",
-      "default": false
+      "default": false,
+      "description": "Ignore the version check against the registry. Overridden to true by --snapshot=<string>."
     },
     "allowSameVersion": {
       "type": "boolean",
