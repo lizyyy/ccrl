@@ -1,7 +1,11 @@
 package restful
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
+	"io/ioutil"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -151,5 +155,147 @@ func TestSetAttribute(t *testing.T) {
 	there := request.Attribute("go")
 	if there != "there" {
 		t.Fatalf("missing request attribute:%v", there)
+	}
+}
+
+func TestReadEntityWithinBodyLimit(t *testing.T) {
+	DefaultRequestBodyLimit(1024)
+	defer DefaultRequestBodyLimit(0)
+
+	bodyReader := strings.NewReader(`{"Value":"42"}`)
+	httpRequest, _ := http.NewRequest("POST", "/test", bodyReader)
+	httpRequest.Header.Set("Content-Type", "application/json")
+	request := NewRequest(httpRequest)
+	sam := new(Sample)
+	if err := request.ReadEntity(sam); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if sam.Value != "42" {
+		t.Fatalf("read failed, got %q", sam.Value)
+	}
+}
+
+func TestReadEntityExceedsBodyLimit(t *testing.T) {
+	DefaultRequestBodyLimit(16)
+	defer DefaultRequestBodyLimit(0)
+
+	// a single JSON value larger than the configured limit forces the decoder to
+	// read past the limit
+	big := strings.Repeat("a", 256)
+	bodyReader := strings.NewReader(`{"Value":"` + big + `"}`)
+	httpRequest, _ := http.NewRequest("POST", "/test", bodyReader)
+	httpRequest.Header.Set("Content-Type", "application/json")
+	request := NewRequest(httpRequest)
+	sam := new(Sample)
+	err := request.ReadEntity(sam)
+	if err == nil {
+		t.Fatal("expected an error because the body exceeds the limit")
+	}
+	serr, ok := err.(ServiceError)
+	if !ok {
+		t.Fatalf("expected a ServiceError, got %T: %v", err, err)
+	}
+	if serr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected status %d, got %d", http.StatusRequestEntityTooLarge, serr.Code)
+	}
+}
+
+func TestReadEntityDefaultBodyLimitIsUnlimited(t *testing.T) {
+	// with no limit configured (the default) behavior is unchanged: a large body
+	// is read in full
+	big := strings.Repeat("a", 1<<20) // 1 MiB
+	bodyReader := strings.NewReader(`{"Value":"` + big + `"}`)
+	httpRequest, _ := http.NewRequest("POST", "/test", bodyReader)
+	httpRequest.Header.Set("Content-Type", "application/json")
+	request := NewRequest(httpRequest)
+	sam := new(Sample)
+	if err := request.ReadEntity(sam); err != nil {
+		t.Fatalf("unexpected error with default (unlimited) config: %v", err)
+	}
+	if len(sam.Value) != 1<<20 {
+		t.Fatalf("read failed, got %d bytes", len(sam.Value))
+	}
+}
+
+func TestReadEntityGzipExceedsDecompressedBodyLimit(t *testing.T) {
+	// the limit must apply to the decompressed payload so that a small compressed
+	// body cannot expand past it (zip bomb protection)
+	const limit = 128
+	DefaultRequestBodyLimit(limit)
+	defer DefaultRequestBodyLimit(0)
+
+	big := strings.Repeat("a", 8192) // compresses tiny, expands well past the limit
+	payload := `{"Value":"` + big + `"}`
+
+	b := new(bytes.Buffer)
+	w := newGzipWriter()
+	w.Reset(b)
+	io.WriteString(w, payload)
+	w.Flush()
+	w.Close()
+
+	if b.Len() >= limit {
+		t.Fatalf("precondition failed: compressed size %d should be below the limit %d to prove the limit applies to decompressed bytes", b.Len(), limit)
+	}
+
+	httpRequest, _ := http.NewRequest("POST", "/", bytes.NewReader(b.Bytes()))
+	httpRequest.Header.Set("Content-Type", "application/json")
+	httpRequest.Header.Set("Content-Encoding", "gzip")
+	request := NewRequest(httpRequest)
+
+	sam := new(Sample)
+	err := request.ReadEntity(sam)
+	if err == nil {
+		t.Fatal("expected an error because the decompressed body exceeds the limit")
+	}
+	serr, ok := err.(ServiceError)
+	if !ok {
+		t.Fatalf("expected a ServiceError, got %T: %v", err, err)
+	}
+	if serr.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected status %d, got %d", http.StatusRequestEntityTooLarge, serr.Code)
+	}
+}
+
+func TestReadEntityGzipWithinBodyLimit(t *testing.T) {
+	DefaultRequestBodyLimit(1024)
+	defer DefaultRequestBodyLimit(0)
+
+	b := new(bytes.Buffer)
+	w := newGzipWriter()
+	w.Reset(b)
+	io.WriteString(w, `{"Value":"hi"}`)
+	w.Flush()
+	w.Close()
+
+	httpRequest, _ := http.NewRequest("POST", "/", bytes.NewReader(b.Bytes()))
+	httpRequest.Header.Set("Content-Type", "application/json")
+	httpRequest.Header.Set("Content-Encoding", "gzip")
+	request := NewRequest(httpRequest)
+
+	sam := new(Sample)
+	if err := request.ReadEntity(sam); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if sam.Value != "hi" {
+		t.Fatalf("read failed, got %q", sam.Value)
+	}
+}
+
+func TestLimitedReadCloser(t *testing.T) {
+	// reading exactly the limit succeeds
+	r := newLimitedReadCloser(ioutil.NopCloser(strings.NewReader("12345")), 5)
+	data, err := ioutil.ReadAll(r)
+	if err != nil {
+		t.Fatalf("unexpected error reading exactly the limit: %v", err)
+	}
+	if string(data) != "12345" {
+		t.Fatalf("got %q want 12345", string(data))
+	}
+
+	// reading one byte past the limit returns errRequestEntityTooLarge
+	r = newLimitedReadCloser(ioutil.NopCloser(strings.NewReader("123456")), 5)
+	if _, err := ioutil.ReadAll(r); !errors.Is(err, errRequestEntityTooLarge) {
+		t.Fatalf("expected errRequestEntityTooLarge, got %v", err)
 	}
 }
