@@ -423,6 +423,13 @@ int _dns_client_server_add(const char *server_ip, const char *server_host, int p
 	server_info->drop_packet_latency_ms = flags->drop_packet_latency_ms;
 	server_info->security_status = DNS_CLIENT_SERVER_SECURITY_UNKNOW;
 
+	/* circuit breaker */
+	server_info->cb_threshold = flags->circuit_breaker_threshold;
+	server_info->cb_duration = flags->circuit_breaker_duration;
+	server_info->cb_consecutive_failures = 0;
+	server_info->cb_trip_time = 0;
+	server_info->cb_sent_last_attempt = 0;
+
 	atomic_set(&server_info->refcnt, 0);
 	atomic_set(&server_info->is_alive, default_is_alive);
 	INIT_LIST_HEAD(&server_info->check_list);

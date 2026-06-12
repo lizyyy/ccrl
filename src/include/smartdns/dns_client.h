@@ -172,6 +172,8 @@ struct client_dns_server_flags {
 	int tcp_keepalive;
 	int drop_packet_latency_ms;
 	int fallback;
+	int circuit_breaker_threshold;
+	int circuit_breaker_duration;
 
 	char proxyname[DNS_MAX_CNAME_LEN];
 	char ifname[DNS_SERVER_IFNAME_LEN];

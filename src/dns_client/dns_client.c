@@ -135,6 +135,13 @@ int _dns_client_recv(struct dns_server_info *server_info, unsigned char *inpacke
 	int latency = get_tick_count() - server_info->send_tick;
 	dns_stats_server_stats_avg_time_add(&server_info->stats, latency);
 
+	/* circuit breaker: successful response resets failure counter */
+	if (server_info->cb_threshold > 0 && server_info->cb_consecutive_failures > 0) {
+		server_info->cb_consecutive_failures = 0;
+		tlog(TLOG_DEBUG, "circuit breaker: %s:%d failure counter reset (received response)",
+			 server_info->ip, server_info->port);
+	}
+
 	/* get query reference */
 	query = _dns_client_get_request(domain, qtype, packet->head.id);
 	if (query == NULL) {
@@ -378,8 +385,14 @@ int _dns_client_send_packet(struct dns_query_struct *query, void *packet, int le
 	int packet_data_len = 0;
 	unsigned char packet_data_buffer[DNS_IN_PACKSIZE];
 	int prohibit_time = 60;
+	int is_retry = 0;
 
 	query->send_tick = get_tick_count();
+
+	/* on retry, evaluate previous attempt's results for circuit breaker */
+	if (atomic_read(&query->retry_count) < DNS_QUERY_RETRY) {
+		is_retry = 1;
+	}
 
 	/* send query to all dns servers */
 	atomic_inc(&query->dns_request_sent);
@@ -404,11 +417,66 @@ int _dns_client_send_packet(struct dns_query_struct *query, void *packet, int le
 
 			/* skip fallback server for first query */
 			if (server_info->flags.fallback && atomic_read(&query->retry_count) == DNS_QUERY_RETRY && i == 0) {
+				server_info->cb_sent_last_attempt = 0;
 				continue;
 			}
 
 			if (_dns_client_check_server_prohibit(server_info, prohibit_time)) {
+				server_info->cb_sent_last_attempt = 0;
 				continue;
+			}
+
+			/* circuit breaker: update failure count and check state */
+			if (server_info->cb_threshold > 0) {
+				time_t now = 0;
+				time(&now);
+
+				/* auto-recovery: trip duration expired → reset and re-probe */
+				if (server_info->cb_trip_time > 0 &&
+					(now - server_info->cb_trip_time) >= server_info->cb_duration) {
+					server_info->cb_trip_time = 0;
+					server_info->cb_consecutive_failures = 0;
+					tlog(TLOG_INFO, "circuit breaker for %s:%d recovered, re-probing",
+						 server_info->ip, server_info->port);
+				}
+
+				/* update failure count based on previous attempt */
+				if (is_retry && server_info->cb_sent_last_attempt) {
+					struct dns_query_replied *replied = NULL;
+					unsigned int bkt = 0;
+					int did_reply = 0;
+					hash_for_each(query->replied_map, bkt, replied, node)
+					{
+						if (replied->server == server_info) {
+							did_reply = 1;
+							break;
+						}
+					}
+					if (!did_reply) {
+						server_info->cb_consecutive_failures++;
+						tlog(TLOG_DEBUG, "circuit breaker: %s:%d consecutive failures=%d (threshold=%d)",
+							 server_info->ip, server_info->port,
+							 server_info->cb_consecutive_failures, server_info->cb_threshold);
+						if (server_info->cb_consecutive_failures >= server_info->cb_threshold &&
+							server_info->cb_trip_time == 0) {
+							server_info->cb_trip_time = now;
+							tlog(TLOG_INFO, "circuit breaker tripped for %s:%d, skipping for %ds",
+								 server_info->ip, server_info->port, server_info->cb_duration);
+						}
+					}
+				}
+
+				server_info->cb_sent_last_attempt = 0;
+
+				/* skip server if circuit breaker is open */
+				if (server_info->cb_trip_time > 0) {
+					if ((now - server_info->cb_trip_time) < server_info->cb_duration) {
+						continue;
+					}
+					/* duration expired inline, reset */
+					server_info->cb_trip_time = 0;
+					server_info->cb_consecutive_failures = 0;
+				}
 			}
 
 			total_server++;
@@ -429,6 +497,7 @@ int _dns_client_send_packet(struct dns_query_struct *query, void *packet, int le
 
 			if (_dns_client_send_one_packet(server_info, query, packet_data, packet_data_len) == 0) {
 				send_count++;
+				server_info->cb_sent_last_attempt = 1;
 			}
 		}
 		pthread_mutex_unlock(&client.server_list_lock);

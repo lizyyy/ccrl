@@ -73,6 +73,7 @@ static int _config_server(int argc, char *argv[], dns_server_type_t type, int de
 		{"subnet-all-query-types", no_argument, NULL, 264}, /* send subnent for all query types.*/
 		{"fallback", no_argument, NULL, 265}, /* fallback */
 		{"alpn", required_argument, NULL, 266}, /* alpn */
+		{"latency-circuit-breaker", required_argument, NULL, 267}, /* latency circuit breaker */
 		{NULL, no_argument, NULL, 0}
 	};
 	/* clang-format on */
@@ -98,6 +99,8 @@ static int _config_server(int argc, char *argv[], dns_server_type_t type, int de
 	server->drop_packet_latency_ms = drop_packet_latency_ms;
 	server->tcp_keepalive = tcp_keepalive;
 	server->subnet_all_query_types = 0;
+	server->circuit_breaker_threshold = 0;
+	server->circuit_breaker_duration = 0;
 
 	if (parse_uri(ip, scheme, server->server, &port, server->path) != 0) {
 		return -1;
@@ -276,6 +279,36 @@ static int _config_server(int argc, char *argv[], dns_server_type_t type, int de
 		}
 		case 266: {
 			safe_strncpy(server->alpn, optarg, DNS_MAX_ALPN_LEN);
+			break;
+		}
+		case 267: {
+			/* parse "threshold,duration[s]" e.g. "3,30s" or "3,30" */
+			int threshold = 0;
+			int duration = 0;
+			char duration_str[32] = {0};
+			char *comma = strchr(optarg, ',');
+			if (comma == NULL) {
+				tlog(TLOG_ERROR, "invalid circuit breaker format: %s, expected threshold,duration", optarg);
+				goto errout;
+			}
+			*comma = '\0';
+			threshold = atoi(optarg);
+			safe_strncpy(duration_str, comma + 1, sizeof(duration_str));
+			*comma = ',';
+			/* parse duration, strip trailing 's' */
+			{
+				int len = strlen(duration_str);
+				if (len > 0 && (duration_str[len - 1] == 's' || duration_str[len - 1] == 'S')) {
+					duration_str[len - 1] = '\0';
+				}
+				duration = atoi(duration_str);
+			}
+			if (threshold <= 0 || duration <= 0) {
+				tlog(TLOG_ERROR, "invalid circuit breaker values: threshold=%d, duration=%d", threshold, duration);
+				goto errout;
+			}
+			server->circuit_breaker_threshold = threshold;
+			server->circuit_breaker_duration = duration;
 			break;
 		}
 		default:

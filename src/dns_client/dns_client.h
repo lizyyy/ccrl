@@ -137,6 +137,13 @@ struct dns_server_info {
 	char alpn_selected[32];
 
 	dns_server_security_status security_status;
+
+	/* latency circuit breaker */
+	int cb_threshold;             /* consecutive failures before tripping, 0 = disabled */
+	int cb_duration;              /* seconds to skip server after tripping */
+	int cb_consecutive_failures;  /* current consecutive failure count */
+	time_t cb_trip_time;          /* time when breaker tripped, 0 = not tripped */
+	int cb_sent_last_attempt;     /* whether we sent to this server in the current attempt */
 };
 
 struct dns_server_pending_group {

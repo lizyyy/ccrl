@@ -420,6 +420,8 @@ struct dns_servers {
 	int tcp_keepalive;
 	int fallback;
 	int subnet_all_query_types;
+	int circuit_breaker_threshold;
+	int circuit_breaker_duration;
 	char skip_check_cert;
 	char spki[DNS_MAX_SPKI_LEN];
 	char hostname[DNS_MAX_CNAME_LEN];
