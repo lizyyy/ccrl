@@ -378,18 +378,20 @@ namespace restbed
     multimap< string, string > Uri::get_query_parameters( void ) const
     {
         multimap< string, string > parameters;
-        
+
         auto query = String::split( get_query( ), '&' );
-        
+
         for ( const auto& parameter : query )
         {
             auto index = parameter.find_first_of( '=' );
             auto name = decode_parameter( parameter.substr( 0, index ) );
-            string value = ( index not_eq string::npos ) ? decode_parameter( parameter.substr( index + 1, parameter.length( ) ) ) : "";
-            
+            string value = ( index not_eq string::npos )
+                ? decode_parameter( parameter.substr( index + 1 ) )
+                : "";
+
             parameters.insert( make_pair( name, value ) );
         }
-        
+
         return parameters;
     }
     
