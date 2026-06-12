@@ -1451,6 +1451,64 @@ static int h_authcache(int argc, unsigned char **argv){
 	return 0;
 }
 
+#ifndef D3PROXY_PLUGINSDIR
+#ifdef _WIN32
+#define D3PROXY_PLUGINSDIR ""
+#else
+#define D3PROXY_PLUGINSDIR "/usr/local/3proxy/libexec"
+#endif
+#endif
+
+#ifdef _WIN32
+#define PLUGINDIRSEP '\\'
+#define ISPLUGINPATHSEP(c) ((c) == '\\' || (c) == '/')
+#else
+#define PLUGINDIRSEP '/'
+#define ISPLUGINPATHSEP(c) ((c) == '/')
+#endif
+
+static char plugindir[600] = D3PROXY_PLUGINSDIR;
+
+/*
+ * An "explicit" path is an absolute path or any path containing a directory
+ * separator (e.g. /usr/lib/foo.ld.so, ./foo.ld.so, sub/foo.ld.so, C:\foo.dll).
+ * Such paths are loaded as given. A bare file name is instead resolved against
+ * the trusted plugin directory by pluginpath(), never against the current
+ * working directory or the dynamic linker search path.
+ */
+static int isexplicitpluginpath(const char *name){
+#ifdef _WIN32
+	if(name[0] && name[1] == ':') return 1;
+#endif
+	for(; *name; name++) if(ISPLUGINPATHSEP(*name)) return 1;
+	return 0;
+}
+
+static const char * pluginpath(const char *name, char *buf, size_t bufsize){
+	int len;
+
+	if(!plugindir[0] || isexplicitpluginpath(name)) return name;
+	len = snprintf(buf, bufsize, "%s%c%s", plugindir, PLUGINDIRSEP, name);
+	if(len < 0 || (size_t)len >= bufsize){
+		fprintf(stderr, "Plugin path too long: %s%c%s\n", plugindir, PLUGINDIRSEP, name);
+		return NULL;
+	}
+	return buf;
+}
+
+static int h_plugindir(int argc, unsigned char **argv){
+	size_t len;
+
+	len = strlen((char *)argv[1]);
+	if(len >= sizeof(plugindir)){
+		fprintf(stderr, "plugindir path too long: %s\n", argv[1]);
+		return 1;
+	}
+	memcpy(plugindir, argv[1], len + 1);
+	while(len > 1 && ISPLUGINPATHSEP(plugindir[len-1])) plugindir[--len] = 0;
+	return 0;
+}
+
 static int h_plugin(int argc, unsigned char **argv){
 #ifdef WITH_SSL
 	if(argc >= 3 && !strcmp((char *)argv[2], "ssl_plugin")){
@@ -1468,14 +1526,17 @@ static int h_plugin(int argc, unsigned char **argv){
 #ifdef _WIN32
 	HINSTANCE hi;
 	FARPROC fp;
+	char pathbuf[1024];
+	const char *plugin_file = pluginpath((char *)argv[1], pathbuf, sizeof(pathbuf));
 
+	if(!plugin_file) return 1;
 #ifdef _WINCE
-	hi = LoadLibraryW((LPCWSTR)CEToUnicode(argv[1]));
+	hi = LoadLibraryW((LPCWSTR)CEToUnicode((unsigned char *)plugin_file));
 #else
-	hi = LoadLibrary((char *)argv[1]);
+	hi = LoadLibrary(plugin_file);
 #endif
 	if(!hi) {
-		fprintf(stderr, "Failed to load %s, code %d\n", argv[1], (int)GetLastError());
+		fprintf(stderr, "Failed to load %s, code %d\n", plugin_file, (int)GetLastError());
 		return 1;
 	}
 #ifdef _WINCE
@@ -1490,7 +1551,11 @@ static int h_plugin(int argc, unsigned char **argv){
 	return (*(PLUGINFUNC)fp)(&pluginlink, argc - 2, (char **)argv + 2);
 #else	
 	void *hi, *fp;
-	hi = dlopen((char *)argv[1], RTLD_LAZY);
+	char pathbuf[1024];
+	const char *plugin_file = pluginpath((char *)argv[1], pathbuf, sizeof(pathbuf));
+
+	if(!plugin_file) return 1;
+	hi = dlopen(plugin_file, RTLD_LAZY);
 	if(!hi) {
 	    fprintf(stderr, "%s", dlerror());
 	    return 1;
@@ -1676,8 +1741,9 @@ struct commands commandhandlers[]={
 	{commandhandlers+65, "backlog", h_backlog, 2, 2},
 	{commandhandlers+66, "tlspr", h_proxy, 1, 0},
 	{commandhandlers+67, "maxseg", h_maxseg, 2, 2},
+	{commandhandlers+68, "plugindir", h_plugindir, 2, 2},
 #ifndef NORADIUS
-	{commandhandlers+68, "radius", h_radius, 3, 0},
+	{commandhandlers+69, "radius", h_radius, 3, 0},
 #endif
 	{specificcommands, 	 "", h_noop, 1, 0}
 };

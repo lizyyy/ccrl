@@ -428,6 +428,17 @@ target_include_directories(3proxy PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}/src/libs
 )
+
+# Bake the install-time plugin directory into the binary so that bare-name
+# plugins (e.g. "plugin FilePlugin.ld.so file_plugin") are resolved against the
+# trusted install directory instead of the current working directory. This can
+# be overridden at runtime with the "plugindir" config directive. On Windows
+# plugins are installed next to the executable and LoadLibrary already searches
+# the application directory, so the default is left empty there.
+if(NOT WIN32)
+    target_compile_definitions(3proxy PRIVATE
+        D3PROXY_PLUGINSDIR="${CMAKE_INSTALL_FULL_LIBDIR}/3proxy")
+endif()
 if(OpenSSL_FOUND)
     target_include_directories(3proxy PRIVATE ${OPENSSL_INCLUDE_DIR})
 endif()
