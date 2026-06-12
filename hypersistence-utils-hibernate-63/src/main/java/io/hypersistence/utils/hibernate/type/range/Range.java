@@ -446,18 +446,21 @@ public final class Range<T extends Comparable<? super T>> implements Serializabl
             ZoneId lowerZone = range.lower().getZone();
             ZoneId upperZone = range.upper().getZone();
             if (!lowerZone.equals(upperZone)) {
-                Duration lowerDst = ZoneId.systemDefault().getRules().getDaylightSavings(range.lower().toInstant());
-                Duration upperDst = ZoneId.systemDefault().getRules().getDaylightSavings(range.upper().toInstant());
-                long dstSeconds = upperDst.minus(lowerDst).getSeconds();
-                if(dstSeconds < 0 ) {
-                    dstSeconds *= -1;
-                }
-                long zoneDriftSeconds = ((ZoneOffset) lowerZone).getTotalSeconds() - ((ZoneOffset) upperZone).getTotalSeconds();
-                if (zoneDriftSeconds < 0) {
-                    zoneDriftSeconds *= -1;
-                }
+                ZoneOffset lowerOffset = ZoneOffset.from(range.lower());
+                ZoneOffset upperOffset = ZoneOffset.from(range.upper());
+                Instant lowerInstant = range.lower().toInstant();
+                Instant upperInstant = range.upper().toInstant();
 
-                if (dstSeconds != zoneDriftSeconds) {
+                boolean valid = false;
+                for (String id : ZoneId.getAvailableZoneIds()) {
+                    ZoneId zone = ZoneId.of(id);
+                    if (zone.getRules().getOffset(lowerInstant).equals(lowerOffset) &&
+                        zone.getRules().getOffset(upperInstant).equals(upperOffset)) {
+                        valid = true;
+                        break;
+                    }
+                }
+                if (!valid) {
                     throw new IllegalArgumentException("The upper and lower bounds must be in same time zone!");
                 }
             }
@@ -667,7 +670,7 @@ public final class Range<T extends Comparable<? super T>> implements Serializabl
     private Function<T, String> boundToString() {
         return t -> {
             if (clazz.equals(ZonedDateTime.class)) {
-                return ZONE_DATE_TIME.format((ZonedDateTime) t);
+                return ZONE_DATE_TIME.format(((ZonedDateTime) t).withZoneSameInstant(ZoneOffset.UTC));
             }
 
             return t.toString();
