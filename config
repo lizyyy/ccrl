@@ -130,6 +130,15 @@ if [ -f auto/module ] ; then
             eval ${ngx_module}_ORDER=\"`echo "$order_modules" | sed -e "s/ \{0,\}$ngx_addon_name//"`\"
             unset order_modules
         fi
+
+        echo
+        echo " + nginx-http-flv-module is being built as a dynamic module."
+        echo " + Add this line to nginx.conf in the main (global) context,"
+        echo " + BEFORE the \"events\" block, otherwise \"nginx -t\" will fail"
+        echo " + with: unknown directive \"flv_live\" (or \"rtmp\", \"rtmp_stat\"):"
+        echo
+        echo "       load_module modules/ngx_http_flv_live_module.so;"
+        echo
     else
         ngx_module_type=CORE
         ngx_module_name=$RTMP_CORE_MODULES

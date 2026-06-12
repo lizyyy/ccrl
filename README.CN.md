@@ -114,6 +114,26 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
 
 如果将模块编译为动态模块，那么 [NGINX](http://nginx.org) 的版本号**必须**大于或者等于 1.9.11。
 
+#### 排查：动态模块未加载
+
+如果模块被编译为动态模块，但缺少 `load_module` 配置项（或者位置不对），`nginx -t` 会报出类似下面的错误：
+
+    nginx: [emerg] unknown directive "flv_live" in /path/to/nginx.conf:42
+
+报错的指令也可能是 `rtmp`、`rtmp_stat` 或 `rtmp_control`，取决于 [NGINX](http://nginx.org) 最先解析到哪一个。这**不是** bug：该指令属于一个尚未被加载的模块，因此 [NGINX](http://nginx.org) 核心会在模块自身代码运行之前就拒绝它。正因如此，这个问题**无法**在模块内部检测——当 `.so` 未被加载时根本没有可执行的代码——只能在 `nginx.conf` 中修复。步骤如下：
+
+1. 确认 `.so` 确实已经编译并安装。执行 `make install` 之后，它会被放到 [NGINX](http://nginx.org) 的模块目录，例如 `/usr/local/nginx/modules/ngx_http_flv_live_module.so`（具体路径取决于 `--prefix` / `--modules-path`）。
+
+2. 把下面这一行加入 `nginx.conf`。它**必须**位于主（全局）上下文中，且位于 `events` 配置块**之前**，不能放在 `http`、`server` 或 `rtmp` 里面：
+
+        load_module modules/ngx_http_flv_live_module.so;
+
+    如果不是绝对路径，该路径相对于 [NGINX](http://nginx.org) 的 `prefix`。
+
+3. 单个 `.so` 同时包含了 RTMP 相关模块**和** HTTP-FLV 模块。无论你使用 RTMP、HTTP-FLV 还是两者，都只需要这一行，没有另外的模块需要加载。
+
+4. 重新执行 `nginx -t`，`unknown directive` 错误应当消失。
+
 ## 使用方法
 
 关于 [nginx-rtmp-module](https://github.com/arut/nginx-rtmp-module) 用法的详情，请参考 [README.md](https://github.com/arut/nginx-rtmp-module/blob/master/README.md)。

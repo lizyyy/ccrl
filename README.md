@@ -114,6 +114,26 @@ or
 
 If the module is compiled as a dynamic module, the [NGINX](http://nginx.org) version **MUST** be equal to or greater than 1.9.11.
 
+#### Troubleshooting: dynamic module not loaded
+
+If the module is compiled as a dynamic module but the `load_module` directive is missing (or misplaced), `nginx -t` fails with an error like:
+
+    nginx: [emerg] unknown directive "flv_live" in /path/to/nginx.conf:42
+
+The reported directive may instead be `rtmp`, `rtmp_stat` or `rtmp_control` — whichever [NGINX](http://nginx.org) parses first. This is **not** a bug: the directive belongs to a module that has not been loaded yet, so [NGINX](http://nginx.org) core rejects it before the module's own code runs. Because of this, the problem **cannot** be detected from inside the module — there is no code path to hook when the `.so` is absent — so it must be fixed in `nginx.conf`. Steps:
+
+1. Confirm the `.so` was actually built and installed. After `make install` it is placed in the [NGINX](http://nginx.org) modules directory, e.g. `/usr/local/nginx/modules/ngx_http_flv_live_module.so` (the exact path depends on `--prefix` / `--modules-path`).
+
+2. Add the following line to `nginx.conf`. It **MUST** be in the main (global) context, **before** the `events` block — not inside `http`, `server` or `rtmp`:
+
+        load_module modules/ngx_http_flv_live_module.so;
+
+    The path is relative to the [NGINX](http://nginx.org) `prefix` unless it is absolute.
+
+3. A single `.so` bundles **both** the RTMP modules and the HTTP-FLV module. This one line is required whether you use RTMP, HTTP-FLV, or both — there is no separate module to load.
+
+4. Re-run `nginx -t`. The `unknown directive` error should be gone.
+
 ## Usage
 
 For details of usages of [nginx-rtmp-module](https://github.com/arut/nginx-rtmp-module), please refer to [README.md](https://github.com/arut/nginx-rtmp-module/blob/master/README.md).
