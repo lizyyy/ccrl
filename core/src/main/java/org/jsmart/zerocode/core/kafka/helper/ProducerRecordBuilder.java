@@ -4,6 +4,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.common.header.internals.RecordHeaders;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 public class ProducerRecordBuilder {
@@ -27,7 +28,8 @@ public class ProducerRecordBuilder {
     public ProducerRecordBuilder withHeaders(Map<String, String> headers) {
         if (headers != null) {
             this.headers = new RecordHeaders();
-            headers.forEach((hKey, hValue) -> this.headers.add(hKey, hValue.getBytes()));
+            headers.forEach((hKey, hValue) ->
+                    this.headers.add(hKey, hValue != null ? hValue.getBytes(StandardCharsets.UTF_8) : null));
         }
 
         return this;
