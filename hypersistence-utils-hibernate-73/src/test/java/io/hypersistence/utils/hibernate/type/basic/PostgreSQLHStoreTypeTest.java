@@ -15,6 +15,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 /**
@@ -57,6 +59,71 @@ public class PostgreSQLHStoreTypeTest extends AbstractPostgreSQLIntegrationTest 
             assertEquals("High-Performance Java Persistence", book.getProperties().get("title"));
             assertEquals("Vlad Mihalcea", book.getProperties().get("author"));
         });
+    }
+
+    @Test
+    public void testFromStringValueWithHStoreLiteral() {
+        Map<String, String> result = PostgreSQLHStoreType.INSTANCE.fromStringValue(
+            "\"title\"=>\"High-Performance Java Persistence\", \"author\"=>\"Vlad Mihalcea\""
+        );
+        assertEquals(2, result.size());
+        assertEquals("High-Performance Java Persistence", result.get("title"));
+        assertEquals("Vlad Mihalcea", result.get("author"));
+    }
+
+    @Test
+    public void testFromStringValueWithEscapedQuotes() {
+        Map<String, String> result = PostgreSQLHStoreType.INSTANCE.fromStringValue(
+            "\"k\\\"ey\"=>\"val\\\"ue\""
+        );
+        assertEquals(1, result.size());
+        assertEquals("val\"ue", result.get("k\"ey"));
+    }
+
+    @Test
+    public void testFromStringValueWithEscapedBackslash() {
+        Map<String, String> result = PostgreSQLHStoreType.INSTANCE.fromStringValue(
+            "\"k\\\\ey\"=>\"v\\\\al\""
+        );
+        assertEquals(1, result.size());
+        assertEquals("v\\al", result.get("k\\ey"));
+    }
+
+    @Test
+    public void testFromStringValueWithNullValue() {
+        Map<String, String> result = PostgreSQLHStoreType.INSTANCE.fromStringValue(
+            "\"key1\"=>\"value1\", \"key2\"=>NULL, \"key3\"=>\"value3\""
+        );
+        assertEquals(3, result.size());
+        assertEquals("value1", result.get("key1"));
+        assertTrue(result.containsKey("key2"));
+        assertNull(result.get("key2"));
+        assertEquals("value3", result.get("key3"));
+    }
+
+    @Test
+    public void testFromStringValueWithCommaInValue() {
+        Map<String, String> result = PostgreSQLHStoreType.INSTANCE.fromStringValue(
+            "\"tags\"=>\"a, b, c\", \"note\"=>\"hello, world\""
+        );
+        assertEquals(2, result.size());
+        assertEquals("a, b, c", result.get("tags"));
+        assertEquals("hello, world", result.get("note"));
+    }
+
+    @Test
+    public void testFromStringValueWithJsonInput() {
+        Map<String, String> result = PostgreSQLHStoreType.INSTANCE.fromStringValue(
+            "{\"title\":\"High-Performance Java Persistence\"}"
+        );
+        assertEquals(1, result.size());
+        assertEquals("High-Performance Java Persistence", result.get("title"));
+    }
+
+    @Test
+    public void testFromStringValueWithEmptyHStore() {
+        Map<String, String> result = PostgreSQLHStoreType.INSTANCE.fromStringValue("");
+        assertTrue(result.isEmpty());
     }
 
     @Entity(name = "Book")
