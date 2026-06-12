@@ -322,6 +322,20 @@ describe('GitLab', () => {
     assert.deepEqual(gitlab.certificateAuthorityOption, {});
   });
 
+  test('should not create fetch agent when secure is null (production default)', async () => {
+    const options = { gitlab: { secure: null } };
+    const gitlab = await factory(GitLab, { options });
+
+    assert.deepEqual(gitlab.certificateAuthorityOption, {});
+  });
+
+  test('should not create fetch agent when secure is true', async () => {
+    const options = { gitlab: { secure: true } };
+    const gitlab = await factory(GitLab, { options });
+
+    assert.deepEqual(gitlab.certificateAuthorityOption, {});
+  });
+
   test('should create fetch agent if secure == false', async () => {
     const options = { gitlab: { secure: false } };
     const gitlab = await factory(GitLab, { options });
@@ -376,6 +390,36 @@ describe('GitLab', () => {
 
     const kOptions = Object.getOwnPropertySymbols(dispatcher).find(symbol => symbol.description === 'options');
     assert.deepEqual(dispatcher[kOptions].connect, { rejectUnauthorized: undefined, ca: 'test certificate' });
+
+    readFileSync.mock.restore();
+  });
+
+  test('should create fetch agent with CA file and secure true', async t => {
+    const readFileSync = t.mock.method(fs, 'readFileSync', () => 'test certificate');
+
+    const options = { gitlab: { certificateAuthorityFile: 'cert.crt', secure: true } };
+    const gitlab = await factory(GitLab, { options });
+    const { dispatcher } = gitlab.certificateAuthorityOption;
+
+    assert(dispatcher instanceof Agent, "Fetch dispatcher should be an instance of undici's Agent class");
+
+    const kOptions = Object.getOwnPropertySymbols(dispatcher).find(symbol => symbol.description === 'options');
+    assert.deepEqual(dispatcher[kOptions].connect, { rejectUnauthorized: undefined, ca: 'test certificate' });
+
+    readFileSync.mock.restore();
+  });
+
+  test('should create fetch agent with CA file and secure false', async t => {
+    const readFileSync = t.mock.method(fs, 'readFileSync', () => 'test certificate');
+
+    const options = { gitlab: { certificateAuthorityFile: 'cert.crt', secure: false } };
+    const gitlab = await factory(GitLab, { options });
+    const { dispatcher } = gitlab.certificateAuthorityOption;
+
+    assert(dispatcher instanceof Agent, "Fetch dispatcher should be an instance of undici's Agent class");
+
+    const kOptions = Object.getOwnPropertySymbols(dispatcher).find(symbol => symbol.description === 'options');
+    assert.deepEqual(dispatcher[kOptions].connect, { rejectUnauthorized: false, ca: 'test certificate' });
 
     readFileSync.mock.restore();
   });

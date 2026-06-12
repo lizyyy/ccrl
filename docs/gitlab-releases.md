@@ -24,7 +24,7 @@ GitLab Releases do not support pre-releases or drafts.
 | `gitlab.tokenHeader`                 | HTTP header name for the GitLab token (default: `Private-Token`)            |
 | `gitlab.certificateAuthorityFile`    | Path of the GitLab CA file for self-hosted installations                    |
 | `gitlab.certificateAuthorityFileRef` | GitLab CA file environment variable name (default: `CI_SERVER_TLS_CA_FILE`) |
-| `gitlab.secure`                      | Flag to disable server certificate verification (default: `false`)          |
+| `gitlab.secure`                      | Set to `false` to disable server certificate verification (default: `null`) |
 | `gitlab.assets`                      | Glob pattern path to assets to add to the GitLab release                    |
 | `gitlab.origin`                      | Base URL to use for the GitLab API (default: `https://${repo.host}`)        |
 | `gitlab.skipChecks`                  | Skip checks on `GITLAB_TOKEN` environment variable and milestone(s)         |
@@ -144,34 +144,69 @@ derived from the Git url (e.g. to use `http` over the default `https://${repo.ho
 ## Private CA Authority
 
 If you're running your own GitLab instance with an HTTPS certificate issued by a private certificate Authority, you can
-specify the root CA certificate with `certificateAuthorityFile` or `certificateAuthorityFileRef`, for example:
+configure the root CA certificate in several ways.
+
+### Using a CA file path
+
+Set `certificateAuthorityFile` to the path of the root CA certificate:
 
 ```json
 {
   "gitlab": {
     "release": true,
-    "tokenHeader": "PRIVATE-TOKEN",
     "certificateAuthorityFile": "./my-root-ca.crt"
   }
 }
 ```
 
-If not explicitly set, the environment variable `CI_SERVER_TLS_CA_FILE` is used by default.
+### Using an environment variable (CI)
 
-Alternatively, if you want to disable the server certificate verification against the list of supplied CAs, you can set
-the `secure` flag to false:
+In CI pipelines, it's often more practical to reference an environment variable that points to the CA file. Use
+`certificateAuthorityFileRef` to specify the name of the environment variable:
 
 ```json
 {
   "gitlab": {
     "release": true,
-    "tokenHeader": "PRIVATE-TOKEN",
+    "certificateAuthorityFileRef": "MY_CA_FILE"
+  }
+}
+```
+
+If `certificateAuthorityFileRef` is not set, the `CI_SERVER_TLS_CA_FILE` environment variable is checked by default.
+This variable is [set automatically by GitLab CI][7] when a custom CA certificate is configured on the GitLab instance,
+so in most GitLab CI pipelines no additional configuration is needed.
+
+Example for `.gitlab-ci.yml`:
+
+```yaml
+release:
+  script:
+    - npx release-it
+  variables:
+    MY_CA_FILE: /etc/ssl/certs/my-private-root-ca.crt
+```
+
+### Disabling certificate verification
+
+Alternatively, if you want to disable the server certificate verification entirely, set `secure` to `false`:
+
+```json
+{
+  "gitlab": {
+    "release": true,
     "secure": false
   }
 }
 ```
 
-The `secure` option is passed down to the `fetch` agent as the `connect.rejectUnauthorized` option.
+> [!WARNING]
+> Setting `secure` to `false` disables TLS certificate verification. This makes the connection vulnerable to
+> man-in-the-middle attacks. Only use this for trusted networks or as a temporary workaround. Providing the CA
+> certificate via `certificateAuthorityFile` is the recommended approach.
+
+The `secure` option is passed down to the `fetch` agent as the `connect.rejectUnauthorized` option. By default (`null`),
+Node.js standard TLS verification is used.
 
 ## Update the latest release
 
@@ -195,3 +230,4 @@ release-it --no-increment --no-git --gitlab.release --gitlab.assets=*.zip
 [4]: ./environment-variables.md
 [5]: ./changelog.md
 [6]: https://gitlab.com/gitlab-org/gitlab/-/merge_requests/156939
+[7]: https://docs.gitlab.com/ee/ci/variables/predefined_variables.html

@@ -44,6 +44,7 @@
       "default": "Private-Token"
     },
     "certificateAuthorityFile": {
+      "type": ["string", "null"],
       "default": null
     },
     "certificateAuthorityFileRef": {
@@ -51,7 +52,8 @@
       "default": "CI_SERVER_TLS_CA_FILE"
     },
     "secure": {
-      "default": false
+      "type": ["boolean", "null"],
+      "default": null
     },
     "assets": {
       "default": null

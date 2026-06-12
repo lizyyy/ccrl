@@ -185,10 +185,13 @@ export interface Config {
     tokenHeader?: string;
 
     /** @default null */
-    certificateAuthorityFile?: any;
+    certificateAuthorityFile?: string | null;
 
-    /** @default false */
-    secure?: boolean;
+    /** @default "CI_SERVER_TLS_CA_FILE" */
+    certificateAuthorityFileRef?: string;
+
+    /** @default null */
+    secure?: boolean | null;
 
     /** @default null */
     assets?: any;
