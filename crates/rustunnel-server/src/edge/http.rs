@@ -163,8 +163,39 @@ fn redirect_to_https(req: Request<Incoming>, domain: &str) -> Response<BoxBody> 
 
 /// Return `Some(host)` when the value contains only safe hostname characters,
 /// or `None` when it looks like an injection attempt.
+///
+/// Supports IPv4 (`example.com`, `example.com:8080`), bare IPv6 (`[::1]`),
+/// and IPv6 with port (`[::1]:8080`). Rejects injection payloads containing
+/// newlines, slashes, `@`, or other unsafe characters.
 fn sanitize_host(host: &str) -> Option<String> {
-    // Strip trailing port if present: "example.com:8080" → "example.com"
+    // IPv6 bracket notation: [addr] or [addr]:port
+    if host.starts_with('[') {
+        let close = host.find(']')?;
+        let addr = &host[1..close];
+        // IPv6 address: hex digits, colons, and optional dots (for IPv4-mapped)
+        if addr.is_empty()
+            || !addr
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+        {
+            return None;
+        }
+        let rest = &host[close + 1..];
+        if rest.is_empty() {
+            // Bare [addr]
+            return Some(host.to_string());
+        }
+        // Must be :port
+        if !rest.starts_with(':')
+            || rest.len() < 2
+            || !rest[1..].chars().all(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        return Some(host.to_string());
+    }
+
+    // IPv4 / hostname: split on last colon for optional port
     let (name, port_part) = match host.rfind(':') {
         Some(pos) => (&host[..pos], Some(&host[pos..])),
         None => (host, None),
@@ -717,6 +748,123 @@ mod tests {
             headers.contains_key("x-request-id"),
             "custom headers must survive"
         );
+    }
+
+    #[test]
+    fn sanitize_host_valid_inputs() {
+        // Standard hostnames
+        assert_eq!(sanitize_host("example.com"), Some("example.com".into()));
+        assert_eq!(
+            sanitize_host("example.com:8080"),
+            Some("example.com:8080".into())
+        );
+        assert_eq!(
+            sanitize_host("my-app.example.com"),
+            Some("my-app.example.com".into())
+        );
+        assert_eq!(
+            sanitize_host("a.b.c.example.com:443"),
+            Some("a.b.c.example.com:443".into())
+        );
+        assert_eq!(sanitize_host("localhost"), Some("localhost".into()));
+        assert_eq!(
+            sanitize_host("localhost:3000"),
+            Some("localhost:3000".into())
+        );
+
+        // IPv4
+        assert_eq!(sanitize_host("192.168.1.1"), Some("192.168.1.1".into()));
+        assert_eq!(
+            sanitize_host("192.168.1.1:8080"),
+            Some("192.168.1.1:8080".into())
+        );
+        assert_eq!(sanitize_host("127.0.0.1:443"), Some("127.0.0.1:443".into()));
+
+        // IPv6 (bracketed, per RFC 3986)
+        assert_eq!(sanitize_host("[::1]"), Some("[::1]".into()));
+        assert_eq!(sanitize_host("[::1]:8080"), Some("[::1]:8080".into()));
+        assert_eq!(sanitize_host("[2001:db8::1]"), Some("[2001:db8::1]".into()));
+        assert_eq!(
+            sanitize_host("[2001:db8::1]:443"),
+            Some("[2001:db8::1]:443".into())
+        );
+        assert_eq!(
+            sanitize_host("[fe80::1%25eth0]"),
+            None,
+            "zone IDs not allowed"
+        );
+        // IPv4-mapped IPv6
+        assert_eq!(
+            sanitize_host("[::ffff:192.168.1.1]"),
+            Some("[::ffff:192.168.1.1]".into())
+        );
+        assert_eq!(
+            sanitize_host("[::ffff:192.168.1.1]:9090"),
+            Some("[::ffff:192.168.1.1]:9090".into())
+        );
+    }
+
+    #[test]
+    fn sanitize_host_rejects_injection() {
+        // CRLF injection
+        assert_eq!(sanitize_host("evil.com\r\nX-Injected: yes"), None);
+        assert_eq!(sanitize_host("evil.com\r\n\r\nGET / HTTP/1.1"), None);
+
+        // Path / scheme injection
+        assert_eq!(sanitize_host("evil.com/path"), None);
+        assert_eq!(sanitize_host("evil.com@real.com"), None);
+        assert_eq!(sanitize_host("http://evil.com"), None);
+
+        // Empty or malformed
+        assert_eq!(sanitize_host(""), None);
+        assert_eq!(sanitize_host(":"), None);
+        assert_eq!(sanitize_host(":8080"), None);
+        assert_eq!(sanitize_host("example.com:"), None);
+        assert_eq!(sanitize_host("example.com:abc"), None);
+
+        // IPv6 injection attempts
+        assert_eq!(sanitize_host("[::1]\r\nX-Injected: yes"), None);
+        assert_eq!(sanitize_host("[::1]:abc"), None);
+        assert_eq!(sanitize_host("[]"), None);
+        assert_eq!(sanitize_host("[]:8080"), None);
+        assert_eq!(sanitize_host("[::1]:"), None);
+        assert_eq!(
+            sanitize_host("[evil.com]"),
+            None,
+            "bracketed non-IPv6 rejected"
+        );
+
+        // Space and control characters
+        assert_eq!(sanitize_host("evil .com"), None);
+        assert_eq!(sanitize_host("evil\t.com"), None);
+        assert_eq!(sanitize_host("evil\x00.com"), None);
+
+        // Unicode / non-ASCII
+        assert_eq!(sanitize_host("évil.com"), None);
+        assert_eq!(sanitize_host("evil.com\u{202e}"), None);
+    }
+
+    #[test]
+    fn redirect_location_preserves_path_and_query() {
+        // Simulate what redirect_to_https does: sanitize host, append path+query
+        let host = sanitize_host("myapp.example.com").unwrap();
+        let path_and_query = "/foo/bar?q=1&r=2";
+        let location = format!("https://{host}{path_and_query}");
+        assert_eq!(location, "https://myapp.example.com/foo/bar?q=1&r=2");
+    }
+
+    #[test]
+    fn redirect_location_ipv6_with_port() {
+        let host = sanitize_host("[::1]:8080").unwrap();
+        let location = format!("https://{host}/path");
+        assert_eq!(location, "https://[::1]:8080/path");
+    }
+
+    #[test]
+    fn redirect_location_ipv6_no_port() {
+        let host = sanitize_host("[2001:db8::1]").unwrap();
+        let location = format!("https://{host}/");
+        assert_eq!(location, "https://[2001:db8::1]/");
     }
 
     #[test]
