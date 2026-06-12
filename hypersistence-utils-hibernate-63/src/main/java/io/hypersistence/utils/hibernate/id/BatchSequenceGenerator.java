@@ -188,7 +188,7 @@ public class BatchSequenceGenerator implements BulkInsertionCapableIdentifierGen
                     CustomIdGeneratorCreationContext context) {
       JdbcEnvironment jdbcEnvironment = context.getServiceRegistry().getService(JdbcEnvironment.class);
       this.sequenceName = determineSequenceName(annotation, jdbcEnvironment);
-      this.fetchSize = annotation.fetchSize();
+      this.fetchSize = validateFetchSize(annotation.fetchSize());
       
       Class<?> type = getType(annotatedMember);
       this.identifierExtractor = IdentifierExtractor.getIdentifierExtractor(type);
@@ -334,12 +334,17 @@ public class BatchSequenceGenerator implements BulkInsertionCapableIdentifierGen
                         );
     }
 
-    private static int determineFetchSize(Properties params) {
-        int fetchSize = ConfigurationHelper.getInt(FETCH_SIZE_PARAM, params, DEFAULT_FETCH_SIZE);
+    private static int validateFetchSize(int fetchSize) {
         if (fetchSize <= 0) {
             throw new MappingException("fetch size must be positive");
         }
         return fetchSize;
+    }
+
+    private static int determineFetchSize(Properties params) {
+        return validateFetchSize(
+            ConfigurationHelper.getInt(FETCH_SIZE_PARAM, params, DEFAULT_FETCH_SIZE)
+        );
     }
 
     @Override
