@@ -1,0 +1,21 @@
+{
+    "name": "create_emp",
+    "url": "/api/test/v1/employees",
+    "operation": "POST",
+    "request": {
+        "body": {
+            "matrix": [
+                [
+                    "${JSON.FILE:unit_test_files/filebody_unit_test/common/common_content.json}",
+                    "plain-text"
+                ],
+                [
+                    "${JSON.FILE:unit_test_files/filebody_unit_test/common/common_content.json}"
+                ]
+            ]
+        }
+    },
+    "assertions": {
+        "status": 200
+    }
+}

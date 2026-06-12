@@ -101,6 +101,47 @@ public class ZeroCodeExternalFileProcessorImplTest {
     }
 
     @Test
+    public void test_objectArrayWithFileRef() throws IOException {
+        String jsonAsString = readJsonAsString("unit_test_files/filebody_unit_test/json_step_test_object_array.json");
+        Map<String, Object> map = objectMapper.readValue(jsonAsString, new TypeReference<Map<String, Object>>() {});
+
+        externalFileProcessor.digReplaceContent(map);
+        String resultJson = objectMapper.writeValueAsString(map);
+
+        assertThat(read(resultJson, "$.request.body.employees[0].name"), is("John"));
+        assertThat(read(resultJson, "$.request.body.employees[0].details.id"), is("Emp-No-${RANDOM.NUMBER}"));
+        assertThat(read(resultJson, "$.request.body.employees[0].details.age"), is(16));
+        assertThat(read(resultJson, "$.request.body.employees[1].name"), is("Jane"));
+        assertThat(read(resultJson, "$.request.body.employees[1].details.secret"), is("passwwrd"));
+    }
+
+    @Test
+    public void test_nestedArrayWithFileRef() throws IOException {
+        String jsonAsString = readJsonAsString("unit_test_files/filebody_unit_test/json_step_test_nested_array.json");
+        Map<String, Object> map = objectMapper.readValue(jsonAsString, new TypeReference<Map<String, Object>>() {});
+
+        externalFileProcessor.digReplaceContent(map);
+        String resultJson = objectMapper.writeValueAsString(map);
+
+        assertThat(read(resultJson, "$.request.body.matrix[0][0].id"), is("Emp-No-${RANDOM.NUMBER}"));
+        assertThat(read(resultJson, "$.request.body.matrix[0][1]"), is("plain-text"));
+        assertThat(read(resultJson, "$.request.body.matrix[1][0].age"), is(16));
+    }
+
+    @Test
+    public void test_arrayElementFileRef() throws IOException {
+        String jsonAsString = readJsonAsString("unit_test_files/filebody_unit_test/json_step_test_array_element_ref.json");
+        Map<String, Object> map = objectMapper.readValue(jsonAsString, new TypeReference<Map<String, Object>>() {});
+
+        externalFileProcessor.digReplaceContent(map);
+        String resultJson = objectMapper.writeValueAsString(map);
+
+        assertThat(read(resultJson, "$.request.body.tags[0].id"), is("Emp-No-${RANDOM.NUMBER}"));
+        assertThat(read(resultJson, "$.request.body.tags[1]"), is("static-value"));
+        assertThat(read(resultJson, "$.request.body.tags[2].age"), is(16));
+    }
+
+    @Test
     public void test_textNodeExtFile() throws IOException {
         String jsonAsString = readJsonAsString("unit_test_files/filebody_unit_test/json_step_text_node_ext_json_file_test.json");
         Step step = objectMapper.readValue(jsonAsString, Step.class);

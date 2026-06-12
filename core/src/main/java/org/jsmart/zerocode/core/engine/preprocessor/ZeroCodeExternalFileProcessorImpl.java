@@ -136,6 +136,9 @@ public class ZeroCodeExternalFileProcessorImpl implements ZeroCodeExternalFilePr
             if (value instanceof Map) {
                 digReplaceContent((Map<String, Object>) value);
 
+            } else if (value instanceof List) {
+                digReplaceContentInList((List<Object>) value);
+
             } else {
                 LOGGER.debug("Leaf node found = {}, checking for any external json file...", value);
                 if (value != null && (value.toString().contains(JSON_PAYLOAD_FILE) || value.toString().contains(YAML_PAYLOAD_FILE))) {
@@ -146,7 +149,6 @@ public class ZeroCodeExternalFileProcessorImpl implements ZeroCodeExternalFilePr
                         try {
                             JsonNode jsonNode = token.startsWith(YAML_PAYLOAD_FILE) ? yamlMapper.readTree(readYamlAsString(token.substring(YAML_PAYLOAD_FILE.length()))) : objectMapper.readTree(readJsonAsString(token.substring(JSON_PAYLOAD_FILE.length())));
                             if (jsonNode.isObject()) {
-                                //also replace content of just read json/yaml file (recursively)
                                 final Map<String, Object> jsonFileContent = objectMapper.convertValue(jsonNode, Map.class);
                                 digReplaceContent(jsonFileContent);
                                 jsonNode = objectMapper.convertValue(jsonFileContent, JsonNode.class);
@@ -157,26 +159,43 @@ public class ZeroCodeExternalFileProcessorImpl implements ZeroCodeExternalFilePr
                             throw new RuntimeException(exx);
                         }
                     }
-                    // ----------------------------------------------------
-                    // Extension- for XML file type in case a ticket raised
-                    // ----------------------------------------------------
-                    /*
-                    else if (token != null && token.startsWith(XML_FILE)) {
-
-                    }
-                    */
-
-                    // ---------------------------------------------------
-                    // Extension- for Other types in case a ticket raised
-                    // ---------------------------------------------------
-                    /*
-                    else if (token != null && token.startsWith(OTHER_FILE)) {
-
-                    }
-                    */
-
                 }
             }
         });
+    }
+
+    void digReplaceContentInList(List<Object> list) {
+
+        for (int i = 0; i < list.size(); i++) {
+            Object item = list.get(i);
+
+            if (item instanceof Map) {
+                digReplaceContent((Map<String, Object>) item);
+
+            } else if (item instanceof List) {
+                digReplaceContentInList((List<Object>) item);
+
+            } else if (item != null && (item.toString().contains(JSON_PAYLOAD_FILE) || item.toString().contains(YAML_PAYLOAD_FILE))) {
+                String token = getJsonFilePhToken(item.toString());
+                if (token != null && (token.startsWith(JSON_PAYLOAD_FILE) || token.startsWith(YAML_PAYLOAD_FILE))) {
+                    try {
+                        JsonNode jsonNode = token.startsWith(YAML_PAYLOAD_FILE) ? yamlMapper.readTree(readYamlAsString(token.substring(YAML_PAYLOAD_FILE.length()))) : objectMapper.readTree(readJsonAsString(token.substring(JSON_PAYLOAD_FILE.length())));
+                        if (jsonNode.isObject()) {
+                            final Map<String, Object> jsonFileContent = objectMapper.convertValue(jsonNode, Map.class);
+                            digReplaceContent(jsonFileContent);
+                            jsonNode = objectMapper.convertValue(jsonFileContent, JsonNode.class);
+                        } else if (jsonNode.isArray()) {
+                            final List<Object> arrayContent = objectMapper.convertValue(jsonNode, List.class);
+                            digReplaceContentInList(arrayContent);
+                            jsonNode = objectMapper.convertValue(arrayContent, JsonNode.class);
+                        }
+                        list.set(i, jsonNode);
+                    } catch (Exception exx) {
+                        LOGGER.error("External file reference exception - {}", exx.getMessage());
+                        throw new RuntimeException(exx);
+                    }
+                }
+            }
+        }
     }
 }

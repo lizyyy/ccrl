@@ -1,0 +1,23 @@
+{
+    "name": "create_emp",
+    "url": "/api/test/v1/employees",
+    "operation": "POST",
+    "request": {
+        "body": {
+            "company": "Acme",
+            "employees": [
+                {
+                    "name": "John",
+                    "details": "${JSON.FILE:unit_test_files/filebody_unit_test/common/common_content.json}"
+                },
+                {
+                    "name": "Jane",
+                    "details": "${JSON.FILE:unit_test_files/filebody_unit_test/common/common_content.json}"
+                }
+            ]
+        }
+    },
+    "assertions": {
+        "status": 201
+    }
+}
