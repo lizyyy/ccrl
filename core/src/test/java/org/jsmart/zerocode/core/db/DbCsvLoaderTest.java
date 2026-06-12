@@ -113,4 +113,19 @@ public class DbCsvLoaderTest extends DbTestBase{
 		assertThat(e.getMessage(), equalTo("Error inserting data at CSV row 1"));
 	}
 
+	@Test
+	public void whenHeadersContainSpacesAndReservedWords_thenInsertSucceeds() throws SQLException {
+		execute("DROP TABLE IF EXISTS CSVTABLE2; "
+				+ "CREATE TABLE CSVTABLE2 (\"ID COL\" INTEGER, \"SELECT\" VARCHAR(20), \"ORDER\" BOOLEAN)", null);
+
+		int count = loadCsv("CSVTABLE2",
+				new String[] { "ID COL,SELECT,ORDER", "101,hello,true", "102,world,false" }, true, "");
+
+		List<Map<String, Object>> rows = execute(
+				"SELECT \"ID COL\", \"SELECT\", \"ORDER\" FROM CSVTABLE2 ORDER BY \"ID COL\"", null);
+		assertThat(rows.size(), equalTo(count));
+		assertThat(rows.toString(), equalTo(convertDbCase(
+				"[{ID COL=101, SELECT=hello, ORDER=true}, {ID COL=102, SELECT=world, ORDER=false}]")));
+	}
+
 }

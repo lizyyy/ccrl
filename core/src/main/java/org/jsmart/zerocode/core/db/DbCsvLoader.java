@@ -1,6 +1,7 @@
 package org.jsmart.zerocode.core.db;
 
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -113,12 +114,31 @@ class DbCsvLoader {
 		return line;
 	}
 
-	private String buildSql(String table, String[] headers, int columnCount) {
+	private String buildSql(String table, String[] headers, int columnCount) throws SQLException {
 		String placeholders = IntStream.range(0, columnCount)
 				.mapToObj(i -> "?").collect(Collectors.joining(","));
-		return "INSERT INTO " + table 
-				+ (headers.length > 0 ? " (" + String.join(",", headers) + ")" : "") 
+		DatabaseMetaData meta = conn.getMetaData();
+		String q = meta.getIdentifierQuoteString();
+		String quotedHeaders = headers.length > 0
+				? " (" + Arrays.stream(headers).map(h -> quoteIdentifier(h, q)).collect(Collectors.joining(",")) + ")"
+				: "";
+		return "INSERT INTO " + quoteIdentifier(table, q)
+				+ quotedHeaders
 				+ " VALUES (" + placeholders + ");";
+	}
+
+	/**
+	 * Quotes a SQL identifier (table or column name) with the database-specific
+	 * quote string, so that names containing spaces, reserved words, or other
+	 * special characters are handled correctly.
+	 * If the driver does not support identifier quoting (quote string is blank),
+	 * the identifier is returned as-is.
+	 */
+	private static String quoteIdentifier(String identifier, String quoteStr) {
+		if (quoteStr == null || quoteStr.trim().isEmpty()) {
+			return identifier;
+		}
+		return quoteStr + identifier + quoteStr;
 	}
 	
 	private void insertRow(QueryRunner runner, int rowId, String sql, Object[] params) {
