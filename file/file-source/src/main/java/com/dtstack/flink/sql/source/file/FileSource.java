@@ -64,8 +64,6 @@ public class FileSource extends AbstractRichFunction implements IStreamSourceGen
 
     private static final Long METRIC_WAIT_TIME = 20L;
 
-    private static final String SP = File.separator;
-
     private DeserializationSchema<Row> deserializationSchema;
 
     /**
@@ -124,13 +122,28 @@ public class FileSource extends AbstractRichFunction implements IStreamSourceGen
 
     public void initSource(FileSourceTableInfo tableInfo) {
         deserializationSchema = tableInfo.getDeserializationSchema();
-        fileUri = URI.create(tableInfo.getFilePath() + SP + tableInfo.getFileName());
+        fileUri = buildFileUri(tableInfo.getFilePath(), tableInfo.getFileName());
 
         charset = tableInfo.getCharsetName();
         LOG.info("File charset: " + charset);
 
         fromLine = tableInfo.getFromLine();
         LOG.info("Read from line: " + fromLine);
+    }
+
+    /**
+     * Build a URI from a file path and file name, normalizing separators
+     * and stripping redundant slashes. URIs always use forward slashes
+     * regardless of the OS file separator.
+     *
+     * @param filePath the directory path (may include a URI scheme like file:// or hdfs://)
+     * @param fileName the file name
+     * @return a valid URI
+     */
+    static URI buildFileUri(String filePath, String fileName) {
+        String path = filePath.replaceAll("[/\\\\]+$", "");
+        String name = fileName.replaceAll("^[/\\\\]+", "");
+        return URI.create(path + "/" + name);
     }
 
     /**
@@ -144,6 +157,7 @@ public class FileSource extends AbstractRichFunction implements IStreamSourceGen
             String scheme = fileUri.getScheme() == null ? FileSourceConstant.FILE_LOCAL : fileUri.getScheme();
             switch (scheme.toLowerCase(Locale.ROOT)) {
                 case FileSourceConstant.FILE_LOCAL:
+                case FileSourceConstant.FILE_FILE:
                     return fromLocalFile(fileUri);
                 case FileSourceConstant.FILE_HDFS:
                     return fromHdfsFile(fileUri);
@@ -171,7 +185,7 @@ public class FileSource extends AbstractRichFunction implements IStreamSourceGen
         String hadoopConfDir = System.getenv("HADOOP_CONF_DIR");
         String confHome = hadoopConfDir == null ? "." : hadoopConfDir;
 
-        conf.addResource(new Path(confHome + SP + "hdfs-site.xml"));
+        conf.addResource(new Path(confHome + "/hdfs-site.xml"));
 
         FileSystem fs = FileSystem.get(fileUri, conf);
         return fs.open(new Path(fileUri.getPath()));

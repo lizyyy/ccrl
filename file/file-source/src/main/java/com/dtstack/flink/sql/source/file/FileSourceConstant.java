@@ -60,6 +60,8 @@ public class FileSourceConstant {
 
     public static final String FILE_LOCAL = "local";
 
+    public static final String FILE_FILE = "file";
+
     public static final String FILE_HDFS = "hdfs";
 
 }
