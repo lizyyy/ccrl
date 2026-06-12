@@ -199,7 +199,7 @@ display_major_version() {
 }
 
 display_masked_url() {
-  echo "$1" | sed -r 's/(https?:\/\/[^:]+):([^@]+)@/\1:****@/'
+  echo "$1" | sed -r 's#^([a-zA-Z][a-zA-Z0-9+.-]*://)([^@]+)@#\1****@#'
 }
 
 #
@@ -1476,7 +1476,7 @@ function show_permission_suggestions() {
 
 function show_diagnostics() {
   echo "This information is to help you diagnose issues, and useful when reporting an issue."
-  echo "Note: some output may contain passwords. Redact before sharing."
+  echo "Note: credentials in proxy URLs and mirror URLs are masked."
 
   printf "\n\nCOMMAND LOCATIONS AND VERSIONS\n"
 
@@ -1532,16 +1532,16 @@ function show_diagnostics() {
   printf "\nProxy\n"
   # disable "var is referenced but not assigned": https://github.com/koalaman/shellcheck/wiki/SC2154
   # shellcheck disable=SC2154
-  [[ -n "${http_proxy}" ]] && echo "http_proxy: ${http_proxy}"
+  [[ -n "${http_proxy}" ]] && echo "http_proxy: $(display_masked_url "${http_proxy}")"
   # shellcheck disable=SC2154
-  [[ -n "${https_proxy}" ]] && echo "https_proxy: ${https_proxy}"
+  [[ -n "${https_proxy}" ]] && echo "https_proxy: $(display_masked_url "${https_proxy}")"
   if command -v curl &> /dev/null; then
     # curl supports lower case and upper case!
     # shellcheck disable=SC2154
-    [[ -n "${all_proxy}" ]] && echo "all_proxy: ${all_proxy}"
-    [[ -n "${ALL_PROXY}" ]] && echo "ALL_PROXY: ${ALL_PROXY}"
-    [[ -n "${HTTP_PROXY}" ]] && echo "HTTP_PROXY: ${HTTP_PROXY}"
-    [[ -n "${HTTPS_PROXY}" ]] && echo "HTTPS_PROXY: ${HTTPS_PROXY}"
+    [[ -n "${all_proxy}" ]] && echo "all_proxy: $(display_masked_url "${all_proxy}")"
+    [[ -n "${ALL_PROXY}" ]] && echo "ALL_PROXY: $(display_masked_url "${ALL_PROXY}")"
+    [[ -n "${HTTP_PROXY}" ]] && echo "HTTP_PROXY: $(display_masked_url "${HTTP_PROXY}")"
+    [[ -n "${HTTPS_PROXY}" ]] && echo "HTTPS_PROXY: $(display_masked_url "${HTTPS_PROXY}")"
     if [[ -e "${CURL_HOME}/.curlrc" ]]; then
        echo "have \$CURL_HOME/.curlrc"
     elif [[ -e "${HOME}/.curlrc" ]]; then
