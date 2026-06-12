@@ -89,7 +89,7 @@ mod util;
 
 use misc::{check_misc, MiscDetails};
 use mx::check_mx;
-use rustls::crypto::ring;
+use rustls::crypto::{ring, CryptoProvider};
 use smtp::{check_smtp, SmtpDetails, SmtpError};
 pub use smtp::{is_gmail, is_hotmail, is_hotmail_b2b, is_hotmail_b2c, is_yahoo};
 use std::sync::Once;
@@ -106,10 +106,47 @@ static INIT: Once = Once::new();
 
 /// check-if-email-exists uses rustls for its TLS connections. This function
 /// initializes the default crypto provider for rustls.
+///
+/// It is safe to call this repeatedly, and safe to call even when another part
+/// of the process (for example a host service embedding this library) has
+/// already installed a rustls crypto provider. In that case installation is
+/// skipped rather than panicking.
 pub fn initialize_crypto_provider() {
-	INIT.call_once(|| {
-		ring::default_provider().install_default().unwrap();
-	});
+	INIT.call_once(install_crypto_provider);
+}
+
+/// Install the rustls `ring` crypto provider as the process-wide default, unless
+/// one is already installed.
+///
+/// This never panics: if a provider is already present (installed by the
+/// surrounding process, or by us on a previous call) it logs and returns. It is
+/// kept separate from [`initialize_crypto_provider`] so the install logic can be
+/// exercised in tests without the [`Once`] guard masking repeated invocations.
+fn install_crypto_provider() {
+	if CryptoProvider::get_default().is_some() {
+		tracing::debug!(
+			target: LOG_TARGET,
+			"A rustls crypto provider is already installed, skipping installation"
+		);
+		return;
+	}
+
+	match ring::default_provider().install_default() {
+		Ok(()) => {
+			tracing::debug!(
+				target: LOG_TARGET,
+				"Installed the rustls ring crypto provider as the process default"
+			);
+		}
+		// A provider was installed by another thread between the check above and
+		// this call. A provider is present, which is all we need.
+		Err(_) => {
+			tracing::debug!(
+				target: LOG_TARGET,
+				"A rustls crypto provider was installed concurrently, skipping installation"
+			);
+		}
+	}
 }
 
 /// Given an email's misc and smtp details, calculate an estimate of our
@@ -278,4 +315,40 @@ pub async fn check_email(input: &CheckEmailInput) -> CheckEmailOutput {
 	log_unknown_errors(&output, &input.backend_name);
 
 	output
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{initialize_crypto_provider, install_crypto_provider};
+	use rustls::crypto::{ring, CryptoProvider};
+
+	#[test]
+	fn initialize_crypto_provider_can_be_called_repeatedly() {
+		// Calling the public entry point multiple times must never panic, even
+		// though the process-wide crypto provider can only be installed once.
+		initialize_crypto_provider();
+		initialize_crypto_provider();
+		initialize_crypto_provider();
+
+		// Once initialized, a provider must be present.
+		assert!(CryptoProvider::get_default().is_some());
+	}
+
+	#[test]
+	fn install_crypto_provider_is_safe_when_already_installed() {
+		// Simulate a host process (or a previous call) that already installed a
+		// provider. The result is intentionally ignored: another test in this
+		// binary may have installed one first, in which case this returns `Err`.
+		// Either way, a provider is guaranteed to be present afterwards.
+		let _ = ring::default_provider().install_default();
+		assert!(CryptoProvider::get_default().is_some());
+
+		// With a provider guaranteed installed, the install logic must take its
+		// early-return path instead of panicking. Calling it directly bypasses
+		// the `Once` guard so this branch runs regardless of test ordering.
+		install_crypto_provider();
+		install_crypto_provider();
+
+		assert!(CryptoProvider::get_default().is_some());
+	}
 }
