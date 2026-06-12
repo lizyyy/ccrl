@@ -1,5 +1,7 @@
 package io.hypersistence.utils.jdbc.validator;
 
+import net.ttddyy.dsproxy.QueryCount;
+
 /**
  * SQLStatementCountMismatchException - Thrown whenever there is a mismatch between
  * the expected statements count and the ones being executed.
@@ -15,10 +17,22 @@ public class SQLStatementCountMismatchException extends AssertionError {
     public SQLStatementCountMismatchException(
             StatementType statementType,
             long expected,
-            long recorded) {
-        super(statementType.toString(expected, recorded));
+            long recorded,
+            QueryCount queryCount) {
+        super(statementType.toString(expected, recorded) + "\n" + formatCounts(queryCount));
         this.expected = expected;
         this.recorded = recorded;
+    }
+
+    private static String formatCounts(QueryCount queryCount) {
+        return String.format(
+            "Recorded SQL statement counts: select=%d, insert=%d, update=%d, delete=%d, total=%d",
+            queryCount.getSelect(),
+            queryCount.getInsert(),
+            queryCount.getUpdate(),
+            queryCount.getDelete(),
+            queryCount.getTotal()
+        );
     }
 
     public long getExpected() {

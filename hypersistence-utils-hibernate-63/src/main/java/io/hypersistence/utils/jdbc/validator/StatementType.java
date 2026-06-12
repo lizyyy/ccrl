@@ -12,36 +12,31 @@ import net.ttddyy.dsproxy.QueryCountHolder;
 enum StatementType {
     SELECT {
         @Override
-        protected long recordedCount() {
-            QueryCount queryCount = QueryCountHolder.getGrandTotal();
+        protected long countFrom(QueryCount queryCount) {
             return queryCount.getSelect();
         }
     },
     INSERT {
         @Override
-        protected long recordedCount() {
-            QueryCount queryCount = QueryCountHolder.getGrandTotal();
+        protected long countFrom(QueryCount queryCount) {
             return queryCount.getInsert();
         }
     },
     UPDATE {
         @Override
-        protected long recordedCount() {
-            QueryCount queryCount = QueryCountHolder.getGrandTotal();
+        protected long countFrom(QueryCount queryCount) {
             return queryCount.getUpdate();
         }
     },
     DELETE {
         @Override
-        protected long recordedCount() {
-            QueryCount queryCount = QueryCountHolder.getGrandTotal();
+        protected long countFrom(QueryCount queryCount) {
             return queryCount.getDelete();
         }
     },
     TOTAL {
         @Override
-        protected long recordedCount() {
-            QueryCount queryCount = QueryCountHolder.getGrandTotal();
+        protected long countFrom(QueryCount queryCount) {
             return queryCount.getTotal();
         }
 
@@ -55,7 +50,7 @@ enum StatementType {
         }
     };
 
-    protected abstract long recordedCount();
+    protected abstract long countFrom(QueryCount queryCount);
 
     protected String toString(long expectedCount, long recordedCount) {
         return String.format(
@@ -73,12 +68,14 @@ enum StatementType {
      * @param expectedCount expected SQL statements
      */
     void validate(long expectedCount) {
-        long recordedCount = recordedCount();
+        QueryCount queryCount = QueryCountHolder.getGrandTotal();
+        long recordedCount = countFrom(queryCount);
         if (expectedCount != recordedCount) {
             throw new SQLStatementCountMismatchException(
                 this,
                 expectedCount,
-                recordedCount
+                recordedCount,
+                queryCount
             );
         }
     }
