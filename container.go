@@ -30,6 +30,7 @@ type Container struct {
 	serviceErrorHandleFunc ServiceErrorHandleFunction
 	router                 RouteSelector // default is a CurlyRouter (RouterJSR311 is a slower alternative)
 	contentEncodingEnabled bool          // default is false
+	autoHeadRoute          bool          // default is false; if true, HEAD requests fall back to GET route (body suppressed)
 }
 
 // NewContainer creates a new Container using a new ServeMux and default router (CurlyRouter)
@@ -82,6 +83,16 @@ func (c *Container) Router(aRouter RouteSelector) {
 // EnableContentEncoding (default=false) allows for GZIP or DEFLATE encoding of responses.
 func (c *Container) EnableContentEncoding(enabled bool) {
 	c.contentEncodingEnabled = enabled
+}
+
+// AutoHeadRoute (default=false) allows HEAD requests to fall back to a matching GET route
+// when no explicit HEAD route is registered. The GET route's handler is executed and its
+// status code and response headers are returned, but the response body is discarded,
+// conforming to HTTP HEAD semantics.
+// Explicit HEAD routes always take priority over this fallback.
+// All filters (container, WebService, and route level) are still applied.
+func (c *Container) AutoHeadRoute(enabled bool) {
+	c.autoHeadRoute = enabled
 }
 
 // Add a WebService to the Container. It will detect duplicate root paths and exit in that case.
@@ -237,6 +248,14 @@ func (c *Container) dispatch(httpWriter http.ResponseWriter, httpRequest *http.R
 			c.webServices,
 			httpRequest)
 	}()
+
+	// If no route found and this is a HEAD request with autoHeadRoute enabled,
+	// try to match a GET route instead. An explicit HEAD route always wins.
+	isHeadViaGetFallback := false
+	if err != nil && httpRequest.Method == "HEAD" && c.autoHeadRoute {
+		webService, route, err, isHeadViaGetFallback = c.selectGetRouteForHead(httpRequest, webService, route)
+	}
+
 	if err != nil {
 		// a non-200 response (may be compressed) has already been written
 		// run container filters anyway ; they should not touch the response...
@@ -279,6 +298,13 @@ func (c *Container) dispatch(httpWriter http.ResponseWriter, httpRequest *http.R
 		pathProcessor = defaultPathProcessor{}
 	}
 	pathParams := pathProcessor.ExtractParameters(route, webService, httpRequest.URL.Path)
+
+	// For HEAD-via-GET fallback, wrap the writer to suppress the response body
+	// while preserving status code and headers (RFC 7231 §4.3.2).
+	if isHeadViaGetFallback {
+		writer = &headResponseWriter{ResponseWriter: writer}
+	}
+
 	wrappedRequest, wrappedResponse := route.wrapRequestResponse(writer, httpRequest, pathParams)
 	// pass through filters (if any)
 	if size := len(c.containerFilters) + len(webService.filters) + len(route.Filters); size > 0 {
@@ -298,6 +324,22 @@ func (c *Container) dispatch(httpWriter http.ResponseWriter, httpRequest *http.R
 		// no filters, handle request by route
 		route.Function(wrappedRequest, wrappedResponse)
 	}
+}
+
+// selectGetRouteForHead retries route selection using the GET method for a HEAD request.
+// It returns the matched service/route or the original error if no GET route is found.
+func (c *Container) selectGetRouteForHead(httpRequest *http.Request, webService *WebService, route *Route) (*WebService, *Route, error, bool) {
+	c.webServicesLock.RLock()
+	defer c.webServicesLock.RUnlock()
+	savedMethod := httpRequest.Method
+	httpRequest.Method = "GET"
+	var getRoute *Route
+	webService, getRoute, err := c.router.SelectRoute(c.webServices, httpRequest)
+	httpRequest.Method = savedMethod
+	if err == nil {
+		return webService, getRoute, nil, true
+	}
+	return webService, route, err, false
 }
 
 // fixedPrefixPath returns the fixed part of the partspec ; it may include template vars {}

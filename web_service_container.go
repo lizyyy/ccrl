@@ -37,3 +37,9 @@ func Filter(filter FilterFunction) {
 func RegisteredWebServices() []*WebService {
 	return DefaultContainer.RegisteredWebServices()
 }
+
+// AutoHeadRoute allows HEAD requests to fall back to a matching GET route
+// when no explicit HEAD route is registered on the DefaultContainer.
+func AutoHeadRoute(enabled bool) {
+	DefaultContainer.AutoHeadRoute(enabled)
+}
