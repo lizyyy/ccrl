@@ -5327,6 +5327,17 @@ int callback_send_request_with_limit(const struct _u_request * request, struct _
   return U_CALLBACK_CONTINUE;
 }
 
+int callback_send_request_small_body(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  char body[1024];
+  UNUSED(request);
+  UNUSED(user_data);
+
+  memset(body, 'S', 1024);
+  ulfius_set_binary_body_response(response, 200, body, 1024);
+
+  return U_CALLBACK_CONTINUE;
+}
+
 int callback_function_multiple_with_unauthorized(const struct _u_request * request, struct _u_response * response, void * user_data) {
   UNUSED(request);
   UNUSED(response);
@@ -6963,8 +6974,10 @@ START_TEST(test_ulfius_send_http_request_with_limit)
 
   ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
   ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "/limit", "*", 0, &callback_send_request_with_limit, &request), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "/small", "*", 0, &callback_send_request_small_body, &request), U_OK);
   ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
 
+  /* Case 1: body (65535) exceeds limit (16384) → truncated */
   ck_assert_int_eq(ulfius_init_request(&request), U_OK);
   ck_assert_int_eq(ulfius_init_response(&response), U_OK);
   ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_URL, "http://localhost:8080/limit/",
@@ -6973,9 +6986,11 @@ START_TEST(test_ulfius_send_http_request_with_limit)
   ck_assert_int_eq(208, response.status);
   ck_assert_int_eq(5, u_map_count(response.map_header));
   ck_assert_int_eq(16384, response.binary_body_length);
+  ck_assert_int_eq(1, response.body_truncated);
   ulfius_clean_request(&request);
   ulfius_clean_response(&response);
 
+  /* Case 2: no limit → full body (65535), not truncated */
   ck_assert_int_eq(ulfius_init_request(&request), U_OK);
   ck_assert_int_eq(ulfius_init_response(&response), U_OK);
   ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_URL, "http://localhost:8080/limit/",
@@ -6984,6 +6999,53 @@ START_TEST(test_ulfius_send_http_request_with_limit)
   ck_assert_int_eq(208, response.status);
   ck_assert_int_ge(u_map_count(response.map_header), 10);
   ck_assert_int_eq(65535, response.binary_body_length);
+  ck_assert_int_eq(0, response.body_truncated);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  /* Case 3: small body (1024) with limit (4096) well above → not truncated */
+  ck_assert_int_eq(ulfius_init_request(&request), U_OK);
+  ck_assert_int_eq(ulfius_init_response(&response), U_OK);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_URL, "http://localhost:8080/small/",
+                                                           U_OPT_NONE), U_OK);
+  ck_assert_int_eq(ulfius_send_http_request_with_limit(&request, &response, 4096, 0), U_OK);
+  ck_assert_int_eq(200, response.status);
+  ck_assert_int_eq(1024, response.binary_body_length);
+  ck_assert_int_eq(0, response.body_truncated);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  /* Case 4: body (65535) with limit (65536) just above → not truncated */
+  ck_assert_int_eq(ulfius_init_request(&request), U_OK);
+  ck_assert_int_eq(ulfius_init_response(&response), U_OK);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_URL, "http://localhost:8080/limit/",
+                                                           U_OPT_NONE), U_OK);
+  ck_assert_int_eq(ulfius_send_http_request_with_limit(&request, &response, 65536, 0), U_OK);
+  ck_assert_int_eq(208, response.status);
+  ck_assert_int_eq(65535, response.binary_body_length);
+  ck_assert_int_eq(0, response.body_truncated);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  /* Case 5: body (65535) with limit exactly at body size (65535) → truncated */
+  ck_assert_int_eq(ulfius_init_request(&request), U_OK);
+  ck_assert_int_eq(ulfius_init_response(&response), U_OK);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_URL, "http://localhost:8080/limit/",
+                                                           U_OPT_NONE), U_OK);
+  ck_assert_int_eq(ulfius_send_http_request_with_limit(&request, &response, 65535, 0), U_OK);
+  ck_assert_int_eq(208, response.status);
+  ck_assert_int_eq(1, response.body_truncated);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  /* Case 6: small body (1024) with limit exactly at body size (1024) → truncated */
+  ck_assert_int_eq(ulfius_init_request(&request), U_OK);
+  ck_assert_int_eq(ulfius_init_response(&response), U_OK);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_URL, "http://localhost:8080/small/",
+                                                           U_OPT_NONE), U_OK);
+  ck_assert_int_eq(ulfius_send_http_request_with_limit(&request, &response, 1024, 0), U_OK);
+  ck_assert_int_eq(200, response.status);
+  ck_assert_int_eq(1, response.body_truncated);
   ulfius_clean_request(&request);
   ulfius_clean_response(&response);
 

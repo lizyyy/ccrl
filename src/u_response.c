@@ -388,6 +388,7 @@ int ulfius_init_response(struct _u_response * response) {
     response->protocol = NULL;
     response->binary_body = NULL;
     response->binary_body_length = 0;
+    response->body_truncated = 0;
     response->stream_callback = NULL;
     response->stream_size = U_STREAM_SIZE_UNKNOWN;
     response->stream_block_size = ULFIUS_STREAM_BLOCK_SIZE_DEFAULT;
@@ -462,6 +463,7 @@ int ulfius_copy_response(struct _u_response * dest, const struct _u_response * s
       dest->binary_body_length = source->binary_body_length;
       memcpy(dest->binary_body, source->binary_body, source->binary_body_length);
     }
+    dest->body_truncated = source->body_truncated;
 
     if (source->stream_callback != NULL) {
       dest->stream_callback = source->stream_callback;

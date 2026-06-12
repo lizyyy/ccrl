@@ -66,6 +66,7 @@ struct _u_body {
   char * data;
   size_t size;
   size_t size_limit;
+  unsigned int truncated;
 };
 
 /**
@@ -95,9 +96,11 @@ static size_t ulfius_write_body(void * contents, size_t size, size_t nmemb, void
     if (body_data->size < body_data->size_limit) {
       if ((body_data->size + realsize + 1) > body_data->size_limit) {
         cur_size = body_data->size_limit - body_data->size;
+        body_data->truncated = 1;
       }
     } else {
       cur_size = 0;
+      body_data->truncated = 1;
     }
   }
   if (cur_size) {
@@ -196,6 +199,7 @@ int ulfius_send_http_request(const struct _u_request * request, struct _u_respon
   body_data.size = 0;
   body_data.size_limit = 0;
   body_data.data = NULL;
+  body_data.truncated = 0;
   if (response != NULL) {
     res = ulfius_send_http_streaming_request_max_header(request, response, ulfius_write_body, (void *)&body_data, 0);
   } else {
@@ -212,6 +216,7 @@ int ulfius_send_http_request(const struct _u_request * request, struct _u_respon
       memcpy(response->binary_body, body_data.data, body_data.size);
       response->binary_body_length = body_data.size;
     }
+    response->body_truncated = 0;
     o_free(body_data.data);
     return U_OK;
   } else {
@@ -234,6 +239,7 @@ int ulfius_send_http_request_with_limit(const struct _u_request * request, struc
   body_data.size = 0;
   body_data.size_limit = response_body_limit;
   body_data.data = NULL;
+  body_data.truncated = 0;
   if (response != NULL) {
     res = ulfius_send_http_streaming_request_max_header(request, response, ulfius_write_body, (void *)&body_data, max_header);
   } else {
@@ -250,6 +256,7 @@ int ulfius_send_http_request_with_limit(const struct _u_request * request, struc
       memcpy(response->binary_body, body_data.data, body_data.size);
       response->binary_body_length = body_data.size;
     }
+    response->body_truncated = body_data.truncated;
     o_free(body_data.data);
     return U_OK;
   } else {

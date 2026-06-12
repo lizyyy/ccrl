@@ -287,6 +287,7 @@ struct _u_response {
   void             * websocket_handle; /* !< handle for websocket extension */
   void *             shared_data; /* !< any data shared between callback functions, must be allocated and freed by the callback functions */
   void            (* free_shared_data)(void * shared_data); /* !< pointer to a function that will free shared_data */
+  unsigned int       body_truncated; /* !< set to 1 when response body has been truncated due to response_body_limit */
   unsigned int       timeout; /* !< Timeout in seconds to close the connection because of inactivity between the client and the server */
 };
 
