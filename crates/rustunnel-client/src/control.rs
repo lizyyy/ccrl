@@ -1001,7 +1001,9 @@ fn health_check_to_wire(
         interval_secs: cfg.interval_secs.max(1),
         timeout_secs: cfg.timeout_secs.max(1),
         max_failed: cfg.max_failed.max(1),
-        http_path: cfg.path.clone(),
+        http_path: cfg.path.as_ref().map(|p| {
+            if p.starts_with('/') { p.clone() } else { format!("/{p}") }
+        }),
         http_expect_2xx: cfg.expect_2xx,
         // Per-tenant webhook URL (separate from the operator-side
         // `[load_balancing] alert_webhook_url` on the edge). Server

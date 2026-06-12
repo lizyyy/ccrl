@@ -58,9 +58,18 @@ impl ProbeSpec {
         let kind = match cfg.kind.as_str() {
             "tcp" => ProbeKind::Tcp,
             "http" => {
-                let path = cfg.path.clone().ok_or_else(|| {
+                let raw = cfg.path.clone().ok_or_else(|| {
                     Error::Config("health_check kind='http' requires a path".into())
                 })?;
+                // Normalise: ensure the path starts with `/` so the raw
+                // HTTP request line is always well-formed.  Users commonly
+                // write `path: health` instead of `path: /health`; both
+                // should work identically.
+                let path = if raw.starts_with('/') {
+                    raw
+                } else {
+                    format!("/{raw}")
+                };
                 ProbeKind::Http {
                     path,
                     expect_2xx: cfg.expect_2xx,
@@ -351,5 +360,95 @@ mod tests {
         ));
 
         probe_handle.abort();
+    }
+
+    /// `from_config` must normalise the HTTP path so that both `"health"`
+    /// and `"/health"` produce the same runtime path `"/health"`.
+    /// Without this, a bare path like `"health"` would generate a
+    /// malformed HTTP request line (`GET health HTTP/1.0`) that most
+    /// servers reject.
+    #[test]
+    fn from_config_normalizes_http_path() {
+        fn make_cfg(path: &str) -> HealthCheckConfig {
+            HealthCheckConfig {
+                kind: "http".into(),
+                interval_secs: 10,
+                timeout_secs: 3,
+                max_failed: 3,
+                path: Some(path.into()),
+                expect_2xx: true,
+                alert_webhook: None,
+            }
+        }
+
+        // Bare path gets a leading `/`.
+        let spec_bare = ProbeSpec::from_config(&make_cfg("health")).unwrap();
+        let ProbeKind::Http { path: bare_path, .. } = &spec_bare.kind else {
+            panic!("expected Http");
+        };
+        assert_eq!(bare_path, "/health");
+
+        // Already-prefixed path is kept as-is.
+        let spec_slash = ProbeSpec::from_config(&make_cfg("/health")).unwrap();
+        let ProbeKind::Http { path: slash_path, .. } = &spec_slash.kind else {
+            panic!("expected Http");
+        };
+        assert_eq!(slash_path, "/health");
+
+        // Both produce the same runtime path.
+        assert_eq!(bare_path, slash_path);
+
+        // Deeper paths also normalise correctly.
+        let spec_deep = ProbeSpec::from_config(&make_cfg("api/v1/health")).unwrap();
+        let ProbeKind::Http { path: deep_path, .. } = &spec_deep.kind else {
+            panic!("expected Http");
+        };
+        assert_eq!(deep_path, "/api/v1/health");
+    }
+
+    /// End-to-end: an HTTP probe configured with a bare path (`"health"`)
+    /// must succeed against a responder that expects `GET /health`.
+    /// This is the exact scenario a user hits when writing
+    /// `health_check.path: health` in their config.
+    #[tokio::test]
+    async fn http_probe_bare_path_reaches_responder() {
+        use tokio::io::AsyncReadExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else { break };
+                // Read the request line so we can verify it is well-formed.
+                let mut buf = vec![0u8; 256];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                // The request line must start with `GET /health`.
+                assert!(
+                    req.starts_with("GET /health "),
+                    "expected well-formed request line, got: {req}"
+                );
+                let resp = "HTTP/1.0 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+                let _ = s.write_all(resp.as_bytes()).await;
+                let _ = s.shutdown().await;
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        // Simulate what `from_config` would produce for `path: "health"`.
+        let cfg = HealthCheckConfig {
+            kind: "http".into(),
+            interval_secs: 10,
+            timeout_secs: 3,
+            max_failed: 3,
+            path: Some("health".into()),
+            expect_2xx: true,
+            alert_webhook: None,
+        };
+        let spec = ProbeSpec::from_config(&cfg).unwrap();
+        let ProbeKind::Http { path, expect_2xx } = &spec.kind else {
+            panic!("expected Http");
+        };
+        assert!(probe_http(&addr, path, Duration::from_millis(500), *expect_2xx).await);
     }
 }
