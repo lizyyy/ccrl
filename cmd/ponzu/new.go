@@ -34,7 +34,14 @@ over the network.`,
 	},
 }
 
-// name2path transforns a project name to an absolute path
+// name2path transforms a project name to an absolute path.
+//
+// If projectName is "." the current working directory is used. If projectName
+// is an absolute path it is used directly (but must still reside inside
+// $GOPATH/src). Otherwise the name is joined to $GOPATH/src.
+//
+// Returns os.ErrExist when the resolved path already exists on disk so that
+// callers can prompt for overwrite confirmation.
 func name2path(projectName string) (string, error) {
 	gopath, err := getGOPATH()
 	if err != nil {
@@ -42,50 +49,54 @@ func name2path(projectName string) (string, error) {
 	}
 	gosrc := filepath.Join(gopath, "src")
 
-	path := projectName
-	// support current directory
-	if path == "." {
+	// Normalize the project name: collapse redundant separators, resolve
+	// "." and ".." components, strip trailing slashes.
+	cleaned := filepath.Clean(projectName)
+
+	var path string
+	if cleaned == "." {
+		// Special-case: use the current working directory as-is.
 		path, err = os.Getwd()
 		if err != nil {
 			return "", err
 		}
+	} else if filepath.IsAbs(cleaned) {
+		// Absolute path supplied – use it directly.
+		path = cleaned
 	} else {
-		path = filepath.Join(gosrc, path)
+		path = filepath.Join(gosrc, cleaned)
 	}
 
-	// make sure path is inside $GOPATH/src
+	// Make sure the resolved path is strictly inside $GOPATH/src.
+	// filepath.Rel produces a clean, lexical relative path; if it begins
+	// with ".." the target is outside gosrc.
 	srcrel, err := filepath.Rel(gosrc, path)
 	if err != nil {
 		return "", err
 	}
-	if len(srcrel) >= 2 && srcrel[:2] == ".." {
-		return "", fmt.Errorf("path '%s' must be inside '%s'", projectName, gosrc)
-	}
-	if srcrel == "." {
-		return "", fmt.Errorf("path '%s' must not be %s", path, filepath.Join("GOPATH", "src"))
+	if srcrel == "." || strings.HasPrefix(srcrel, "..") {
+		return "", fmt.Errorf("project path '%s' must be inside $GOPATH/src (%s)", path, gosrc)
 	}
 
-	_, err = os.Stat(path)
-	if err != nil && !os.IsNotExist(err) {
+	// Check whether the target already exists on disk.
+	if _, err = os.Stat(path); err == nil {
+		return path, os.ErrExist
+	} else if !os.IsNotExist(err) {
+		// Some unexpected Stat error (permission, etc.)
 		return "", err
 	}
-	if err == nil {
-		err = os.ErrExist
-	} else if os.IsNotExist(err) {
-		err = nil
-	}
 
-	return path, err
+	return path, nil
 }
 
 func newProjectInDir(path string) error {
 	path, err := name2path(path)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !os.IsExist(err) {
 		return err
 	}
 
 	// path exists, ask if it should be overwritten
-	if os.IsNotExist(err) {
+	if os.IsExist(err) {
 		fmt.Printf("Using '%s' as project directory\n", path)
 		fmt.Println("Path exists, overwrite contents? (y/N):")
 
@@ -124,7 +135,7 @@ func createProjectInDir(path string) error {
 	repo := ponzuRepo
 	local := filepath.Join(gopath, "src", filepath.Join(repo...))
 	network := "https://" + strings.Join(repo, "/") + ".git"
-	if !strings.HasPrefix(path, gopath) {
+	if rel, relErr := filepath.Rel(gopath, path); relErr == nil && strings.HasPrefix(rel, "..") {
 		path = filepath.Join(gopath, path)
 	}
 
