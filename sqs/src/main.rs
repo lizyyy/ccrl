@@ -88,11 +88,25 @@ async fn main() -> Result<(), Error> {
 	Ok(())
 }
 
+/// Extracts and parses the single email-check task contained in an SQS event.
+///
+/// The AWS console (and `sam local`) can invoke the lambda with an empty
+/// `Records` array, e.g. the default test event. Instead of panicking in that
+/// case, we return a descriptive error so the failure is reported cleanly.
+fn parse_task(payload: SQSPayload) -> Result<CheckEmailPartialTask, Error> {
+	// We only ever process a single message per invocation.
+	let message = payload
+		.records
+		.into_iter()
+		.next()
+		.ok_or_else(|| Error::from("SQS event contained no records"))?;
+	let task = serde_json::from_str(&message.body)?;
+	Ok(task)
+}
+
 async fn handler(event: LambdaEvent<SQSPayload>) -> Result<CheckEmailOutput, Error> {
 	let (request, _context) = event.into_parts();
-	// Since we're only fetching a single message, we can safely unwrap here.
-	let message = request.records.first().expect("No messages in the event");
-	let task: CheckEmailPartialTask = serde_json::from_str(&message.body)?;
+	let task = parse_task(request)?;
 	info!(email = ?task.input.to_email, "Processing task");
 
 	let backend_config = Arc::new(load_config().await?);
@@ -154,4 +168,41 @@ async fn run_and_wait_chromedriver() -> Result<(), Error> {
 	}
 
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn parse_task_errors_on_empty_records() {
+		// The default "empty" test event the AWS console sends. This used to
+		// panic via `.expect(...)`; it must now surface as a clean error.
+		let payload = SQSPayload { records: vec![] };
+
+		let err =
+			parse_task(payload).expect_err("an empty event should be an error, not a panic");
+		assert!(
+			err.to_string().contains("no records"),
+			"unexpected error message: {}",
+			err
+		);
+	}
+
+	#[test]
+	fn parse_task_reads_single_message() {
+		// A normal single SQS message. Every field other than `to_email` and
+		// `job_id` is optional, so this is the minimal valid task body.
+		let body = r#"{"input":{"to_email":"test@example.com"},"job_id":"single_shot"}"#;
+		let payload = SQSPayload {
+			records: vec![SQSMessage {
+				body: body.to_string(),
+			}],
+		};
+
+		let task = parse_task(payload).expect("a single valid message should parse");
+		assert_eq!(task.input.to_email, "test@example.com");
+		assert!(matches!(task.job_id, CheckEmailJobId::SingleShot));
+		assert!(task.webhook.is_none());
+	}
 }
