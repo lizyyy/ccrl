@@ -10,7 +10,6 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
-import java.time.Duration;
 import java.time.Period;
 
 /**
@@ -44,9 +43,7 @@ public class PostgreSQLPeriodType extends ImmutableType<Period> {
         final int months = interval.getMonths();
         final int days = interval.getDays();
 
-        return Period.ofYears(years)
-                .plusMonths(months)
-                .plusDays(days);
+        return Period.of(years, months, days).normalized();
     }
 
     @Override
@@ -54,9 +51,10 @@ public class PostgreSQLPeriodType extends ImmutableType<Period> {
         if (value == null) {
             st.setNull(index, Types.OTHER);
         } else {
-            final int days = value.getDays();
-            final int months = value.getMonths();
-            final int years = value.getYears();
+            final Period normalized = value.normalized();
+            final int days = normalized.getDays();
+            final int months = normalized.getMonths();
+            final int years = normalized.getYears();
             st.setObject(index, new PGInterval(years, months, days, 0, 0, 0));
         }
     }

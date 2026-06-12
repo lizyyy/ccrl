@@ -41,6 +41,59 @@ public class PostgreSQLPeriodTypeTest extends AbstractPostgreSQLIntegrationTest 
         });
     }
 
+    @Test
+    public void testNegativePeriod() {
+        persistAndAssert(2L, Period.of(-1, -2, -3), Period.of(-1, -2, -3));
+    }
+
+    @Test
+    public void testMixedSignPeriod() {
+        Period input = Period.of(1, -2, 3);
+        persistAndAssert(3L, input, input.normalized());
+    }
+
+    @Test
+    public void testMixedSignNegativeYears() {
+        Period input = Period.of(-1, 2, -3);
+        persistAndAssert(4L, input, input.normalized());
+    }
+
+    @Test
+    public void testZeroPeriod() {
+        persistAndAssert(5L, Period.ZERO, Period.ZERO);
+    }
+
+    @Test
+    public void testOverflowMonths() {
+        Period input = Period.of(0, 25, 0);
+        persistAndAssert(6L, input, input.normalized());
+    }
+
+    @Test
+    public void testNegativeOverflowMonths() {
+        Period input = Period.of(0, -25, 0);
+        persistAndAssert(7L, input, input.normalized());
+    }
+
+    @Test
+    public void testNegativeDaysOnly() {
+        persistAndAssert(8L, Period.of(0, 0, -5), Period.of(0, 0, -5));
+    }
+
+    private void persistAndAssert(Long id, Period input, Period expected) {
+        doInJPA(entityManager -> {
+            WorkShift entity = new WorkShift();
+            entity.setId(id);
+            entity.setDuration(input);
+            entityManager.persist(entity);
+        });
+
+        doInJPA(entityManager -> {
+            WorkShift result = entityManager.find(WorkShift.class, id);
+            assertEquals(expected, result.getDuration());
+        });
+    }
+
     @Entity(name = "WorkShift")
     public static class WorkShift extends BaseEntity {
 
