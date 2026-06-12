@@ -115,7 +115,7 @@ int _config_hosts_file(void *data, int argc, char *argv[])
 		return -1;
 	}
 
-	return _config_foreach_file(file_pattern, _conf_hosts_file_add, NULL);
+	return _config_foreach_file(file_pattern, _conf_hosts_file_add, NULL, 0);
 }
 
 void _config_host_table_init(void)

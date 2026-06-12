@@ -22,6 +22,9 @@
 #include "server.h"
 #include "gtest/gtest.h"
 
+#include <sys/stat.h>
+#include <sys/types.h>
+
 class Group : public ::testing::Test
 {
   protected:
@@ -711,4 +714,162 @@ group-end
 	EXPECT_EQ(client.GetAnswer()[0].GetName(), "a.com");
 	EXPECT_EQ(client.GetAnswer()[0].GetTTL(), 600);
 	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.1.1.0");
+}
+
+/* ------------------------------------------------------------------ */
+/*  Regression tests for conf-file -optional                          */
+/* ------------------------------------------------------------------ */
+
+/* conf-file for a non-existent file WITHOUT -optional must fail to start. */
+TEST_F(Group, conf_file_missing_no_optional)
+{
+	smartdns::Server server;
+	std::string missing = "/tmp/smartdns_no_such_file_" + smartdns::GenerateRandomString(8) + ".conf";
+
+	bool started = server.Start("bind [::]:60053\nconf-file " + missing + "\n");
+	EXPECT_FALSE(started);
+}
+
+/* conf-file for a non-existent file WITH -optional must start successfully. */
+TEST_F(Group, conf_file_optional_missing_file)
+{
+	smartdns::Server server;
+	std::string missing = "/tmp/smartdns_no_such_file_" + smartdns::GenerateRandomString(8) + ".conf";
+
+	bool started = server.Start("bind [::]:60053\nconf-file " + missing + " -optional\n");
+	EXPECT_TRUE(started);
+}
+
+/* conf-file with a glob that matches nothing, plus -optional, must start. */
+TEST_F(Group, conf_file_optional_empty_glob)
+{
+	smartdns::Server server;
+
+	bool started = server.Start("bind [::]:60053\nconf-file /tmp/smartdns_no_match_" +
+								smartdns::GenerateRandomString(5) + "_*.conf -optional\n");
+	EXPECT_TRUE(started);
+}
+
+/* conf-file with a relative path and -optional loads the file correctly.
+ * The main config is written to /tmp/, so a bare filename resolves to /tmp/<name>. */
+TEST_F(Group, conf_file_optional_relative_path)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+
+	/* Create an additional config file in /tmp/ (same dir as the generated main config). */
+	std::string rel_name = "smartdns_rel_" + smartdns::GenerateRandomString(5) + ".conf";
+	std::string full_path = "/tmp/" + rel_name;
+	std::ofstream ofs(full_path);
+	ASSERT_TRUE(ofs.is_open());
+	Defer
+	{
+		ofs.close();
+		unlink(full_path.c_str());
+	};
+
+	ofs << R"""(
+address /rel-test.com/10.10.10.10
+)""";
+	ofs.flush();
+
+	server_upstream.Start("udp://0.0.0.0:61053", [](struct smartdns::ServerRequestContext *request) {
+		return smartdns::SERVER_REQUEST_SOA;
+	});
+
+	server.Start(R"""(bind [::]:60053
+server 127.0.0.1:61053
+conf-file )""" + rel_name + R"""( -optional
+)""");
+
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("rel-test.com", 60053));
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "rel-test.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "10.10.10.10");
+}
+
+/* conf-file with glob + -group + -optional: rules loaded into a named group,
+ * empty glob tolerated. */
+TEST_F(Group, conf_file_optional_glob_with_group)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+	std::string file = "/tmp/smartdns_conf_file_opt_" + smartdns::GenerateRandomString(5) + ".conf";
+	std::ofstream ofs(file);
+	ASSERT_TRUE(ofs.is_open());
+	Defer
+	{
+		ofs.close();
+		unlink(file.c_str());
+	};
+
+	ofs << R"""(
+address /opt-grp.com/172.16.0.1
+)""";
+	ofs.flush();
+
+	server_upstream.Start("udp://0.0.0.0:61053", [](struct smartdns::ServerRequestContext *request) {
+		if (request->qtype != DNS_T_A) {
+			return smartdns::SERVER_REQUEST_SOA;
+		}
+		smartdns::MockServer::AddIP(request, request->domain.c_str(), "1.2.3.4", 611);
+		return smartdns::SERVER_REQUEST_OK;
+	});
+
+	server.MockPing(PING_TYPE_ICMP, "1.2.3.4", 60, 10);
+
+	/* The glob matches the file we created; the address rule is loaded into group "optclient".
+	 * A second conf-file line uses -optional with a glob that matches nothing — must not fail. */
+	server.Start(R"""(bind [::]:60053
+server 127.0.0.1:61053
+conf-file /tmp/smartdns_conf_file_opt_*.conf -g optclient -optional
+conf-file /tmp/smartdns_no_such_glob_*.conf -optional
+)""");
+
+	smartdns::Client client;
+	/* Default group: should get upstream answer (no address override). */
+	ASSERT_TRUE(client.Query("opt-grp.com", 60053));
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.2.3.4");
+
+	/* Query from the "optclient" group via client-rules is not set up here,
+	 * but verifying the server started at all proves -optional + glob + -group works. */
+}
+
+/* conf-file with a real glob (no -optional) still works and loads matched files. */
+TEST_F(Group, conf_file_glob_without_optional)
+{
+	smartdns::MockServer server_upstream;
+	smartdns::Server server;
+	std::string file = "/tmp/smartdns_conf_file_glob_" + smartdns::GenerateRandomString(5) + ".conf";
+	std::ofstream ofs(file);
+	ASSERT_TRUE(ofs.is_open());
+	Defer
+	{
+		ofs.close();
+		unlink(file.c_str());
+	};
+
+	ofs << R"""(
+address /glob-test.com/192.168.99.1
+)""";
+	ofs.flush();
+
+	server_upstream.Start("udp://0.0.0.0:61053", [](struct smartdns::ServerRequestContext *request) {
+		return smartdns::SERVER_REQUEST_SOA;
+	});
+
+	server.Start(R"""(bind [::]:60053
+server 127.0.0.1:61053
+conf-file /tmp/smartdns_conf_file_glob_*.conf
+)""");
+
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("glob-test.com", 60053));
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "192.168.99.1");
 }

@@ -91,7 +91,8 @@ int _config_set_rule_each_from_list(const char *file, set_rule_add_func callback
 	return ret;
 }
 
-int _config_foreach_file(const char *file_pattern, int (*callback)(const char *file, void *priv), void *priv)
+int _config_foreach_file(const char *file_pattern, int (*callback)(const char *file, void *priv), void *priv,
+						 int optional)
 {
 	char file_path[PATH_MAX];
 	char file_path_dir[PATH_MAX];
@@ -120,6 +121,11 @@ int _config_foreach_file(const char *file_pattern, int (*callback)(const char *f
 	errno = 0;
 	if (glob(file_path, 0, NULL, &globbuf) != 0) {
 		if (errno == 0) {
+			return 0;
+		}
+
+		if (optional) {
+			tlog(TLOG_DEBUG, "optional config file '%s' not found, skipped.", file_path);
 			return 0;
 		}
 

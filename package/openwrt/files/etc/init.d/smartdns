@@ -599,13 +599,11 @@ conf_append_conf_files()
 
 	if [ "$1" != "${1#/}" ]; then
 		fullpath="$1"
-	else 
+	else
 		fullpath="$SMARTDNS_CONF_DOWNLOAD_DIR/$conf_file"
 	fi
 
-	[ -f "$fullpath" ] && {
-		conf_append "conf-file" "'$fullpath'"
-	}
+	conf_append "conf-file" "'$fullpath' -optional"
 }
 
 conf_append_hosts_files()
@@ -908,9 +906,9 @@ load_service()
 	}
 
 	{
-		echo "conf-file $ADDRESS_CONF"
-		echo "conf-file $BLACKLIST_IP_CONF"
-		echo "conf-file $CUSTOM_CONF"
+		echo "conf-file $ADDRESS_CONF -optional"
+		echo "conf-file $BLACKLIST_IP_CONF -optional"
+		echo "conf-file $CUSTOM_CONF -optional"
 	} >> $SMARTDNS_CONF_TMP
 	mv $SMARTDNS_CONF_TMP $SMARTDNS_CONF
 

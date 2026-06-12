@@ -38,6 +38,10 @@ struct conf_file_path {
 
 struct hash_table conf_file_table;
 
+struct conf_file_callback_ctx {
+	int optional;
+};
+
 int conf_file_table_init(void)
 {
 	hash_table_init(conf_file_table, 8);
@@ -70,7 +74,7 @@ static int conf_file_check_duplicate(const char *conf_file)
 	return -1;
 }
 
-static int conf_additional_file(const char *conf_file)
+static int conf_additional_file(const char *conf_file, int optional)
 {
 	char file_path[PATH_MAX];
 	char file_path_dir[PATH_MAX];
@@ -96,6 +100,10 @@ static int conf_additional_file(const char *conf_file)
 	}
 
 	if (access(file_path, R_OK) != 0) {
+		if (optional) {
+			tlog(TLOG_DEBUG, "optional config file '%s' is not readable, skipped, %s", conf_file, strerror(errno));
+			return 0;
+		}
 		tlog(TLOG_ERROR, "config file '%s' is not readable, %s", conf_file, strerror(errno));
 		return -1;
 	}
@@ -109,7 +117,9 @@ static int conf_additional_file(const char *conf_file)
 
 static int _config_additional_file_callback(const char *file, void *priv)
 {
-	return conf_additional_file(file);
+	struct conf_file_callback_ctx *ctx = priv;
+	int optional = ctx ? ctx->optional : 0;
+	return conf_additional_file(file, optional);
 }
 
 int config_additional_file(void *data, int argc, char *argv[])
@@ -117,8 +127,10 @@ int config_additional_file(void *data, int argc, char *argv[])
 	const char *conf_pattern = NULL;
 	int opt = 0;
 	const char *group_name = NULL;
+	int optional = 0;
 	int ret = 0;
 	struct dns_conf_group_info *last_group_info;
+	struct conf_file_callback_ctx ctx;
 
 	if (argc < 1) {
 		return -1;
@@ -132,6 +144,7 @@ int config_additional_file(void *data, int argc, char *argv[])
 	/* clang-format off */
 	static struct option long_options[] = {
 		{"group", required_argument, NULL, 'g'},
+		{"optional", no_argument, NULL, 'o'},
 		{NULL, no_argument, NULL, 0}
 	};
 	/* clang-format on */
@@ -149,6 +162,10 @@ int config_additional_file(void *data, int argc, char *argv[])
 			group_name = optarg;
 			break;
 		}
+		case 'o': {
+			optional = 1;
+			break;
+		}
 		default:
 			break;
 		}
@@ -163,7 +180,8 @@ int config_additional_file(void *data, int argc, char *argv[])
 		}
 	}
 
-	ret = _config_foreach_file(conf_pattern, _config_additional_file_callback, NULL);
+	ctx.optional = optional;
+	ret = _config_foreach_file(conf_pattern, _config_additional_file_callback, &ctx, optional);
 	if (group_name != NULL) {
 		_config_current_group_pop_to(last_group_info);
 	}
