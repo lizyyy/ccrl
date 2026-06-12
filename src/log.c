@@ -156,7 +156,10 @@ int dobuf2(struct clientparam * param, unsigned char * buf, const unsigned char 
 				 break;
 				case 'U':
 				 if(param->username && *param->username){
-					for(len = 0; i< 4000 && param->username[len]; len++){
+					if(param->srv->redact & LOGREDACT_USER){
+						for(len = 0; i < 4000 && LOGREDACT_MARK[len]; len++) buf[i++] = LOGREDACT_MARK[len];
+					}
+					else for(len = 0; i< 4000 && param->username[len]; len++){
 					 buf[i] = param->username[len];
 					 if(param->srv->nonprintable && (buf[i] < 0x20 || strchr((char *)param->srv->nonprintable, buf[i]))) buf[i] = param->srv->replace;
 					 if(doublec && strchr((char *)doublec, buf[i])) {
@@ -201,7 +204,15 @@ int dobuf2(struct clientparam * param, unsigned char * buf, const unsigned char 
 				 break;
 				case 'T':
 				 if(s){
+					int redactq = (param->srv->redact & LOGREDACT_QUERY);
 					for(len = 0; i<4000 && s[len]; len++){
+					 if(redactq && s[len] == '?'){
+						int m;
+						buf[i++] = '?';
+						for(m = 0; i < 4000 && LOGREDACT_MARK[m]; m++) buf[i++] = LOGREDACT_MARK[m];
+						while(s[len+1] && !isspace(s[len+1])) len++;
+						continue;
+					 }
 					 buf[i] = s[len];
 					 if(param->srv->nonprintable && (buf[i] < 0x20 || strchr((char *)param->srv->nonprintable, buf[i]))) buf[i] = param->srv->replace;
 					 if(doublec && strchr((char *)doublec, buf[i])) {
@@ -269,7 +280,7 @@ int dobuf2(struct clientparam * param, unsigned char * buf, const unsigned char 
 				case '8':
 				case '9':
 					{
-						int k, pmin=0, pmax=0;
+						int k, pmin=0, pmax=0, m;
 						for (k = j; isnumber(format[k]); k++);
 						if(format[k] == '-' && isnumber(format[k+1])){
 							pmin = atoi(format + j) - 1;
@@ -286,6 +297,12 @@ int dobuf2(struct clientparam * param, unsigned char * buf, const unsigned char 
 								if(k == pmin) continue;
 							}
 							if(k>=pmin && k<=pmax) {
+								if((param->srv->redact & LOGREDACT_QUERY) && s[len] == '?'){
+									buf[i++] = '?';
+									for(m = 0; i < 4000 && LOGREDACT_MARK[m]; m++) buf[i++] = LOGREDACT_MARK[m];
+									while(s[len+1] && !isspace(s[len+1])) len++;
+									continue;
+								}
 								buf[i] = s[len];
 								if(param->srv->nonprintable && (buf[i] < 0x20 || strchr((char *)param->srv->nonprintable, buf[i]))) buf[i] = param->srv->replace;
 								if(doublec && strchr((char *)doublec, buf[i])) {

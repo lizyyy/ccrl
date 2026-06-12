@@ -569,6 +569,7 @@ struct srvparam {
 	unsigned char * logformat;
 	unsigned char * logtarget;
 	unsigned char * nonprintable;
+	unsigned redact;
 	uint16_t targetport;
 	unsigned char replace;
 	time_t time_start;
@@ -716,6 +717,7 @@ struct extparam {
 	unsigned char **stringtable;
 	time_t logtime, time;
 	unsigned logdumpsrv, logdumpcli;
+	unsigned redact;
 	char delimchar;
 };
 

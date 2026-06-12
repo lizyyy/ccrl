@@ -152,6 +152,11 @@ void daemonize(void);
 
 #define DEFLOGFORMAT "G%y%m%d%H%M%S.%. %p %E %U %C:%c %R:%r %O %I %h %T"
 
+/* log redaction flags (srvparam.redact / conf.redact), default 0 = no redaction */
+#define LOGREDACT_USER  1	/* hide %U (username) */
+#define LOGREDACT_QUERY 2	/* hide query string (after '?') in request text */
+#define LOGREDACT_MARK  "[redacted]"
+
 
 #ifdef _TIME64_T_DEFINED
 #ifdef _MAX__TIME64_T

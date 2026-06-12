@@ -459,6 +459,22 @@ static int h_logformat(int argc, unsigned char **argv){
 	return 0;
 }
 
+static int h_logredact(int argc, unsigned char **argv){
+	int i, r = 0;
+	for(i = 1; i < argc; i++){
+		if(!strcmp((char *)argv[i], "user"))		r |= LOGREDACT_USER;
+		else if(!strcmp((char *)argv[i], "query"))	r |= LOGREDACT_QUERY;
+		else if(!strcmp((char *)argv[i], "all"))	r |= LOGREDACT_USER|LOGREDACT_QUERY;
+		else if(!strcmp((char *)argv[i], "none") || !strcmp((char *)argv[i], "off")) r = 0;
+		else {
+			fprintf(stderr, "Unknown logredact option: %s, line %d\n", argv[i], linenum);
+			return 1;
+		}
+	}
+	conf.redact = r;
+	return 0;
+}
+
 static int h_timeouts(int argc, unsigned char **argv){
 	int j;
 
@@ -1676,8 +1692,9 @@ struct commands commandhandlers[]={
 	{commandhandlers+65, "backlog", h_backlog, 2, 2},
 	{commandhandlers+66, "tlspr", h_proxy, 1, 0},
 	{commandhandlers+67, "maxseg", h_maxseg, 2, 2},
+	{commandhandlers+68, "logredact", h_logredact, 2, 4},
 #ifndef NORADIUS
-	{commandhandlers+68, "radius", h_radius, 3, 0},
+	{commandhandlers+69, "radius", h_radius, 3, 0},
 #endif
 	{specificcommands, 	 "", h_noop, 1, 0}
 };
