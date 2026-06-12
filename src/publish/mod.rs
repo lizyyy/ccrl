@@ -449,6 +449,29 @@ pub enum Content {
     Patch(Vec<serde_json::Value>),
 }
 
+/// Resolve patch content into a JSON array of operations.
+///
+/// If `content` begins with `@`, the remainder is treated as a file path and
+/// the patch JSON is read from that file; otherwise `content` is parsed as
+/// literal JSON. In both cases the parsed value must be a JSON array.
+pub fn parse_patch_content(content: &str) -> Result<Vec<serde_json::Value>, Box<dyn Error>> {
+    let json = if let Some(name) = content.strip_prefix('@') {
+        match fs::read_to_string(name) {
+            Ok(s) => s,
+            Err(e) => return Err(format!("can't read file {}: {}", name, e).into()),
+        }
+    } else {
+        content.to_string()
+    };
+
+    let v: serde_json::Value = serde_json::from_str(&json)?;
+
+    match v {
+        serde_json::Value::Array(arr) => Ok(arr),
+        _ => Err("patch content must be a JSON array".into()),
+    }
+}
+
 pub struct Message {
     pub code: u16,
     pub content: Content,
@@ -630,4 +653,46 @@ pub fn run(config: &Config) -> Result<(), Box<dyn Error>> {
     println!("Published");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use tempfile::NamedTempFile;
+
+    #[test]
+    fn parse_patch_content_rejects_invalid_json() {
+        let err = parse_patch_content("this is not json").unwrap_err();
+
+        // The failure should come from JSON parsing, not the array check.
+        assert_ne!(err.to_string(), "patch content must be a JSON array");
+    }
+
+    #[test]
+    fn parse_patch_content_rejects_non_array_json() {
+        let err = parse_patch_content("{\"op\": \"replace\"}").unwrap_err();
+
+        assert_eq!(err.to_string(), "patch content must be a JSON array");
+    }
+
+    #[test]
+    fn parse_patch_content_reads_from_file() {
+        let mut file = NamedTempFile::new().unwrap();
+        write!(
+            file,
+            "[{{\"op\": \"replace\", \"path\": \"/foo\", \"value\": \"bar\"}}]"
+        )
+        .unwrap();
+        file.flush().unwrap();
+
+        let arg = format!("@{}", file.path().to_str().unwrap());
+
+        let arr = parse_patch_content(&arg).unwrap();
+
+        assert_eq!(arr.len(), 1);
+        assert_eq!(arr[0]["op"], "replace");
+        assert_eq!(arr[0]["path"], "/foo");
+        assert_eq!(arr[0]["value"], "bar");
+    }
 }
