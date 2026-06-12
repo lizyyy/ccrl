@@ -217,6 +217,7 @@ static int _config_bind_ip(int argc, char *argv[], DNS_BIND_TYPE type)
 		{"nftset", required_argument, NULL, 256},
 		{"alpn", required_argument, NULL, 257},
 		{"ddr", no_argument, NULL, 258},
+		{"ddr-priority", required_argument, NULL, 259},
 		{NULL, no_argument, NULL, 0}
 	};
 	/* clang-format on */
@@ -350,6 +351,13 @@ static int _config_bind_ip(int argc, char *argv[], DNS_BIND_TYPE type)
 		}
 		case 258: {
 			server_flag |= BIND_FLAG_DDR;
+			break;
+		}
+		case 259: {
+			bind_ip->ddr_priority = atoi(optarg);
+			if (bind_ip->ddr_priority < 0) {
+				bind_ip->ddr_priority = 0;
+			}
 			break;
 		}
 		default:

@@ -151,10 +151,52 @@ int _dns_server_process_DDR(struct dns_request *request)
 	struct sockaddr_storage *local_addr = (struct sockaddr_storage *)dns_server_request_get_local_addr(request);
 
 	/* Iterate through all bind IPs and create SVCB records for DDR-enabled bindings */
-	int priority = 1;
+	/* Collect explicit-priority and auto-priority indices separately */
+	int explicit_idx[DNS_MAX_BIND_IP];
+	int explicit_num = 0;
+	int auto_idx[DNS_MAX_BIND_IP];
+	int auto_num = 0;
+	int max_explicit_priority = 0;
+
 	for (int i = 0; i < dns_conf.bind_ip_num; i++) {
 		struct dns_bind_ip *bind_ip = &dns_conf.bind_ip[i];
-		const char *alpn = NULL;
+
+		/* Skip if DDR is not enabled for this binding */
+		if ((bind_ip->flags & BIND_FLAG_DDR) == 0) {
+			continue;
+		}
+
+		/* Skip if no ALPN (i.e., UDP/TCP types) */
+		if (_ddr_get_alpn(bind_ip) == NULL) {
+			continue;
+		}
+
+		if (bind_ip->ddr_priority > 0) {
+			explicit_idx[explicit_num++] = i;
+			if (bind_ip->ddr_priority > max_explicit_priority) {
+				max_explicit_priority = bind_ip->ddr_priority;
+			}
+		} else {
+			auto_idx[auto_num++] = i;
+		}
+	}
+
+	/* Sort explicit-priority entries ascending by ddr_priority (insertion sort) */
+	for (int i = 1; i < explicit_num; i++) {
+		int key = explicit_idx[i];
+		int key_prio = dns_conf.bind_ip[key].ddr_priority;
+		int j = i - 1;
+		while (j >= 0 && dns_conf.bind_ip[explicit_idx[j]].ddr_priority > key_prio) {
+			explicit_idx[j + 1] = explicit_idx[j];
+			j--;
+		}
+		explicit_idx[j + 1] = key;
+	}
+
+	/* Emit explicit-priority SVCB records first (in sorted order) */
+	for (int i = 0; i < explicit_num; i++) {
+		struct dns_bind_ip *bind_ip = &dns_conf.bind_ip[explicit_idx[i]];
+		const char *alpn = _ddr_get_alpn(bind_ip);
 		int port = 0;
 		char ip[DNS_MAX_IPLEN];
 		unsigned char ipv4_addr[DNS_RR_A_LEN];
@@ -162,26 +204,40 @@ int _dns_server_process_DDR(struct dns_request *request)
 		unsigned char ipv6_addr[DNS_RR_AAAA_LEN];
 		int ipv6_num = 0;
 
-		/* Skip if DDR is not enabled for this binding */
-		if ((bind_ip->flags & BIND_FLAG_DDR) == 0) {
-			continue;
-		}
-
-		/* Determine ALPN */
-		alpn = _ddr_get_alpn(bind_ip);
-		if (alpn == NULL) {
-			continue;
-		}
-
-		/* Extract port from IP string */
 		if (parse_ip(bind_ip->ip, ip, &port) != 0) {
 			continue;
 		}
 
-		/* Extract local addresses for IP hints */
 		_ddr_extract_local_addresses(local_addr, ipv4_addr, &ipv4_num, ipv6_addr, &ipv6_num);
 
-		/* Build SVCB record */
+		ret = _ddr_build_svcb_record(context.packet, request->domain, ttl, bind_ip->ddr_priority, alpn, port,
+									 ipv4_addr, ipv4_num, ipv6_addr, ipv6_num);
+		if (ret == 0) {
+			added_svcb++;
+		}
+	}
+
+	/* Emit auto-priority SVCB records after explicit ones */
+	int priority = max_explicit_priority + 1;
+	if (explicit_num == 0) {
+		priority = 1;
+	}
+	for (int i = 0; i < auto_num; i++) {
+		struct dns_bind_ip *bind_ip = &dns_conf.bind_ip[auto_idx[i]];
+		const char *alpn = _ddr_get_alpn(bind_ip);
+		int port = 0;
+		char ip[DNS_MAX_IPLEN];
+		unsigned char ipv4_addr[DNS_RR_A_LEN];
+		int ipv4_num = 0;
+		unsigned char ipv6_addr[DNS_RR_AAAA_LEN];
+		int ipv6_num = 0;
+
+		if (parse_ip(bind_ip->ip, ip, &port) != 0) {
+			continue;
+		}
+
+		_ddr_extract_local_addresses(local_addr, ipv4_addr, &ipv4_num, ipv6_addr, &ipv6_num);
+
 		ret = _ddr_build_svcb_record(context.packet, request->domain, ttl, priority, alpn, port, ipv4_addr, ipv4_num,
 									 ipv6_addr, ipv6_num);
 		if (ret == 0) {

@@ -583,6 +583,7 @@ struct dns_bind_ip {
 	const char *group;
 	struct nftset_ipset_rules nftset_ipset_rule;
 	char alpn[DNS_MAX_ALPN_LEN];
+	int ddr_priority;
 };
 
 struct dns_domain_set_rule {
