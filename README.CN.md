@@ -114,6 +114,8 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
 
 如果将模块编译为动态模块，那么 [NGINX](http://nginx.org) 的版本号**必须**大于或者等于 1.9.11。
 
+如果在编译为动态模块后 `nginx -t` 报出意外错误，请参考[动态模块问题排查](#动态模块问题排查)。
+
 ## 使用方法
 
 关于 [nginx-rtmp-module](https://github.com/arut/nginx-rtmp-module) 用法的详情，请参考 [README.md](https://github.com/arut/nginx-rtmp-module/blob/master/README.md)。
@@ -285,6 +287,11 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
     #如果此模块被编译为动态模块并且要使用与 RTMP 相关的功
     #能时，必须指定下面的配置项并且它必须位于 events 配置
     #项之前，否则 NGINX 启动时不会加载此模块或者加载失败
+    #
+    #缺少 load_module 的常见现象：
+    #  unknown directive "rtmp"
+    #  unknown directive "flv_live"
+    #详见「动态模块问题排查」一节
 
     #load_module modules/ngx_http_flv_live_module.so;
 
@@ -415,3 +422,91 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
             }
         }
     }
+
+## 动态模块问题排查
+
+当模块以动态模块方式编译（`--add-dynamic-module`）时，必须在启动时显式加载。
+`load_module` 指令缺失或位置不对是最常见的故障原因。本节帮助定位这些问题。
+
+### 快速检查清单
+
+1. `load_module` 指令**必须**出现在 `nginx.conf` 中 `events` 配置块**之前**。
+   这是因为 `ngx_rtmp_module` 属于 `NGX_CORE_MODULE` 类型，必须在 nginx 解析
+   后续配置之前注册 `rtmp` 配置块。
+
+2. `.so` 文件必须存在于 `load_module` 指定的路径（通常为 nginx 前缀目录下的
+   `modules/ngx_http_flv_live_module.so`）。
+
+3. 修改配置后务必先使用 `nginx -t` 验证，再重启服务。
+
+### 常见错误信息及解决方案
+
+#### `unknown directive "rtmp"`
+
+```
+nginx: [emerg] unknown directive "rtmp" in /path/to/nginx.conf:LINE
+```
+
+**原因：** 模块 `.so` 文件在 `rtmp {}` 块被解析时还未加载。
+
+**修复：** 在 `events {}` 块**之前**添加或取消注释
+`load_module modules/ngx_http_flv_live_module.so;`：
+
+```nginx
+load_module modules/ngx_http_flv_live_module.so;
+
+events {
+    worker_connections  4096;
+}
+
+rtmp {
+    ...
+}
+```
+
+#### `unknown directive "flv_live"`
+
+```
+nginx: [emerg] unknown directive "flv_live" in /path/to/nginx.conf:LINE
+```
+
+**原因：** 模块 `.so` 文件未加载，HTTP-FLV 相关指令不可用。
+
+**修复：** 同上，在 `events` 块之前添加 `load_module`。
+
+#### `"load_module" directive is not allowed here`
+
+```
+nginx: [emerg] "load_module" directive is not allowed here in /path/to/nginx.conf:LINE
+```
+
+**原因：** `load_module` 指令被放在了 `events` 块**内部**或**之后**。
+
+**修复：** 将 `load_module` 移到顶层上下文，位于 `events {}` 之前。
+
+#### `cannot load module ... No such file or directory`
+
+```
+nginx: [emerg] cannot load module "modules/ngx_http_flv_live_module.so": ...
+```
+
+**原因：** `.so` 文件缺失或路径不正确。
+
+**修复：** 执行 `make install` 并确认文件存在于 nginx 前缀目录下（例如
+`/usr/local/nginx/modules/`），必要时使用绝对路径。
+
+### 验证配置是否正常
+
+模块成功加载后，nginx 错误日志中会包含：
+
+```
+[notice] ... nginx-http-flv-module 1.2.13 loaded
+```
+
+如果模块已加载但未找到 `rtmp {}` 配置块，会输出警告：
+
+```
+[warn] ... flv live: RTMP subsystem not initialized, HTTP-FLV live streaming will not work; ...
+```
+
+此警告说明模块已存在但 RTMP 未配置，HTTP-FLV 播放请求将被静默忽略。

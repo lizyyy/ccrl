@@ -114,6 +114,8 @@ or
 
 If the module is compiled as a dynamic module, the [NGINX](http://nginx.org) version **MUST** be equal to or greater than 1.9.11.
 
+See [Dynamic Module Troubleshooting](#dynamic-module-troubleshooting) if `nginx -t` reports unexpected errors after building as a dynamic module.
+
 ## Usage
 
 For details of usages of [nginx-rtmp-module](https://github.com/arut/nginx-rtmp-module), please refer to [README.md](https://github.com/arut/nginx-rtmp-module/blob/master/README.md).
@@ -286,6 +288,11 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
     #to RTMP are needed, the command below MUST be specified and MUST be
     #located before events directive, otherwise the module won't be loaded
     #or will be loaded unsuccessfully when NGINX is started
+    #
+    #common symptoms of a missing load_module:
+    #  unknown directive "rtmp"
+    #  unknown directive "flv_live"
+    #see "Dynamic Module Troubleshooting" for details
 
     #load_module modules/ngx_http_flv_live_module.so;
 
@@ -416,3 +423,98 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             }
         }
     }
+
+## Dynamic Module Troubleshooting
+
+When compiled as a dynamic module (`--add-dynamic-module`), the module must be
+explicitly loaded at startup. A missing or misplaced `load_module` directive is
+the most common cause of failures. This section helps diagnose these issues.
+
+### Quick Checklist
+
+1. The `load_module` directive **MUST** appear in `nginx.conf` **before** the
+   `events` block. This is required because `ngx_rtmp_module` is an
+   `NGX_CORE_MODULE` and must register the `rtmp` configuration block before
+   nginx parses the rest of the configuration.
+
+2. The `.so` file must exist at the path referenced by `load_module` (usually
+   `modules/ngx_http_flv_live_module.so` relative to the nginx prefix).
+
+3. After editing the configuration, always validate with `nginx -t` before
+   restarting.
+
+### Common Error Messages and Solutions
+
+#### `unknown directive "rtmp"`
+
+```
+nginx: [emerg] unknown directive "rtmp" in /path/to/nginx.conf:LINE
+```
+
+**Cause:** The module `.so` was not loaded before the `rtmp {}` block was
+parsed.
+
+**Fix:** Add or uncomment `load_module modules/ngx_http_flv_live_module.so;`
+**before** the `events {}` block:
+
+```nginx
+load_module modules/ngx_http_flv_live_module.so;
+
+events {
+    worker_connections  4096;
+}
+
+rtmp {
+    ...
+}
+```
+
+#### `unknown directive "flv_live"`
+
+```
+nginx: [emerg] unknown directive "flv_live" in /path/to/nginx.conf:LINE
+```
+
+**Cause:** The module `.so` was not loaded, so the HTTP-FLV directives are
+unavailable.
+
+**Fix:** Same as above — add `load_module` before the `events` block.
+
+#### `"load_module" directive is not allowed here`
+
+```
+nginx: [emerg] "load_module" directive is not allowed here in /path/to/nginx.conf:LINE
+```
+
+**Cause:** The `load_module` directive was placed **inside** or **after** the
+`events` block.
+
+**Fix:** Move `load_module` to the top-level context, before `events {}`.
+
+#### `cannot load module ... No such file or directory`
+
+```
+nginx: [emerg] cannot load module "modules/ngx_http_flv_live_module.so": ...
+```
+
+**Cause:** The `.so` file is missing or the path is incorrect.
+
+**Fix:** Run `make install` and verify the file exists under the nginx prefix
+(e.g. `/usr/local/nginx/modules/`). Use an absolute path if needed.
+
+### Verifying a Working Setup
+
+When the module loads successfully, the nginx error log will contain:
+
+```
+[notice] ... nginx-http-flv-module 1.2.13 loaded
+```
+
+If the module loads but no `rtmp {}` block is found, a warning is emitted:
+
+```
+[warn] ... flv live: RTMP subsystem not initialized, HTTP-FLV live streaming will not work; ...
+```
+
+This warning indicates that the module is present but RTMP is not configured,
+so HTTP-FLV playback will silently decline requests.

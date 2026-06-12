@@ -8,6 +8,7 @@
 #include <ngx_http.h>
 #include "ngx_http_flv_live_module.h"
 #include "ngx_rtmp_bandwidth.h"
+#include "ngx_rtmp_version.h"
 
 
 static ngx_rtmp_play_pt         next_play;
@@ -279,6 +280,10 @@ ngx_http_flv_live_init(ngx_conf_t *cf)
 
     *h = ngx_http_flv_live_handler;
 
+    ngx_conf_log_error(NGX_LOG_NOTICE, cf, 0,
+                       "nginx-http-flv-module %s loaded",
+                       NGINX_RTMP_VERSION);
+
     return NGX_OK;
 }
 
@@ -320,6 +325,11 @@ ngx_http_flv_live_init_handlers(ngx_cycle_t *cycle)
 
     cmcf = ngx_rtmp_cycle_get_module_main_conf(cycle, ngx_rtmp_core_module);
     if (cmcf == NULL) {
+        ngx_log_error(NGX_LOG_WARN, cycle->log, 0,
+                      "flv live: RTMP subsystem not initialized, "
+                      "HTTP-FLV live streaming will not work; "
+                      "make sure load_module directive is placed before "
+                      "events block and rtmp block exists in nginx.conf");
         return NGX_OK;
     }
 
