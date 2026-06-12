@@ -249,7 +249,7 @@ struct _u_request {
   struct sockaddr *    client_address; /* !< IP address of the client */
   char *               auth_basic_user; /* !< basic authentication username */
   char *               auth_basic_password; /* !< basic authentication password */
-  struct _u_map *      map_url; /* !< map containing the url variables, both from the route and the ?key=value variables */
+  struct _u_map *      map_url; /* !< map containing the url variables, both from the route and the ?key=value variables. When a wildcard '*' is used in url_format, the captured remaining path is stored under the key "*" */
   struct _u_map *      map_header; /* !< map containing the header variables */
   struct _u_map *      map_cookie; /* !< map containing the cookie variables */
   struct _u_map *      map_post_body; /* !< map containing the post body variables (if available) */
@@ -299,7 +299,7 @@ struct _u_response {
 struct _u_endpoint {
   char       * http_method; /* !< http verb (GET, POST, PUT, etc.) in upper case */
   char       * url_prefix; /* !< prefix for the url (optional) */
-  char       * url_format; /* !< string used to define the endpoint format, separate words with / to define a variable in the url, prefix it with @ or :, example: /test/resource/:name/elements, on an url_format that ends with '*', the rest of the url will not be tested */
+  char       * url_format; /* !< string used to define the endpoint format, separate words with / to define a variable in the url, prefix it with @ or :, example: /test/resource/:name/elements, on an url_format that ends with '*', the rest of the url will not be tested. The remaining path captured by '*' is available via u_map_get(request->map_url, "*") */
   unsigned int priority; /* !< endpoint priority in descending order (0 is the higher priority) */
   int       (* callback_function)(const struct _u_request * request, /* !< pointer to a function that will be executed each time the endpoint is called, you must declare the function as described. */
                                   struct _u_response * response,

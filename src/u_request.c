@@ -221,7 +221,54 @@ int ulfius_parse_url(const char * url, const struct _u_endpoint * endpoint, stru
     } else if (url_format_cpy != NULL) {
       cur_word_format = strtok_r( url_format_cpy, ULFIUS_URL_SEPARATOR, &saveptr_format );
     }
-    while (cur_word_format != NULL && cur_word != NULL) {
+    while (cur_word_format != NULL) {
+      /*
+       * Wildcard '*' as last format token: capture all remaining URL
+       * segments (URL-decoded, joined by '/') into map_url key "*".
+       * This keeps backward compatibility — existing callbacks that
+       * don't inspect the "*" key are unaffected.
+       */
+      if (cur_word_format[0] == '*' && cur_word_format[1] == '\0') {
+        char * wildcard_value = o_strdup("");
+        if (wildcard_value == NULL) {
+          y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error allocating resources for wildcard_value");
+          o_free(cur_word);
+          o_free(url_cpy_addr);
+          o_free(url_format_cpy_addr);
+          return U_ERROR_MEMORY;
+        }
+        while (cur_word != NULL) {
+          if (!check_utf8 || utf8_check(cur_word, o_strlen(cur_word)) == NULL) {
+            char * tmp = (o_strlen(wildcard_value) == 0)
+                           ? o_strdup(cur_word)
+                           : msprintf("%s/%s", wildcard_value, cur_word);
+            if (tmp == NULL) {
+              y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error allocating resources for wildcard tmp");
+              o_free(wildcard_value);
+              o_free(cur_word);
+              o_free(url_cpy_addr);
+              o_free(url_format_cpy_addr);
+              return U_ERROR_MEMORY;
+            }
+            o_free(wildcard_value);
+            wildcard_value = tmp;
+          }
+          o_free(cur_word);
+          cur_word = ulfius_url_decode(strtok_r(NULL, ULFIUS_URL_SEPARATOR, &saveptr));
+        }
+        if (u_map_put(map, "*", wildcard_value) != U_OK) {
+          y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error u_map_put for wildcard value");
+          o_free(wildcard_value);
+          o_free(url_cpy_addr);
+          o_free(url_format_cpy_addr);
+          return U_ERROR_MEMORY;
+        }
+        o_free(wildcard_value);
+        break;
+      }
+      if (cur_word == NULL) {
+        break;
+      }
       if ((cur_word_format[0] == ':' || cur_word_format[0] == '@') && (!check_utf8 || utf8_check(cur_word, o_strlen(cur_word)) == NULL)) {
         if (u_map_has_key(map, cur_word_format+1)) {
           concat_url_param = msprintf("%s,%s", u_map_get(map, cur_word_format+1), cur_word);

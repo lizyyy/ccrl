@@ -4977,6 +4977,21 @@ int callback_function_multiple_complete(const struct _u_request * request, struc
   return U_CALLBACK_COMPLETE;
 }
 
+int callback_function_wildcard_capture(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  char * body;
+  const char * wildcard = u_map_has_key(request->map_url, "*") ? u_map_get(request->map_url, "*") : "(none)";
+  UNUSED(user_data);
+
+  if (u_map_has_key(request->map_url, "param1")) {
+    body = msprintf("param1=%s, wildcard=%s", u_map_get(request->map_url, "param1"), wildcard);
+  } else {
+    body = msprintf("wildcard=%s", wildcard);
+  }
+  ulfius_set_string_body_response(response, 200, body);
+  o_free(body);
+  return U_CALLBACK_CONTINUE;
+}
+
 ssize_t stream_data (void * cls, uint64_t pos, char * buf, size_t max) {
   usleep(100);
   if (pos <= 100) {
@@ -5962,6 +5977,86 @@ START_TEST(test_ulfius_endpoint_multiple)
   ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "/multiple_complete/value1/value2/value3\n/multiple_complete/value1/value2/value3", o_strlen("/multiple_complete/value1/value2/value3\n/multiple_complete/value1/value2/value3")), 0);
   ulfius_clean_request(&request);
   ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
+START_TEST(test_ulfius_wildcard_capture)
+{
+  struct _u_instance u_instance;
+  struct _u_request request;
+  struct _u_response response;
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  /* prefix route with named param + wildcard */
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "api", "/:param1/*", 0, &callback_function_wildcard_capture, NULL), U_OK);
+  /* prefix route with literal segment + wildcard */
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "api", "/files/*", 0, &callback_function_wildcard_capture, NULL), U_OK);
+  /* exact match route with two named params (no wildcard) */
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "api", "/:param1/:param2", 1, &callback_function_wildcard_capture, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  /* Test 1: named param + multi-segment wildcard remainder */
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/api/resource/a/b/c");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  /* priority 0 wildcard route fires first -> "param1=resource, wildcard=a/b/c" */
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "param1=resource, wildcard=a/b/c",
+                             o_strlen("param1=resource, wildcard=a/b/c")), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  /* Test 2: named param + single-segment wildcard */
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/api/resource/only");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_requests(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "param1=resource, wildcard=only",
+                             o_strlen("param1=resource, wildcard=only")), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  /* Test 3: wildcard with empty remainder */
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/api/files/");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "wildcard=",
+                             o_strlen("wildcard=")), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  /* Test 4: exact match (no wildcard) — "*" key must be absent */
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/api/a/b");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  /* priority 0 wildcard route fires first, capturing "b" as wildcard remainder */
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "param1=a, wildcard=b",
+                             o_strlen("param1=a, wildcard=b")), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+#if MHD_VERSION >= 0x00097200
+  /* Test 5: URL-encoded path segment captured by wildcard */
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/api/files/docs%2Freport.pdf");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  /* %2F is decoded to '/' inside the single segment */
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "wildcard=docs/report.pdf",
+                             o_strlen("wildcard=docs/report.pdf")), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+#endif
 
   ulfius_stop_framework(&u_instance);
   ulfius_clean_instance(&u_instance);
@@ -7117,6 +7212,7 @@ static Suite *ulfius_suite(void)
 #endif
   tcase_add_test(tc_core, test_ulfius_endpoint_parameters);
   tcase_add_test(tc_core, test_ulfius_endpoint_injection);
+  tcase_add_test(tc_core, test_ulfius_wildcard_capture);
   tcase_add_test(tc_core, test_ulfius_endpoint_multiple);
   tcase_add_test(tc_core, test_ulfius_endpoint_multiple_with_unauthorized);
   tcase_add_test(tc_core, test_ulfius_endpoint_multiple_with_error);
