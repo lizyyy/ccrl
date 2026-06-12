@@ -548,38 +548,72 @@ fn cert_expiring_within(path: &str, threshold_days: i64) -> bool {
 
 // ── credential resolution ─────────────────────────────────────────────────────
 
+/// Resolve a credential value by checking an environment variable first, then
+/// falling back to a config-file field.
+///
+/// Both sources are trimmed; empty or whitespace-only values are treated as
+/// unset so that a placeholder like `CLOUDFLARE_API_TOKEN=` does not silently
+/// shadow a valid config-file value.
+///
+/// `env_name` is the environment variable name (used in error messages only —
+/// the *value* is never logged).  `config_label` is a human-readable label for
+/// the config field (e.g. `"tls.cloudflare_api_token"`).
+fn resolve_credential(
+    env_name: &str,
+    env_value: Option<String>,
+    config_label: &str,
+    config_value: &str,
+) -> Result<String> {
+    // 1. Environment variable — trimmed, skip if blank.
+    if let Some(v) = env_value {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            return Ok(trimmed.to_string());
+        }
+        // Env var was set but blank — fall through to config, but note it.
+        debug!(
+            env_name,
+            "environment variable is set but empty; falling back to config"
+        );
+    }
+
+    // 2. Config file — trimmed, skip if blank.
+    let trimmed_cfg = config_value.trim();
+    if !trimmed_cfg.is_empty() {
+        return Ok(trimmed_cfg.to_string());
+    }
+
+    // 3. Neither source provided a usable value.
+    Err(Error::Config(format!(
+        "credential required: set {env_name} environment variable or \
+         {config_label} in the config file (neither was provided or both were empty)"
+    )))
+}
+
 /// Return the Cloudflare API token.
 ///
 /// Checks `CLOUDFLARE_API_TOKEN` env var first; falls back to the config field.
+/// The resolved value is trimmed — empty or whitespace-only values are rejected.
 fn resolve_cloudflare_token(cfg: &AppConfig) -> Result<String> {
-    if let Ok(v) = std::env::var("CLOUDFLARE_API_TOKEN") {
-        return Ok(v);
-    }
-    if !cfg.tls.cloudflare_api_token.is_empty() {
-        return Ok(cfg.tls.cloudflare_api_token.clone());
-    }
-    Err(Error::Config(
-        "Cloudflare API token required: set CLOUDFLARE_API_TOKEN env var \
-         or tls.cloudflare_api_token in config"
-            .into(),
-    ))
+    resolve_credential(
+        "CLOUDFLARE_API_TOKEN",
+        std::env::var("CLOUDFLARE_API_TOKEN").ok(),
+        "tls.cloudflare_api_token",
+        &cfg.tls.cloudflare_api_token,
+    )
 }
 
 /// Return the Cloudflare Zone ID.
 ///
 /// Checks `CLOUDFLARE_ZONE_ID` env var first; falls back to the config field.
+/// The resolved value is trimmed — empty or whitespace-only values are rejected.
 fn resolve_cloudflare_zone_id(cfg: &AppConfig) -> Result<String> {
-    if let Ok(v) = std::env::var("CLOUDFLARE_ZONE_ID") {
-        return Ok(v);
-    }
-    if !cfg.tls.cloudflare_zone_id.is_empty() {
-        return Ok(cfg.tls.cloudflare_zone_id.clone());
-    }
-    Err(Error::Config(
-        "Cloudflare Zone ID required: set CLOUDFLARE_ZONE_ID env var \
-         or tls.cloudflare_zone_id in config"
-            .into(),
-    ))
+    resolve_credential(
+        "CLOUDFLARE_ZONE_ID",
+        std::env::var("CLOUDFLARE_ZONE_ID").ok(),
+        "tls.cloudflare_zone_id",
+        &cfg.tls.cloudflare_zone_id,
+    )
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -588,36 +622,171 @@ fn resolve_cloudflare_zone_id(cfg: &AppConfig) -> Result<String> {
 mod tests {
     use super::*;
 
+    // Helper: build a minimal ServerConfig with the given Cloudflare fields.
+    fn cfg_with(token: &str, zone: &str) -> AppConfig {
+        let mut cfg = AppConfig::default();
+        cfg.tls.cloudflare_api_token = token.to_string();
+        cfg.tls.cloudflare_zone_id = zone.to_string();
+        cfg
+    }
+
+    /// Temporarily set or remove an env var for the duration of a closure,
+    /// then restore the original value.  This avoids the fragile manual
+    /// save/restore in the old tests and keeps tests hermetic.
+    fn with_env<F, R>(key: &str, value: Option<&str>, f: F) -> R
+    where
+        F: FnOnce() -> R,
+    {
+        let saved = std::env::var(key).ok();
+        match value {
+            Some(v) => unsafe { std::env::set_var(key, v) },
+            None => unsafe { std::env::remove_var(key) },
+        }
+        let result = f();
+        match saved {
+            Some(v) => unsafe { std::env::set_var(key, v) },
+            None => unsafe { std::env::remove_var(key) },
+        }
+        result
+    }
+
+    // ── resolve_credential (shared helper) ────────────────────────────────────
+
+    #[test]
+    fn env_value_takes_priority_over_config() {
+        let v = resolve_credential(
+            "TEST_ENV_PRIO",
+            Some("from-env".into()),
+            "test.field",
+            "from-config",
+        );
+        assert_eq!(v.unwrap(), "from-env");
+    }
+
+    #[test]
+    fn empty_env_falls_through_to_config() {
+        // The core bug fix: `VAR=` (empty) must NOT shadow a valid config value.
+        let v = resolve_credential(
+            "TEST_ENV_EMPTY",
+            Some(String::new()),
+            "test.field",
+            "from-config",
+        );
+        assert_eq!(v.unwrap(), "from-config");
+    }
+
+    #[test]
+    fn whitespace_only_env_falls_through_to_config() {
+        let v = resolve_credential(
+            "TEST_ENV_WS",
+            Some("   ".into()),
+            "test.field",
+            "from-config",
+        );
+        assert_eq!(v.unwrap(), "from-config");
+    }
+
+    #[test]
+    fn values_are_trimmed() {
+        let v = resolve_credential(
+            "TEST_ENV_TRIM",
+            Some("  token-with-spaces  ".into()),
+            "test.field",
+            "",
+        );
+        assert_eq!(v.unwrap(), "token-with-spaces");
+
+        let v2 = resolve_credential(
+            "TEST_ENV_TRIM2",
+            None,
+            "test.field",
+            "  config-token  ",
+        );
+        assert_eq!(v2.unwrap(), "config-token");
+    }
+
+    #[test]
+    fn both_empty_returns_error() {
+        let v = resolve_credential("TEST_ENV_BOTH", Some(String::new()), "test.field", "");
+        assert!(v.is_err());
+    }
+
+    #[test]
+    fn neither_set_returns_error() {
+        let v = resolve_credential("TEST_ENV_NONE", None, "test.field", "");
+        assert!(v.is_err());
+    }
+
+    #[test]
+    fn error_does_not_contain_secret_values() {
+        // Even if the user accidentally puts a real token in config, the error
+        // path (both empty) cannot leak it because neither value is included.
+        let v = resolve_credential("TEST_ENV_SEC", None, "test.field", "");
+        let msg = v.unwrap_err().to_string();
+        assert!(!msg.contains("secret"));
+        assert!(msg.contains("TEST_ENV_SEC"));
+        assert!(msg.contains("test.field"));
+    }
+
+    // ── resolve_cloudflare_token / resolve_cloudflare_zone_id ──────────────────
+
+    #[test]
+    fn token_env_empty_falls_back_to_config() {
+        let cfg = cfg_with("config-token", "");
+        with_env("CLOUDFLARE_API_TOKEN", None, || {
+            // Also verify empty-string env var behaves the same as unset.
+            let result = resolve_cloudflare_token(&cfg);
+            assert_eq!(result.unwrap(), "config-token");
+        });
+    }
+
+    #[test]
+    fn token_env_empty_string_falls_back_to_config() {
+        let cfg = cfg_with("config-token", "");
+        with_env("CLOUDFLARE_API_TOKEN", Some(""), || {
+            let result = resolve_cloudflare_token(&cfg);
+            assert_eq!(result.unwrap(), "config-token");
+        });
+    }
+
+    #[test]
+    fn token_env_whitespace_only_falls_back_to_config() {
+        let cfg = cfg_with("config-token", "");
+        with_env("CLOUDFLARE_API_TOKEN", Some("   "), || {
+            let result = resolve_cloudflare_token(&cfg);
+            assert_eq!(result.unwrap(), "config-token");
+        });
+    }
+
+    #[test]
+    fn token_errors_when_both_unset() {
+        let cfg = cfg_with("", "");
+        with_env("CLOUDFLARE_API_TOKEN", None, || {
+            assert!(resolve_cloudflare_token(&cfg).is_err());
+        });
+    }
+
+    #[test]
+    fn zone_id_env_empty_falls_back_to_config() {
+        let cfg = cfg_with("", "zone-from-config");
+        with_env("CLOUDFLARE_ZONE_ID", Some(""), || {
+            let result = resolve_cloudflare_zone_id(&cfg);
+            assert_eq!(result.unwrap(), "zone-from-config");
+        });
+    }
+
+    #[test]
+    fn zone_id_errors_when_both_unset() {
+        let cfg = cfg_with("", "");
+        with_env("CLOUDFLARE_ZONE_ID", None, || {
+            assert!(resolve_cloudflare_zone_id(&cfg).is_err());
+        });
+    }
+
+    // ── cert expiry ────────────────────────────────────────────────────────────
+
     #[test]
     fn cert_expiring_within_returns_true_for_missing_file() {
         assert!(cert_expiring_within("/nonexistent/path.pem", 30));
-    }
-
-    #[test]
-    fn resolve_cloudflare_token_falls_back_to_config() {
-        // Does not touch env vars — safe to run in parallel.
-        let mut cfg = crate::config::ServerConfig::default();
-        cfg.tls.cloudflare_api_token = "config-token".to_string();
-        // Temporarily clear env so config fallback is exercised.
-        let saved = std::env::var("CLOUDFLARE_API_TOKEN").ok();
-        unsafe { std::env::remove_var("CLOUDFLARE_API_TOKEN") };
-        let result = resolve_cloudflare_token(&cfg);
-        if let Some(v) = saved {
-            unsafe { std::env::set_var("CLOUDFLARE_API_TOKEN", v) };
-        }
-        assert_eq!(result.unwrap(), "config-token");
-    }
-
-    #[test]
-    fn resolve_cloudflare_token_errors_when_both_unset() {
-        // Only asserts the error case when neither source is configured.
-        let saved = std::env::var("CLOUDFLARE_API_TOKEN").ok();
-        unsafe { std::env::remove_var("CLOUDFLARE_API_TOKEN") };
-        let cfg = crate::config::ServerConfig::default(); // token field is empty
-        let result = resolve_cloudflare_token(&cfg);
-        if let Some(v) = saved {
-            unsafe { std::env::set_var("CLOUDFLARE_API_TOKEN", v) };
-        }
-        assert!(result.is_err());
     }
 }
