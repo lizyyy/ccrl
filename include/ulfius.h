@@ -1629,6 +1629,9 @@ struct _websocket_manager {
 #endif
   int                              connected; /* !< flag to know if the websocket is connected or not */
   int                              ping_sent; /* !< flag to know if the websocket has sent a ping frame or not, before receiving a pong */
+  unsigned int                     ping_interval; /* !< heartbeat: if > 0, interval in milliseconds between two automatic ping frames sent by the library, 0 disables the heartbeat */
+  unsigned int                     pong_timeout; /* !< heartbeat: if > 0, maximum time in milliseconds to wait for a pong after a ping before closing the connection, 0 means the connection is never closed on a missing pong */
+  uint64_t                         last_ping_time; /* !< heartbeat: monotonic timestamp in milliseconds of the last ping sent or pong received, managed internally by the websocket thread */
   int                              close_flag; /* !< flag to set before closing a websocket */
   MHD_socket                       mhd_sock; /* !< reference to libmicrohttpd's socket for websocket server */
   int                              tcp_sock; /* !< tcp socket for websocket client */
@@ -1966,6 +1969,25 @@ int ulfius_websocket_status(struct _websocket_manager * websocket_manager);
  */
 int ulfius_websocket_wait_close(struct _websocket_manager * websocket_manager, unsigned int timeout);
 
+/**
+ * Configure the heartbeat (keepalive) for a websocket connection
+ * When enabled, the library's internal websocket thread periodically sends a
+ * ping frame every ping_interval milliseconds. If pong_max_wait is greater than
+ * 0 and no pong frame is received within pong_max_wait milliseconds after a ping
+ * has been sent, the websocket is closed using the standard close process
+ * (same as ulfius_websocket_send_close_signal).
+ * The heartbeat is entirely handled by the library, the application does not
+ * need to create a thread of its own to send pings or to detect dead peers.
+ * This function can be called from within the websocket_manager_callback or at
+ * any time with a valid websocket_manager. Calling it with ping_interval set to
+ * 0 disables the heartbeat.
+ * @param websocket_manager the _websocket_manager to configure
+ * @param ping_interval interval in milliseconds between two ping frames, 0 disables the heartbeat
+ * @param pong_max_wait maximum time in milliseconds to wait for a pong after a ping before closing the connection, 0 to never close the connection on a missing pong
+ * @return U_OK on success, U_ERROR_PARAMS if websocket_manager is NULL
+ */
+int ulfius_websocket_set_heartbeat(struct _websocket_manager * websocket_manager, unsigned int ping_interval, unsigned int pong_max_wait);
+
 /********************************/
 /** Client websocket functions **/
 /********************************/
@@ -2093,6 +2115,18 @@ int ulfius_websocket_client_connection_status(struct _websocket_client_handler *
  * wether the websocket is open or closed, or U_WEBSOCKET_STATUS_ERROR on error
  */
 int ulfius_websocket_client_connection_wait_close(struct _websocket_client_handler * websocket_client_handler, unsigned int timeout);
+
+/**
+ * Configure the heartbeat (keepalive) for a websocket client connection
+ * See ulfius_websocket_set_heartbeat for the detailed behaviour. The heartbeat
+ * is handled by the library's internal websocket thread, the application does
+ * not need to create a thread of its own.
+ * @param websocket_client_handler the handler to the websocket connection
+ * @param ping_interval interval in milliseconds between two ping frames, 0 disables the heartbeat
+ * @param pong_max_wait maximum time in milliseconds to wait for a pong after a ping before closing the connection, 0 to never close the connection on a missing pong
+ * @return U_OK on success, U_ERROR_PARAMS on error
+ */
+int ulfius_websocket_client_connection_set_heartbeat(struct _websocket_client_handler * websocket_client_handler, unsigned int ping_interval, unsigned int pong_max_wait);
 
 /**
  * Set values for a struct _u_request to open a websocket

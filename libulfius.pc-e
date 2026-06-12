@@ -1,0 +1,13 @@
+prefix=/usr/local
+exec_prefix=/usr/local
+libdir=${prefix}/lib
+includedir=${prefix}/include
+
+Name: ulfius
+Description: Web Framework to build REST APIs, Webservices or any HTTP endpoint in C language. Can stream large amount of data, integrate JSON data with Jansson, and create websocket services
+URL: https://github.com/babelouest/ulfius/issues
+Version: 2.7.16
+Requires: 
+Requires.private: 
+Libs: -L${libdir} -lulfius -lorcania @LIB_YDER@ 
+Cflags: -I${includedir}
