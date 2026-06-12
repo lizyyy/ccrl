@@ -3,6 +3,7 @@
  */
 
 //System Includes
+#include <cstdio>
 #include <format>
 #include <thread>
 #include <vector>
@@ -95,18 +96,35 @@ namespace restbed
     void Service::stop( void )
     {
         m_pimpl->m_uptime = steady_clock::time_point::min( );
-        
+
         if ( m_pimpl->m_io_context not_eq nullptr )
         {
             m_pimpl->m_io_context->stop( );
         }
-        
+
         if ( m_pimpl->m_workers_stopped )
         {
             m_pimpl->m_workers_stopped->wait_for( seconds( 1 ) );
             m_pimpl->m_workers_stopped.reset( );
         }
-        
+
+#ifdef BUILD_IPC
+        if ( m_pimpl->m_ipc_acceptor )
+        {
+            m_pimpl->m_ipc_acceptor->close( );
+            m_pimpl->m_ipc_acceptor.reset( );
+        }
+
+        if ( m_pimpl->m_settings not_eq nullptr )
+        {
+            const auto ipc_path = m_pimpl->m_settings->get_ipc_path( );
+            if ( not ipc_path.empty( ) )
+            {
+                ::remove( ipc_path.data( ) );
+            }
+        }
+#endif
+
         if ( m_pimpl->m_logger not_eq nullptr )
         {
             m_pimpl->log( Logger::INFO, "Service halted." );

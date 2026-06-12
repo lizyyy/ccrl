@@ -36,7 +36,7 @@ namespace restbed
             
             std::string m_root = "/";
             
-            std::string m_ipc_path = "/tmp/restbed.sock";
+            std::string m_ipc_path = "";
             
             bool m_reuse_address = true;
             

@@ -49,7 +49,9 @@ check_PROGRAMS = \
     web_socket_frame_parse_regression_suite
 
 if BUILD_IPC
-check_PROGRAMS += ipc_connection_timeout_error_handler_regression_suite
+check_PROGRAMS += \
+    ipc_connection_timeout_error_handler_regression_suite \
+    ipc_stale_socket_cleanup_suite
 endif
 
 TESTS = $(check_PROGRAMS)
@@ -101,5 +103,6 @@ web_socket_frame_parse_regression_suite_LDFLAGS                        = -static
 
 if BUILD_IPC
 ipc_connection_timeout_error_handler_regression_suite_SOURCES          = ipc_connection_timeout_error_handler_regression_suite.cpp
+ipc_stale_socket_cleanup_suite_SOURCES                                  = ipc_stale_socket_cleanup_suite.cpp
 endif
 endif

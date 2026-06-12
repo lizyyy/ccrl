@@ -277,13 +277,43 @@ namespace restbed
         void ServiceImpl::ipc_start( void )
         {
             const string location = m_settings->get_ipc_path( );
+
+            if ( location.empty( ) )
+            {
+                return;
+            }
+
+            // Only remove the socket file if it is confirmed stale.  A socket
+            // is stale when no process is listening on it — we probe with a
+            // non-blocking connect.  If the connect succeeds the socket
+            // belongs to a live service and we must not clobber it.
+            {
+                asio::io_context probe_io;
+                stream_protocol::socket probe( probe_io );
+                error_code probe_error;
+                probe.connect( stream_protocol::endpoint( location ), probe_error );
+
+                if ( not probe_error )
+                {
+                    // A live process is accepting connections on this socket.
+                    error_code ignored;
+                    probe.close( ignored );
+                    throw std::runtime_error(
+                        std::format( "IPC socket '{}' is already in use by another process.", location ) );
+                }
+
+                // Connect failed — the socket file (if any) is stale.
+                error_code ignored;
+                probe.close( ignored );
+            }
+
             ::remove( location.data( ) );
-            
+
             m_ipc_acceptor = make_shared< stream_protocol::acceptor >( *m_io_context, stream_protocol::endpoint( location ) );
             m_ipc_acceptor->set_option( socket_base::reuse_address( m_settings->get_reuse_address( ) ) );
             m_ipc_acceptor->listen( m_settings->get_connection_limit( ) );
             ipc_listen( );
-            
+
             log( Logger::INFO, std::format( "Service accepting HTTP connections at '{}'.",  location ) );
         }
         
