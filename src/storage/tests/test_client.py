@@ -1,10 +1,16 @@
 import re
 from typing import Dict
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from httpx import AsyncClient, Client, Timeout
+from httpx import AsyncClient, Client, Headers, Response, Timeout
 from storage3 import AsyncStorageClient, SyncStorageClient
+from storage3._async.file_api import AsyncBucketProxy
+from storage3._sync.file_api import SyncBucketProxy
 from storage3.constants import DEFAULT_TIMEOUT
+from yarl import URL
+
+_LIST_V2_RESPONSE = b'{"hasNext": false, "folders": [], "objects": []}'
 
 
 @pytest.fixture
@@ -118,3 +124,81 @@ def test_custom_timeout(valid_url, valid_headers) -> None:
         url=valid_url, headers=valid_headers, timeout=custom_timeout
     )
     assert sync_client._client.timeout == Timeout(custom_timeout)
+
+
+def _make_sync_proxy() -> SyncBucketProxy:
+    return SyncBucketProxy(
+        id="test-bucket",
+        _base_url=URL("https://example.com/storage/v1"),
+        _headers=Headers({"authorization": "Bearer tok"}),
+        _client=Mock(spec=Client),
+    )
+
+
+def _make_async_proxy() -> AsyncBucketProxy:
+    return AsyncBucketProxy(
+        id="test-bucket",
+        _base_url=URL("https://example.com/storage/v1"),
+        _headers=Headers({"authorization": "Bearer tok"}),
+        _client=Mock(spec=AsyncClient),
+    )
+
+
+def _fake_response() -> Mock:
+    resp = Mock(spec=Response)
+    resp.content = _LIST_V2_RESPONSE
+    return resp
+
+
+def test_sync_list_v2_sends_withDelimiter() -> None:
+    proxy = _make_sync_proxy()
+    with patch.object(proxy, "_request", return_value=_fake_response()) as mock_req:
+        proxy.list_v2({"with_delimiter": True, "prefix": "folder/"})
+
+    mock_req.assert_called_once()
+    body = mock_req.call_args.kwargs.get("json") or mock_req.call_args[1].get("json")
+    assert "withDelimiter" in body
+    assert "with_delimiter" not in body
+    assert body["withDelimiter"] is True
+    assert body["prefix"] == "folder/"
+
+
+@pytest.mark.asyncio
+async def test_async_list_v2_sends_withDelimiter() -> None:
+    proxy = _make_async_proxy()
+    with patch.object(
+        proxy, "_request", new_callable=AsyncMock, return_value=_fake_response()
+    ) as mock_req:
+        await proxy.list_v2({"with_delimiter": True, "prefix": "folder/"})
+
+    mock_req.assert_called_once()
+    body = mock_req.call_args.kwargs.get("json") or mock_req.call_args[1].get("json")
+    assert "withDelimiter" in body
+    assert "with_delimiter" not in body
+    assert body["withDelimiter"] is True
+    assert body["prefix"] == "folder/"
+
+
+def test_sync_list_v2_without_delimiter() -> None:
+    proxy = _make_sync_proxy()
+    with patch.object(proxy, "_request", return_value=_fake_response()) as mock_req:
+        proxy.list_v2({"prefix": "folder/", "limit": 10})
+
+    body = mock_req.call_args.kwargs.get("json") or mock_req.call_args[1].get("json")
+    assert "withDelimiter" not in body
+    assert "with_delimiter" not in body
+    assert body == {"prefix": "folder/", "limit": 10}
+
+
+@pytest.mark.asyncio
+async def test_async_list_v2_without_delimiter() -> None:
+    proxy = _make_async_proxy()
+    with patch.object(
+        proxy, "_request", new_callable=AsyncMock, return_value=_fake_response()
+    ) as mock_req:
+        await proxy.list_v2({"prefix": "folder/", "limit": 10})
+
+    body = mock_req.call_args.kwargs.get("json") or mock_req.call_args[1].get("json")
+    assert "withDelimiter" not in body
+    assert "with_delimiter" not in body
+    assert body == {"prefix": "folder/", "limit": 10}

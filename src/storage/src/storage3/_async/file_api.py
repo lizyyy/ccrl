@@ -451,6 +451,8 @@ class AsyncBucketActionsMixin:
         options: Optional[SearchV2Options] = None,
     ) -> SearchV2Result:
         body = {**options} if options else {}
+        if "with_delimiter" in body:
+            body["withDelimiter"] = body.pop("with_delimiter")
         response = await self._request(
             "POST",
             ["object", "list-v2", self.id],
