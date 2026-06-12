@@ -371,15 +371,17 @@ namespace restbed
             {
                 return false;
             }
-            
+
             for ( const auto& path : paths )
             {
-                if ( m_resource_routes.count( path ) )
+                const string sanitised = sanitise_path( path );
+
+                if ( m_resource_routes.count( sanitised ) )
                 {
                     return false;
                 }
             }
-            
+
             return true;
         }
         
