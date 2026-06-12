@@ -63,6 +63,7 @@
 #include <pthread.h>
 #include <syslog.h>
 #include <errno.h>
+#include <dirent.h>
 #endif
 
 #ifdef __CYGWIN__
@@ -236,6 +237,7 @@ int socks5_udp_build_hdr(unsigned char *buf, PROXYSOCKADDRTYPE *addr);
 extern struct auth authfuncs[];
 
 int reload (void);
+char *dir_fingerprint(const char *dirpath);
 extern int paused;
 extern int demon;
 

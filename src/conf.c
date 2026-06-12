@@ -713,18 +713,103 @@ static int h_pidfile(int argc, unsigned char **argv){
 	return 0;
 }
 
+/*
+ * Build a fingerprint string for a directory: sorted list of regular-file
+ * entries with their mtime and size.  Returns NULL on error.
+ */
+char *dir_fingerprint(const char *dirpath){
+	DIR *dir;
+	struct dirent *ent;
+	char **names = NULL;
+	int count = 0, cap = 0;
+	int i, j;
+	char *fp = NULL;
+	size_t fplen = 0;
+
+	dir = opendir(dirpath);
+	if(!dir) return NULL;
+
+	while((ent = readdir(dir)) != NULL){
+		if(ent->d_name[0] == '.') continue;
+		if(count >= cap){
+			char **tmp;
+			cap = cap ? cap * 2 : 32;
+			tmp = realloc(names, cap * sizeof(char *));
+			if(!tmp){
+				for(j = 0; j < count; j++) free(names[j]);
+				free(names);
+				closedir(dir);
+				return NULL;
+			}
+			names = tmp;
+		}
+		names[count++] = strdup(ent->d_name);
+	}
+	closedir(dir);
+
+	/* insertion sort for deterministic order */
+	for(i = 1; i < count; i++){
+		char *key = names[i];
+		j = i - 1;
+		while(j >= 0 && strcmp(names[j], key) > 0){
+			names[j + 1] = names[j];
+			j--;
+		}
+		names[j + 1] = key;
+	}
+
+	for(i = 0; i < count; i++){
+		char path[4096];
+		struct stat sb;
+		char entry[4352];
+		int n;
+
+		n = snprintf(path, sizeof(path), "%s/%s", dirpath, names[i]);
+		if(n < 0 || (size_t)n >= sizeof(path)){ free(names[i]); continue; }
+		if(stat(path, &sb)){ free(names[i]); continue; }
+		if(!S_ISREG(sb.st_mode)){ free(names[i]); continue; }
+
+		snprintf(entry, sizeof(entry), "%s:%ld:%ld\n",
+			names[i], (long)sb.st_mtime, (long)sb.st_size);
+		{
+			size_t elen = strlen(entry);
+			char *tmp = realloc(fp, fplen + elen + 1);
+			if(!tmp){ free(fp); fp = NULL; break; }
+			fp = tmp;
+			memcpy(fp + fplen, entry, elen);
+			fplen += elen;
+			fp[fplen] = '\0';
+		}
+		free(names[i]);
+	}
+	free(names);
+	if(!fp) fp = strdup("");
+	return fp;
+}
+
 static int h_monitor(int argc, unsigned char **argv){
   struct filemon * fm;
+  struct stat sb;
 
 	fm = malloc(sizeof (struct filemon));
 	if(!fm) return 21;
-	if(stat((char *)argv[1], &fm->sb)){
+	fm->dirfp = NULL;
+	if(stat((char *)argv[1], &sb)){
 		free(fm);
 		fprintf(stderr, "Warning: file %s doesn't exist on line %d\n", argv[1], linenum);
 	}
-	else {
+	else if(S_ISDIR(sb.st_mode)){
 		fm->path = strdup((char *)argv[1]);
-		if(!fm->path) return 21;
+		if(!fm->path){ free(fm); return 21; }
+		fm->sb = sb;
+		fm->dirfp = dir_fingerprint((char *)argv[1]);
+		fm->next = conf.fmon;
+		conf.fmon = fm;
+	}
+	else {
+		fm->sb = sb;
+		fm->path = strdup((char *)argv[1]);
+		if(!fm->path){ free(fm); return 21; }
 		fm->next = conf.fmon;
 		conf.fmon = fm;
 	}
@@ -1943,6 +2028,7 @@ void freeconf(struct extparam *confp){
  }
  for(; fm; fm = (struct filemon *)itfree(fm, fm->next)){
 	if(fm->path) free(fm->path);
+	if(fm->dirfp) free(fm->dirfp);
  }
  if(logformat) {
 	free(logformat);

@@ -669,6 +669,7 @@ struct clientparam {
 struct filemon {
 	char * path;
 	struct stat sb;
+	char * dirfp;	/* directory fingerprint (NULL for regular files) */
 	struct filemon *next;
 };
 

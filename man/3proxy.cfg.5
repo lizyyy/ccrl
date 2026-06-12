@@ -1099,6 +1099,13 @@ and
 .br
  If file monitored changes in modification time or size, 3proxy reloads
 configuration within one minute. Any number of files may be monitored.
+.br
+ If the path is a directory, 3proxy monitors all regular files inside it.
+A reload is triggered when a file is added, removed, or replaced (including
+atomic replacement via rename).  Changes to nested subdirectories are not
+tracked.  This is convenient for split-config layouts such as
+\fI/etc/3proxy/conf.d\fR where individual snippets are managed
+independently.
 
 .br
 .BR setuid

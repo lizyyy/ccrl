@@ -257,7 +257,19 @@ void cyclestep(void){
 		struct stat sb;
 
 		for(fm=conf.fmon; fm; fm=fm->next){
-			if(!stat(fm->path, &sb)){
+			if(fm->dirfp){
+				char *newfp = dir_fingerprint(fm->path);
+				if(newfp){
+					if(!fm->dirfp || strcmp(fm->dirfp, newfp) != 0){
+						free(fm->dirfp);
+						fm->dirfp = newfp;
+						stat(fm->path, &fm->sb);
+						conf.needreload = 1;
+					}
+					else free(newfp);
+				}
+			}
+			else if(!stat(fm->path, &sb)){
 				if(fm->sb.st_mtime != sb.st_mtime || fm->sb.st_size != sb.st_size){
 					stat(fm->path, &fm->sb);
 					conf.needreload = 1;
