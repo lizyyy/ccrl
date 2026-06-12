@@ -28,6 +28,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 #include <string>
@@ -291,6 +292,35 @@ TEST_F(HTTP, http3_literal_header_fills_buffer)
 
 namespace {
 
+// Encode bytes as base64url without padding, per RFC 8484 DoH GET requirements.
+std::string Base64UrlEncode(const std::vector<uint8_t> &data)
+{
+	static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+	std::string out;
+	size_t n = data.size();
+	size_t i = 0;
+	while (i + 3 <= n) {
+		uint32_t v = ((uint32_t)data[i] << 16) | ((uint32_t)data[i + 1] << 8) | (uint32_t)data[i + 2];
+		out.push_back(tbl[(v >> 18) & 0x3f]);
+		out.push_back(tbl[(v >> 12) & 0x3f]);
+		out.push_back(tbl[(v >> 6) & 0x3f]);
+		out.push_back(tbl[v & 0x3f]);
+		i += 3;
+	}
+	size_t rem = n - i;
+	if (rem == 1) {
+		uint32_t v = (uint32_t)data[i] << 16;
+		out.push_back(tbl[(v >> 18) & 0x3f]);
+		out.push_back(tbl[(v >> 12) & 0x3f]);
+	} else if (rem == 2) {
+		uint32_t v = ((uint32_t)data[i] << 16) | ((uint32_t)data[i + 1] << 8);
+		out.push_back(tbl[(v >> 18) & 0x3f]);
+		out.push_back(tbl[(v >> 12) & 0x3f]);
+		out.push_back(tbl[(v >> 6) & 0x3f]);
+	}
+	return out;
+}
+
 class HTTP1DoHClient {
 public:
 	HTTP1DoHClient() : fd_(-1) {}
@@ -395,6 +425,74 @@ public:
 		return !response->empty();
 	}
 
+	// Send a raw HTTP/1.1 request, then parse the status code and body (using Content-Length).
+	bool SendRawRequest(const std::string& http_request, int* status_code, std::vector<uint8_t>* body) {
+		if (fd_ < 0) return false;
+
+		const char* data = http_request.c_str();
+		size_t total_sent = 0;
+		while (total_sent < http_request.size()) {
+			ssize_t sent = send(fd_, data + total_sent, http_request.size() - total_sent, 0);
+			if (sent <= 0) return false;
+			total_sent += sent;
+		}
+
+		// Read until we have the full header block.
+		std::string buffer;
+		char buf[4096];
+		size_t header_end = std::string::npos;
+		while (header_end == std::string::npos) {
+			ssize_t n = recv(fd_, buf, sizeof(buf), 0);
+			if (n <= 0) break;
+			buffer.append(buf, n);
+			header_end = buffer.find("\r\n\r\n");
+		}
+		if (header_end == std::string::npos) return false;
+
+		// Status line: "HTTP/1.1 <code> <msg>".
+		size_t sp = buffer.find(' ');
+		if (sp == std::string::npos) return false;
+		if (status_code) *status_code = atoi(buffer.c_str() + sp + 1);
+
+		// Content-Length (smartdns emits this exact header casing for both success and error).
+		std::string headers = buffer.substr(0, header_end);
+		size_t content_length = 0;
+		bool have_cl = false;
+		size_t cl = headers.find("Content-Length:");
+		if (cl != std::string::npos) {
+			cl += sizeof("Content-Length:") - 1;
+			while (cl < headers.size() && headers[cl] == ' ') cl++;
+			content_length = strtoul(headers.c_str() + cl, nullptr, 10);
+			have_cl = true;
+		}
+
+		std::vector<uint8_t> b;
+		size_t body_start = header_end + 4;
+		if (body_start < buffer.size()) {
+			b.insert(b.end(), reinterpret_cast<const uint8_t*>(buffer.data() + body_start),
+					 reinterpret_cast<const uint8_t*>(buffer.data() + buffer.size()));
+		}
+		if (have_cl) {
+			while (b.size() < content_length) {
+				ssize_t n = recv(fd_, buf, sizeof(buf), 0);
+				if (n <= 0) break;
+				b.insert(b.end(), reinterpret_cast<uint8_t*>(buf), reinterpret_cast<uint8_t*>(buf) + n);
+			}
+		}
+		if (body) *body = b;
+		return true;
+	}
+
+	// Build and send a DoH GET request (RFC 8484): GET /dns-query?dns=<base64url, unpadded>.
+	bool QueryGet(const std::vector<uint8_t>& request, int* status_code, std::vector<uint8_t>* response) {
+		std::string b64 = Base64UrlEncode(request);
+		std::string http_request = "GET /dns-query?dns=" + b64 + " HTTP/1.1\r\n";
+		http_request += "Host: localhost\r\n";
+		http_request += "Accept: application/dns-message\r\n";
+		http_request += "\r\n";
+		return SendRawRequest(http_request, status_code, response);
+	}
+
 private:
 	int fd_;
 };
@@ -437,6 +535,17 @@ bool DnsResponseHasAnswer(const std::vector<uint8_t>& response) {
 	int answer_count = 0;
 	dns_get_rrs_start(packet, DNS_RRS_AN, &answer_count);
 	return packet->head.qr == DNS_QR_ANSWER && packet->head.rcode == DNS_RC_NOERROR && answer_count > 0;
+}
+
+// Open a fresh connection, send a raw GET for the given request-target, and return the status code.
+bool DoHGetStatus(int port, const std::string& target, int* status_code) {
+	HTTP1DoHClient client;
+	if (!client.Connect("127.0.0.1", port)) return false;
+	std::string http_request = "GET " + target + " HTTP/1.1\r\n";
+	http_request += "Host: localhost\r\n";
+	http_request += "\r\n";
+	std::vector<uint8_t> body;
+	return client.SendRawRequest(http_request, status_code, &body);
 }
 
 } // namespace
@@ -488,16 +597,55 @@ log-level debug
 
 TEST(HTTP_DNS, GetRequest)
 {
-	// Test GET request with base64 encoded query
 	smartdns::Server server;
 	server.Start(R"""(bind-http [::]:60082
 address /get-test.com/3.3.3.3
 log-level debug
 )""");
+	usleep(200000); // Wait for server to start
 
-	// For GET request, we need to send query as base64 in URL parameter
-	// This is more complex, so we'll skip for now and focus on POST
-	// The test above already validates POST works
+	// 1. Valid GET: base64url-encoded DNS wire query -> 200 with a valid answer.
+	{
+		HTTP1DoHClient client;
+		ASSERT_TRUE(client.Connect("127.0.0.1", 60082));
+
+		auto query = BuildDnsQuery("get-test.com", 0x4321);
+		ASSERT_FALSE(query.empty());
+
+		int status = 0;
+		std::vector<uint8_t> response;
+		ASSERT_TRUE(client.QueryGet(query, &status, &response));
+		EXPECT_EQ(status, 200);
+		EXPECT_TRUE(DnsResponseHasAnswer(response));
+	}
+
+	// 2. Missing "dns" parameter -> 400 Bad Request.
+	{
+		int status = 0;
+		ASSERT_TRUE(DoHGetStatus(60082, "/dns-query", &status));
+		EXPECT_EQ(status, 400);
+	}
+
+	// 3. "dns" is valid base64url but decodes to an invalid DNS message -> 400.
+	{
+		int status = 0;
+		ASSERT_TRUE(DoHGetStatus(60082, "/dns-query?dns=AAAA", &status));
+		EXPECT_EQ(status, 400);
+	}
+
+	// 4. "dns" is not valid base64url -> 400.
+	{
+		int status = 0;
+		ASSERT_TRUE(DoHGetStatus(60082, "/dns-query?dns=@@@invalid@@@", &status));
+		EXPECT_EQ(status, 400);
+	}
+
+	// 5. Wrong path -> 404 Not Found.
+	{
+		int status = 0;
+		ASSERT_TRUE(DoHGetStatus(60082, "/not-dns-query?dns=AAAA", &status));
+		EXPECT_EQ(status, 404);
+	}
 }
 
 TEST(HTTP_DNS, ServerReuse)
