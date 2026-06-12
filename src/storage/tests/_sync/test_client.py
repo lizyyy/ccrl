@@ -719,6 +719,35 @@ def test_client_create_signed_upload_url_error(
             storage_file_client.create_signed_upload_url("test.txt")
 
 
+@pytest.mark.parametrize(
+    "options,expected_header",
+    [
+        ({"upsert": True}, "true"),
+        ({"upsert": "true"}, "true"),
+    ],
+)
+def test_client_create_signed_upload_url_upsert_header(
+    storage_file_client: SyncBucketProxy,
+    options: dict,
+    expected_header: str,
+) -> None:
+    """Ensure x-upsert header is set correctly when passing dict options"""
+    mock_response = Mock(spec=Response)
+    mock_response.json.return_value = {
+        "url": "/object/upload/sign/bucket/test.txt?token=abc123"
+    }
+
+    with patch.object(
+        storage_file_client._client, "request", new_callable=Mock
+    ) as mock_request:
+        mock_request.return_value = mock_response
+
+        storage_file_client.create_signed_upload_url("test.txt", options)
+
+        headers = mock_request.call_args.kwargs["headers"]
+        assert headers["x-upsert"] == expected_header
+
+
 def test_client_create_signed_urls_with_download(
     storage_file_client: SyncBucketProxy, multi_file: list[FileForTesting]
 ) -> None:
