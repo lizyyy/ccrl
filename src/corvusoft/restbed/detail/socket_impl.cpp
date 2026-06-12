@@ -348,26 +348,43 @@ namespace restbed
 
                 with_active_stream( [ this, self = shared_from_this() ]( auto & stream )
                 {
-                    asio::async_write( stream, asio::buffer( get<0>( m_pending_writes.front() ).data( ), get<0>( m_pending_writes.front() ).size( ) ), asio::bind_executor( *m_strand, [ this, self ]( const error_code & error, size_t length )
+                    auto& buffer = get<0>( m_pending_writes.front() );
+                    asio::async_write( stream, asio::buffer( buffer.data( ), buffer.size( ) ), asio::bind_executor( *m_strand, [ this, self ]( const error_code & error, size_t length )
                     {
                         m_timer->cancel( );
-                        auto callback = get<2>( m_pending_writes.front() );
+                        auto callback = get<3>( m_pending_writes.front() );
                         auto& retries = get<1>( m_pending_writes.front() );
                         auto& buffer = get<0>( m_pending_writes.front() );
+                        auto& total_sent = get<2>( m_pending_writes.front() );
 
-                        if ( length < buffer.size() &&  retries < MAX_WRITE_RETRIES &&  error not_eq asio::error::operation_aborted )
+                        total_sent += length;
+
+                        if ( error == asio::error::operation_aborted )
+                        {
+                            m_pending_writes.pop();
+                        }
+                        else if ( error )
+                        {
+                            m_pending_writes.pop();
+                            callback( error, total_sent );
+                        }
+                        else if ( length >= buffer.size() )
+                        {
+                            // The buffer has been fully written.
+                            m_pending_writes.pop();
+                            callback( error, total_sent );
+                        }
+                        else if ( retries < MAX_WRITE_RETRIES )
                         {
                             ++retries;
                             buffer.erase( buffer.begin(), buffer.begin() + length );
+                            write();
+                            return;
                         }
                         else
                         {
                             m_pending_writes.pop();
-                        }
-
-                        if ( error not_eq asio::error::operation_aborted )
-                        {
-                            callback( error, length );
+                            callback( asio::error::timed_out, total_sent );
                         }
 
                         if ( !m_pending_writes.empty() )
@@ -381,7 +398,9 @@ namespace restbed
             {
                 while ( !m_pending_writes.empty() )
                 {
+                    auto callback = get<3>( m_pending_writes.front() );
                     m_pending_writes.pop();
+                    callback( asio::error::not_connected, 0 );
                 }
             }
         }
@@ -389,7 +408,8 @@ namespace restbed
         void SocketImpl::write_helper( const Bytes& data, const function< void ( const error_code&, size_t ) >& callback )
         {
             const uint8_t retries = 0;
-            m_pending_writes.push( make_tuple( data, retries, callback ) );
+            const size_t total_sent = 0;
+            m_pending_writes.push( make_tuple( data, retries, total_sent, callback ) );
 
             if ( m_pending_writes.size() == 1 )
             {
