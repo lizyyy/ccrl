@@ -7104,6 +7104,162 @@ START_TEST(test_ulfius_client_certificate)
 END_TEST
 #endif
 
+int callback_function_file_metadata(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(response);
+  UNUSED(user_data);
+  // Check that we have the file content, filename, content_type, and transfer_encoding
+  ck_assert_ptr_ne(u_map_get(request->map_post_body, "file1"), NULL);
+  ck_assert_str_eq("test.txt", u_map_get(request->map_post_body, "file1_filename"));
+  ck_assert_str_eq("text/plain", u_map_get(request->map_post_body, "file1_content_type"));
+  // transfer_encoding may or may not be present depending on curl behavior
+  return U_CALLBACK_CONTINUE;
+}
+
+int callback_function_duplicate_file_fields(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(response);
+  UNUSED(user_data);
+  // Check that we have both files with the same key name
+  ck_assert_ptr_ne(u_map_get(request->map_post_body, "files"), NULL);
+  ck_assert_str_eq("file1.txt", u_map_get(request->map_post_body, "files_filename"));
+  ck_assert_str_eq("text/plain", u_map_get(request->map_post_body, "files_content_type"));
+  // The second file should not overwrite the first metadata
+  return U_CALLBACK_CONTINUE;
+}
+
+int callback_function_file_utf8_check(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(response);
+  UNUSED(user_data);
+  // With UTF-8 check enabled, binary filename should be rejected
+  ck_assert_int_eq(u_map_has_key(request->map_post_body, "binary_file"), 0);
+  ck_assert_int_eq(u_map_has_key(request->map_post_body, "binary_file_filename"), 0);
+  // But text file should be accepted
+  ck_assert_ptr_ne(u_map_get(request->map_post_body, "text_file"), NULL);
+  ck_assert_str_eq("texte.txt", u_map_get(request->map_post_body, "text_file_filename"));
+  return U_CALLBACK_CONTINUE;
+}
+
+START_TEST(test_ulfius_file_upload_metadata)
+{
+  struct _u_instance u_instance;
+  CURL *curl;
+  curl_mime *form = NULL;
+  curl_mimepart *field = NULL;
+  struct curl_slist *headerlist = NULL;
+  static const char buf[] = "Expect:";
+
+  // Test 1: File upload with content-type metadata
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "POST", "upload", NULL, 0, &callback_function_file_metadata, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  curl = curl_easy_init();
+  if(curl) {
+    form = curl_mime_init(curl);
+
+    field = curl_mime_addpart(form);
+    curl_mime_name(field, "file1");
+    curl_mime_data(field, "This is test content", CURL_ZERO_TERMINATED);
+    curl_mime_filename(field, "test.txt");
+    curl_mime_type(field, "text/plain");
+
+    headerlist = curl_slist_append(headerlist, buf);
+
+    curl_easy_setopt(curl, CURLOPT_URL, "http://localhost:8080/upload");
+    curl_easy_setopt(curl, CURLOPT_MIMEPOST, form);
+
+    ck_assert_int_eq(curl_easy_perform(curl), CURLE_OK);
+
+    curl_easy_cleanup(curl);
+    curl_mime_free(form);
+    curl_slist_free_all(headerlist);
+    headerlist = NULL;
+  }
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+
+  // Test 2: Duplicate file fields (same key name)
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "POST", "upload", NULL, 0, &callback_function_duplicate_file_fields, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  curl = curl_easy_init();
+  if(curl) {
+    form = curl_mime_init(curl);
+
+    // First file with key "files"
+    field = curl_mime_addpart(form);
+    curl_mime_name(field, "files");
+    curl_mime_data(field, "First file content", CURL_ZERO_TERMINATED);
+    curl_mime_filename(field, "file1.txt");
+    curl_mime_type(field, "text/plain");
+
+    // Second file with same key "files"
+    field = curl_mime_addpart(form);
+    curl_mime_name(field, "files");
+    curl_mime_data(field, "Second file content", CURL_ZERO_TERMINATED);
+    curl_mime_filename(field, "file2.txt");
+    curl_mime_type(field, "application/pdf");
+
+    headerlist = curl_slist_append(headerlist, buf);
+
+    curl_easy_setopt(curl, CURLOPT_URL, "http://localhost:8080/upload");
+    curl_easy_setopt(curl, CURLOPT_MIMEPOST, form);
+
+    ck_assert_int_eq(curl_easy_perform(curl), CURLE_OK);
+
+    curl_easy_cleanup(curl);
+    curl_mime_free(form);
+    curl_slist_free_all(headerlist);
+    headerlist = NULL;
+  }
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+
+  // Test 3: UTF-8 check with file uploads
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  u_instance.check_utf8 = 1;  // Enable UTF-8 check
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "POST", "upload", NULL, 0, &callback_function_file_utf8_check, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  curl = curl_easy_init();
+  if(curl) {
+    form = curl_mime_init(curl);
+
+    // Text file with valid UTF-8 filename
+    field = curl_mime_addpart(form);
+    curl_mime_name(field, "text_file");
+    curl_mime_data(field, "Text content", CURL_ZERO_TERMINATED);
+    curl_mime_filename(field, "texte.txt");
+    curl_mime_type(field, "text/plain");
+
+    // Binary file with invalid UTF-8 in data (should be rejected)
+    field = curl_mime_addpart(form);
+    curl_mime_name(field, "binary_file");
+    char binary_data[] = {(char)0xFF, (char)0xFE, 0x00, 0x01};
+    curl_mime_data(field, binary_data, 4);
+    curl_mime_filename(field, "data.bin");
+    curl_mime_type(field, "application/octet-stream");
+
+    headerlist = curl_slist_append(headerlist, buf);
+
+    curl_easy_setopt(curl, CURLOPT_URL, "http://localhost:8080/upload");
+    curl_easy_setopt(curl, CURLOPT_MIMEPOST, form);
+
+    ck_assert_int_eq(curl_easy_perform(curl), CURLE_OK);
+
+    curl_easy_cleanup(curl);
+    curl_mime_free(form);
+    curl_slist_free_all(headerlist);
+    headerlist = NULL;
+  }
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
 static Suite *ulfius_suite(void)
 {
   Suite *s;
@@ -7139,6 +7295,7 @@ static Suite *ulfius_suite(void)
   tcase_add_test(tc_core, test_ulfius_large_posts_check_utf8_no);
   tcase_add_test(tc_core, test_ulfius_large_posts_check_utf8_yes);
   tcase_add_test(tc_core, test_ulfius_post_processor_flag);
+  tcase_add_test(tc_core, test_ulfius_file_upload_metadata);
   tcase_add_test(tc_core, test_ulfius_send_http_request);
   tcase_add_test(tc_core, test_ulfius_send_http_request_with_limit);
 #ifndef U_DISABLE_GNUTLS

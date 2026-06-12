@@ -252,7 +252,7 @@ struct _u_request {
   struct _u_map *      map_url; /* !< map containing the url variables, both from the route and the ?key=value variables */
   struct _u_map *      map_header; /* !< map containing the header variables */
   struct _u_map *      map_cookie; /* !< map containing the cookie variables */
-  struct _u_map *      map_post_body; /* !< map containing the post body variables (if available) */
+  struct _u_map *      map_post_body; /* !< map containing the post body variables (if available), for file uploads in multipart/form-data without file_upload_callback, companion keys are added: <key>_filename for the filename, <key>_content_type for the MIME type, and <key>_transfer_encoding for the transfer encoding */
   unsigned char *      binary_body; /* !< raw body */
   size_t               binary_body_length; /* !< length of raw body */
   unsigned int         callback_position; /* !< position of the current callback function in the callback list, starts at 0 */
