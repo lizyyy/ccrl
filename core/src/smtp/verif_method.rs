@@ -203,6 +203,30 @@ impl VerifMethod {
 			}
 		};
 
+		match &self.mimecast {
+			MimecastVerifMethod::Smtp(c) => {
+				if let Some(proxy_id) = &c.proxy {
+					self.proxies.get(proxy_id).ok_or_else(|| {
+						VerifMethodError::InvalidProxies(format!(
+							"Invalid Mimecast proxy {proxy_id}"
+						))
+					})?;
+				}
+			}
+		};
+
+		match &self.proofpoint {
+			ProofpointVerifMethod::Smtp(c) => {
+				if let Some(proxy_id) = &c.proxy {
+					self.proxies.get(proxy_id).ok_or_else(|| {
+						VerifMethodError::InvalidProxies(format!(
+							"Invalid Proofpoint proxy {proxy_id}"
+						))
+					})?;
+				}
+			}
+		};
+
 		match &self.everything_else {
 			EverythingElseVerifMethod::Smtp(c) => {
 				if let Some(proxy_id) = &c.proxy {
@@ -444,7 +468,7 @@ mod tests {
 		proxies.insert("proxy1".to_string(), CheckEmailInputProxy::default());
 		proxies.insert("proxy2".to_string(), CheckEmailInputProxy::default());
 
-		// Test invalid proxies.
+		// Test invalid Gmail proxy.
 		let verif_method = VerifMethod {
 			proxies: proxies.clone(),
 			gmail: GmailVerifMethod::Smtp(VerifMethodSmtpConfig {
@@ -456,7 +480,29 @@ mod tests {
 
 		assert!(verif_method.validate_proxies().is_err());
 
-		// Test valid proxies.
+		// Test invalid Mimecast proxy.
+		let verif_method = VerifMethod {
+			proxies: proxies.clone(),
+			mimecast: MimecastVerifMethod::Smtp(VerifMethodSmtpConfig {
+				proxy: Some("nonexistent".to_string()),
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		assert!(verif_method.validate_proxies().is_err());
+
+		// Test invalid Proofpoint proxy.
+		let verif_method = VerifMethod {
+			proxies: proxies.clone(),
+			proofpoint: ProofpointVerifMethod::Smtp(VerifMethodSmtpConfig {
+				proxy: Some("nonexistent".to_string()),
+				..Default::default()
+			}),
+			..Default::default()
+		};
+		assert!(verif_method.validate_proxies().is_err());
+
+		// Test valid proxies for all providers.
 		let verif_method = VerifMethod {
 			proxies,
 			gmail: GmailVerifMethod::Smtp(VerifMethodSmtpConfig {
@@ -468,6 +514,14 @@ mod tests {
 				..Default::default()
 			}),
 			hotmailb2c: HotmailB2CVerifMethod::Smtp(VerifMethodSmtpConfig {
+				proxy: Some("proxy1".to_string()),
+				..Default::default()
+			}),
+			mimecast: MimecastVerifMethod::Smtp(VerifMethodSmtpConfig {
+				proxy: Some("proxy2".to_string()),
+				..Default::default()
+			}),
+			proofpoint: ProofpointVerifMethod::Smtp(VerifMethodSmtpConfig {
 				proxy: Some("proxy1".to_string()),
 				..Default::default()
 			}),
@@ -501,6 +555,14 @@ mod tests {
 				proxy: Some("proxy1".to_string()),
 				..Default::default()
 			}),
+			mimecast: MimecastVerifMethod::Smtp(VerifMethodSmtpConfig {
+				proxy: Some("proxy2".to_string()),
+				..Default::default()
+			}),
+			proofpoint: ProofpointVerifMethod::Smtp(VerifMethodSmtpConfig {
+				proxy: Some("proxy1".to_string()),
+				..Default::default()
+			}),
 			yahoo: YahooVerifMethod::Smtp(VerifMethodSmtpConfig {
 				proxy: Some("proxy2".to_string()),
 				..Default::default()
@@ -518,6 +580,14 @@ mod tests {
 		);
 		assert_eq!(
 			verif_method.get_proxy(EmailProvider::HotmailB2C),
+			proxies.get("proxy1")
+		);
+		assert_eq!(
+			verif_method.get_proxy(EmailProvider::Mimecast),
+			proxies.get("proxy2")
+		);
+		assert_eq!(
+			verif_method.get_proxy(EmailProvider::Proofpoint),
 			proxies.get("proxy1")
 		);
 		assert_eq!(
