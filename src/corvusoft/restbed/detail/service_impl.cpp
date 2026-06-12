@@ -647,7 +647,7 @@ namespace restbed
         const map< string, string > ServiceImpl::parse_request_line( istream& stream )
         {
             smatch matches;
-            static const regex pattern( "^([0-9a-zA-Z]*) ([a-zA-Z0-9:@_~!,;=#%&'\\-\\.\\/\\?\\$\\(\\)\\*\\+]+) (HTTP\\/[0-9]\\.[0-9])\\s*$" );
+            static const regex pattern( "^([0-9a-zA-Z]+) ([a-zA-Z0-9:@_~!,;=#%&'\\-\\.\\/\\?\\$\\(\\)\\*\\+]+) (HTTP\\/[0-9]\\.[0-9])\\s*$" );
             string data = "";
             getline( stream, data );
             
@@ -673,7 +673,7 @@ namespace restbed
             smatch matches;
             string data = "";
             multimap< string, string > headers;
-            static const regex pattern( "^([^:.]*): *(.*)\\s*$" );
+            static const regex pattern( "^([^:.]+): *(.*)\\s*$" );
             
             while ( getline( stream, data ) and data not_eq "\r" )
             {
