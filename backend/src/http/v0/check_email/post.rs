@@ -57,12 +57,15 @@ impl CheckEmailRequest {
 		let smtp_port = self.smtp_port.unwrap_or(25);
 		let retries = 1;
 
-		// The current behavior is a bit complex. If the proxy field is present,
-		// we force use the proxy for all the verifications. If the proxy field is
-		// not present, we use the default configuration for all the verifications.
+		// If the proxy field is present, we force the use of that proxy (together
+		// with the request-level SMTP settings) for all the verifications.
 		//
-		// If the proxy field is unset, but one of the other fields (from_email,
-		// hello_name, smtp_timeout, smtp_port) is set, we ignore those fields.
+		// If the proxy field is unset, we start from the backend's default
+		// verification method and overlay any per-request SMTP fields that the
+		// caller explicitly provided. This ensures that `from_email`,
+		// `hello_name`, `smtp_port` and `smtp_timeout` take effect even when no
+		// proxy is supplied, while still honoring the per-provider overrides
+		// configured on the backend.
 		let mut verif_method = if let Some(proxy) = &self.proxy {
 			VerifMethod::new_with_same_config_for_all(
 				Some(proxy.clone()),
@@ -73,7 +76,14 @@ impl CheckEmailRequest {
 				retries,
 			)
 		} else {
-			config.get_verif_method()
+			let mut verif_method = config.get_verif_method();
+			verif_method.apply_smtp_overrides(
+				self.from_email.as_deref(),
+				self.hello_name.as_deref(),
+				self.smtp_port,
+				self.smtp_timeout,
+			);
+			verif_method
 		};
 
 		// Also support backward compatibility of the *_verif_method fields, which
@@ -151,4 +161,233 @@ pub fn with_config(
 	config: Arc<BackendConfig>,
 ) -> impl Filter<Extract = (Arc<BackendConfig>,), Error = std::convert::Infallible> + Clone {
 	warp::any().map(move || Arc::clone(&config))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use check_if_email_exists::smtp::verif_method::{
+		EverythingElseVerifMethod, GmailVerifMethod, HotmailB2BVerifMethod, HotmailB2CVerifMethod,
+		MimecastVerifMethod, ProofpointVerifMethod, VerifMethodSmtpConfig, YahooVerifMethod,
+		DEFAULT_PROXY_ID,
+	};
+
+	/// Build a backend config with known, non-empty SMTP defaults so that tests
+	/// can distinguish a value that came from the request from one that fell
+	/// back to the backend configuration.
+	fn config_with_defaults() -> Arc<BackendConfig> {
+		let mut config = BackendConfig::empty();
+		config.from_email = "default@example.com".to_string();
+		config.hello_name = "default.example.com".to_string();
+		Arc::new(config)
+	}
+
+	/// Extract the SMTP config used for the "everything else" provider, which is
+	/// always SMTP. Panics if it is not.
+	fn everything_else_smtp(input: &CheckEmailInput) -> &VerifMethodSmtpConfig {
+		match &input.verif_method.everything_else {
+			EverythingElseVerifMethod::Smtp(c) => c,
+		}
+	}
+
+	#[test]
+	fn test_request_overrides_apply_without_proxy() {
+		// The regression under test: from_email / hello_name / smtp_port are
+		// provided without a proxy, and must still take effect.
+		let req = CheckEmailRequest {
+			to_email: "someone@gmail.com".to_string(),
+			from_email: Some("custom@example.com".to_string()),
+			hello_name: Some("custom.example.com".to_string()),
+			smtp_port: Some(587),
+			..Default::default()
+		};
+
+		let input = req.to_check_email_input(config_with_defaults());
+
+		let smtp = everything_else_smtp(&input);
+		assert_eq!(smtp.from_email, "custom@example.com");
+		assert_eq!(smtp.hello_name, "custom.example.com");
+		assert_eq!(smtp.smtp_port, 587);
+		// No proxy was requested or configured.
+		assert_eq!(smtp.proxy, None);
+		assert!(input.verif_method.proxies.is_empty());
+
+		// The overrides must reach every SMTP provider, not just everything_else.
+		match &input.verif_method.gmail {
+			GmailVerifMethod::Smtp(c) => {
+				assert_eq!(c.from_email, "custom@example.com");
+				assert_eq!(c.hello_name, "custom.example.com");
+				assert_eq!(c.smtp_port, 587);
+			}
+		}
+		match &input.verif_method.hotmailb2b {
+			HotmailB2BVerifMethod::Smtp(c) => {
+				assert_eq!(c.from_email, "custom@example.com");
+				assert_eq!(c.smtp_port, 587);
+			}
+		}
+		match &input.verif_method.mimecast {
+			MimecastVerifMethod::Smtp(c) => assert_eq!(c.smtp_port, 587),
+		}
+		match &input.verif_method.proofpoint {
+			ProofpointVerifMethod::Smtp(c) => assert_eq!(c.smtp_port, 587),
+		}
+
+		// Providers that default to a non-SMTP method are left as-is.
+		assert_eq!(input.verif_method.yahoo, YahooVerifMethod::Headless);
+		assert_eq!(
+			input.verif_method.hotmailb2c,
+			HotmailB2CVerifMethod::Headless
+		);
+	}
+
+	#[test]
+	fn test_single_field_override_smtp_port_only() {
+		// Only smtp_port is set; from_email / hello_name fall back to the config.
+		let req = CheckEmailRequest {
+			to_email: "someone@gmail.com".to_string(),
+			smtp_port: Some(2525),
+			..Default::default()
+		};
+
+		let input = req.to_check_email_input(config_with_defaults());
+
+		let smtp = everything_else_smtp(&input);
+		assert_eq!(smtp.smtp_port, 2525);
+		assert_eq!(smtp.from_email, "default@example.com");
+		assert_eq!(smtp.hello_name, "default.example.com");
+	}
+
+	#[test]
+	fn test_single_field_override_from_email_only() {
+		// Only from_email is set; smtp_port keeps its default (25) and hello_name
+		// falls back to the config.
+		let req = CheckEmailRequest {
+			to_email: "someone@gmail.com".to_string(),
+			from_email: Some("only-from@example.com".to_string()),
+			..Default::default()
+		};
+
+		let input = req.to_check_email_input(config_with_defaults());
+
+		let smtp = everything_else_smtp(&input);
+		assert_eq!(smtp.from_email, "only-from@example.com");
+		assert_eq!(smtp.hello_name, "default.example.com");
+		assert_eq!(smtp.smtp_port, 25);
+	}
+
+	#[test]
+	fn test_single_field_override_hello_name_only() {
+		// Only hello_name is set; from_email falls back to the config.
+		let req = CheckEmailRequest {
+			to_email: "someone@gmail.com".to_string(),
+			hello_name: Some("only-hello.example.com".to_string()),
+			..Default::default()
+		};
+
+		let input = req.to_check_email_input(config_with_defaults());
+
+		let smtp = everything_else_smtp(&input);
+		assert_eq!(smtp.hello_name, "only-hello.example.com");
+		assert_eq!(smtp.from_email, "default@example.com");
+	}
+
+	#[test]
+	fn test_smtp_timeout_override_without_proxy() {
+		let req = CheckEmailRequest {
+			to_email: "someone@gmail.com".to_string(),
+			smtp_timeout: Some(Duration::from_secs(11)),
+			..Default::default()
+		};
+
+		let input = req.to_check_email_input(config_with_defaults());
+		assert_eq!(
+			everything_else_smtp(&input).smtp_timeout,
+			Some(Duration::from_secs(11))
+		);
+	}
+
+	#[test]
+	fn test_proxy_path_still_works() {
+		// With a proxy, all SMTP providers use that proxy together with the
+		// request-level SMTP settings.
+		let req = CheckEmailRequest {
+			to_email: "someone@gmail.com".to_string(),
+			from_email: Some("custom@example.com".to_string()),
+			hello_name: Some("custom.example.com".to_string()),
+			smtp_port: Some(465),
+			proxy: Some(CheckEmailInputProxy {
+				host: "proxy.example.com".to_string(),
+				port: 1080,
+				..Default::default()
+			}),
+			..Default::default()
+		};
+
+		let input = req.to_check_email_input(config_with_defaults());
+
+		// The proxy is registered under the conventional default id.
+		let proxy = input
+			.verif_method
+			.proxies
+			.get(DEFAULT_PROXY_ID)
+			.expect("default proxy must be registered");
+		assert_eq!(proxy.host, "proxy.example.com");
+		assert_eq!(proxy.port, 1080);
+
+		let smtp = everything_else_smtp(&input);
+		assert_eq!(smtp.from_email, "custom@example.com");
+		assert_eq!(smtp.hello_name, "custom.example.com");
+		assert_eq!(smtp.smtp_port, 465);
+		assert_eq!(smtp.proxy.as_deref(), Some(DEFAULT_PROXY_ID));
+	}
+
+	#[test]
+	fn test_backward_compat_verif_method_without_proxy() {
+		// Legacy *_verif_method fields are still honored and pick up the
+		// request-level SMTP overrides.
+		let req = CheckEmailRequest {
+			to_email: "someone@yahoo.com".to_string(),
+			from_email: Some("custom@example.com".to_string()),
+			smtp_port: Some(587),
+			yahoo_verif_method: Some(BackwardCompatYahooVerifMethod::Smtp),
+			hotmailb2c_verif_method: Some(BackwardCompatHotmailB2CVerifMethod::Smtp),
+			..Default::default()
+		};
+
+		let input = req.to_check_email_input(config_with_defaults());
+
+		match &input.verif_method.yahoo {
+			YahooVerifMethod::Smtp(c) => {
+				assert_eq!(c.from_email, "custom@example.com");
+				assert_eq!(c.smtp_port, 587);
+				// No proxy was supplied.
+				assert_eq!(c.proxy, None);
+			}
+			other => panic!("expected Yahoo SMTP, got {other:?}"),
+		}
+		match &input.verif_method.hotmailb2c {
+			HotmailB2CVerifMethod::Smtp(c) => {
+				assert_eq!(c.from_email, "custom@example.com");
+				assert_eq!(c.smtp_port, 587);
+				assert_eq!(c.proxy, None);
+			}
+			other => panic!("expected Hotmail B2C SMTP, got {other:?}"),
+		}
+	}
+
+	#[test]
+	fn test_backward_compat_yahoo_api_preserved() {
+		// A legacy Yahoo "Api" method stays Api and is not turned into SMTP by
+		// the override logic.
+		let req = CheckEmailRequest {
+			to_email: "someone@yahoo.com".to_string(),
+			from_email: Some("custom@example.com".to_string()),
+			yahoo_verif_method: Some(BackwardCompatYahooVerifMethod::Api),
+			..Default::default()
+		};
+
+		let input = req.to_check_email_input(config_with_defaults());
+		assert_eq!(input.verif_method.yahoo, YahooVerifMethod::Api);
+	}
 }

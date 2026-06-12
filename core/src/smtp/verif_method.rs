@@ -162,6 +162,59 @@ impl VerifMethod {
 		}
 	}
 
+	/// Overlay per-request SMTP configuration fields onto every email provider
+	/// that uses the SMTP verification method. Only the fields that are `Some`
+	/// are applied; the rest of each provider's configuration (the verification
+	/// method itself, the configured proxy, retries, ...) is left untouched.
+	///
+	/// This lets a single `/check_email` request override the backend's default
+	/// SMTP settings (`from_email`, `hello_name`, `smtp_port`, `smtp_timeout`)
+	/// even when no proxy is supplied.
+	pub fn apply_smtp_overrides(
+		&mut self,
+		from_email: Option<&str>,
+		hello_name: Option<&str>,
+		smtp_port: Option<u16>,
+		smtp_timeout: Option<Duration>,
+	) {
+		let apply = move |config: &mut VerifMethodSmtpConfig| {
+			if let Some(from_email) = from_email {
+				config.from_email = from_email.to_string();
+			}
+			if let Some(hello_name) = hello_name {
+				config.hello_name = hello_name.to_string();
+			}
+			if let Some(smtp_port) = smtp_port {
+				config.smtp_port = smtp_port;
+			}
+			if let Some(smtp_timeout) = smtp_timeout {
+				config.smtp_timeout = Some(smtp_timeout);
+			}
+		};
+
+		match &mut self.gmail {
+			GmailVerifMethod::Smtp(c) => apply(c),
+		}
+		match &mut self.hotmailb2b {
+			HotmailB2BVerifMethod::Smtp(c) => apply(c),
+		}
+		if let HotmailB2CVerifMethod::Smtp(c) = &mut self.hotmailb2c {
+			apply(c);
+		}
+		match &mut self.mimecast {
+			MimecastVerifMethod::Smtp(c) => apply(c),
+		}
+		match &mut self.proofpoint {
+			ProofpointVerifMethod::Smtp(c) => apply(c),
+		}
+		if let YahooVerifMethod::Smtp(c) = &mut self.yahoo {
+			apply(c);
+		}
+		match &mut self.everything_else {
+			EverythingElseVerifMethod::Smtp(c) => apply(c),
+		}
+	}
+
 	pub fn validate_proxies(&self) -> Result<(), VerifMethodError> {
 		match &self.gmail {
 			GmailVerifMethod::Smtp(c) => {
@@ -527,5 +580,58 @@ mod tests {
 		assert!(verif_method
 			.get_proxy(EmailProvider::EverythingElse)
 			.is_none());
+	}
+
+	#[test]
+	fn test_apply_smtp_overrides() {
+		let mut verif_method = VerifMethod {
+			gmail: GmailVerifMethod::Smtp(VerifMethodSmtpConfig {
+				from_email: "default@example.com".to_string(),
+				hello_name: "default.example.com".to_string(),
+				proxy: Some("proxy1".to_string()),
+				smtp_port: 25,
+				smtp_timeout: None,
+				retries: 2,
+			}),
+			// Non-SMTP providers must be left untouched.
+			yahoo: YahooVerifMethod::Headless,
+			hotmailb2c: HotmailB2CVerifMethod::Headless,
+			..Default::default()
+		};
+
+		verif_method.apply_smtp_overrides(
+			Some("custom@example.com"),
+			None,
+			Some(587),
+			Some(Duration::from_secs(7)),
+		);
+
+		// Only the provided fields are overridden. hello_name, proxy and retries
+		// are preserved because they were not part of the override.
+		match &verif_method.gmail {
+			GmailVerifMethod::Smtp(c) => {
+				assert_eq!(c.from_email, "custom@example.com");
+				assert_eq!(c.hello_name, "default.example.com");
+				assert_eq!(c.smtp_port, 587);
+				assert_eq!(c.smtp_timeout, Some(Duration::from_secs(7)));
+				assert_eq!(c.proxy.as_deref(), Some("proxy1"));
+				assert_eq!(c.retries, 2);
+			}
+		}
+
+		// Non-SMTP verification methods are not converted to SMTP.
+		assert_eq!(verif_method.yahoo, YahooVerifMethod::Headless);
+		assert_eq!(verif_method.hotmailb2c, HotmailB2CVerifMethod::Headless);
+
+		// `everything_else` defaults to SMTP and is also overridden.
+		match &verif_method.everything_else {
+			EverythingElseVerifMethod::Smtp(c) => {
+				assert_eq!(c.from_email, "custom@example.com");
+				assert_eq!(c.smtp_port, 587);
+				assert_eq!(c.smtp_timeout, Some(Duration::from_secs(7)));
+				// hello_name was not overridden, so the default is kept.
+				assert_eq!(c.hello_name, "gmail.com");
+			}
+		}
 	}
 }
