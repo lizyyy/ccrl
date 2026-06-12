@@ -971,13 +971,54 @@ int ulfius_set_json_body_request(struct _u_request * request, json_t * j_body) {
 }
 
 /**
+ * ulfius_is_json_content_type
+ * Check if the Content-Type header value content_type designates a JSON payload
+ * Accepts the media type "application/json" with optional parameters
+ * (e.g. "application/json; charset=utf-8") and structured syntax suffix types
+ * matching "application/<subtype>+json" (e.g. "application/vnd.api+json").
+ * The media type comparison is case-insensitive and ignores the parameters and
+ * the surrounding whitespace, as described in RFC 7231 section 3.1.1.1
+ * return 1 if content_type is a JSON media type, 0 otherwise
+ */
+int ulfius_is_json_content_type(const char * content_type) {
+  int ret = 0;
+  char * content_type_dup = NULL, * param_separator;
+  const char * media_type;
+  size_t media_type_len, prefix_len = o_strlen("application/"), suffix_len = o_strlen("+json");
+
+  if (content_type != NULL) {
+    content_type_dup = o_strdup(content_type);
+    if (content_type_dup != NULL) {
+      // A Content-Type may carry parameters after a ';' (e.g. "; charset=utf-8"), ignore them
+      if ((param_separator = strchr(content_type_dup, ';')) != NULL) {
+        *param_separator = '\0';
+      }
+      // The media type itself may be surrounded by optional whitespace
+      media_type = trimwhitespace(content_type_dup);
+      media_type_len = o_strlen(media_type);
+      if (0 == o_strcasecmp(media_type, ULFIUS_HTTP_ENCODING_JSON)) {
+        // Plain "application/json"
+        ret = 1;
+      } else if (media_type_len > prefix_len + suffix_len &&
+                 0 == o_strncasecmp(media_type, "application/", prefix_len) &&
+                 0 == o_strcasecmp(media_type + media_type_len - suffix_len, "+json")) {
+        // Structured syntax suffix "application/<subtype>+json"
+        ret = 1;
+      }
+      o_free(content_type_dup);
+    }
+  }
+  return ret;
+}
+
+/**
  * ulfius_get_json_body_request
  * Get JSON structure from the request body if the request is valid
  * request: struct _u_request used
  * json_error: structure to store json_error_t if specified
  */
 json_t * ulfius_get_json_body_request(const struct _u_request * request, json_error_t * json_error) {
-  if (request != NULL && request->map_header != NULL && 1 == u_map_count_keys_case(request->map_header, ULFIUS_HTTP_HEADER_CONTENT) && NULL != o_strstr(u_map_get_case(request->map_header, ULFIUS_HTTP_HEADER_CONTENT), ULFIUS_HTTP_ENCODING_JSON)) {
+  if (request != NULL && request->map_header != NULL && 1 == u_map_count_keys_case(request->map_header, ULFIUS_HTTP_HEADER_CONTENT) && ulfius_is_json_content_type(u_map_get_case(request->map_header, ULFIUS_HTTP_HEADER_CONTENT))) {
     return json_loadb((const char*)request->binary_body, request->binary_body_length, JSON_DECODE_ANY, json_error);
   } else if (json_error != NULL) {
     json_error->line     = 1;
@@ -989,9 +1030,9 @@ json_t * ulfius_get_json_body_request(const struct _u_request * request, json_er
     } else if (NULL == request->map_header) {
       json_error->column = 26;
       snprintf(json_error->text, (JSON_ERROR_TEXT_LENGTH - 1), "Request header not set.");
-    } else if (NULL == o_strstr(u_map_get_case(request->map_header, ULFIUS_HTTP_HEADER_CONTENT), ULFIUS_HTTP_ENCODING_JSON)) {
+    } else if (!ulfius_is_json_content_type(u_map_get_case(request->map_header, ULFIUS_HTTP_HEADER_CONTENT))) {
       json_error->column = 57;
-      snprintf(json_error->text, (JSON_ERROR_TEXT_LENGTH - 1), "HEADER content not valid. Expected containging '%s' in header - received '%s'.", ULFIUS_HTTP_ENCODING_JSON, u_map_get_case(request->map_header, ULFIUS_HTTP_HEADER_CONTENT));
+      snprintf(json_error->text, (JSON_ERROR_TEXT_LENGTH - 1), "HEADER content not valid. Expected '%s' or 'application/*+json' - received '%s'.", ULFIUS_HTTP_ENCODING_JSON, u_map_get_case(request->map_header, ULFIUS_HTTP_HEADER_CONTENT));
     }
   }
   return NULL;

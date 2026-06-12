@@ -956,6 +956,108 @@ START_TEST(test_ulfius_response)
 }
 END_TEST
 
+START_TEST(test_ulfius_json_body_content_type)
+{
+#ifndef U_DISABLE_JANSSON
+  json_t * j_body = json_pack("{ss}", "test", "body"), * j_parsed = NULL;
+  char * str_body = json_dumps(j_body, JSON_COMPACT);
+  size_t body_len = o_strlen(str_body), i;
+  json_error_t json_error;
+  struct _u_request req;
+  struct _u_response resp;
+
+  // Content-Type values that must be accepted as JSON:
+  // - "application/json" with optional parameters and surrounding whitespace
+  // - any case
+  // - structured syntax suffix "application/<subtype>+json"
+  const char * accepted[] = {
+    "application/json",
+    "application/json; charset=utf-8",
+    "application/json;charset=UTF-8",
+    "  application/json  ",
+    "APPLICATION/JSON",
+    "application/vnd.api+json",
+    "application/vnd.api+json; charset=utf-8",
+    "application/ld+json",
+    "application/merge-patch+json",
+    "application/json-patch+json",
+    NULL
+  };
+  // Content-Type values that must be rejected as non-JSON, including former
+  // substring false-positives ("application/jsonp", "application/json-fake",
+  // "xapplication/json") and an empty subtype before the "+json" suffix
+  const char * rejected[] = {
+    "text/plain",
+    "application/xml",
+    "application/jsonp",
+    "application/json-fake",
+    "xapplication/json",
+    "application/+json",
+    "text/json",
+    "",
+    NULL
+  };
+
+  // ---- Request side ----
+  for (i = 0; accepted[i] != NULL; i++) {
+    ck_assert_int_eq(ulfius_init_request(&req), U_OK);
+    ck_assert_int_eq(ulfius_set_binary_body_request(&req, str_body, body_len), U_OK);
+    ck_assert_int_eq(u_map_put(req.map_header, ULFIUS_HTTP_HEADER_CONTENT, accepted[i]), U_OK);
+    j_parsed = ulfius_get_json_body_request(&req, NULL);
+    ck_assert_ptr_ne(j_parsed, NULL);
+    ck_assert_int_eq(json_equal(j_body, j_parsed), 1);
+    json_decref(j_parsed);
+    ulfius_clean_request(&req);
+  }
+
+  for (i = 0; rejected[i] != NULL; i++) {
+    ck_assert_int_eq(ulfius_init_request(&req), U_OK);
+    ck_assert_int_eq(ulfius_set_binary_body_request(&req, str_body, body_len), U_OK);
+    ck_assert_int_eq(u_map_put(req.map_header, ULFIUS_HTTP_HEADER_CONTENT, rejected[i]), U_OK);
+    // The json_error_t must stay diagnosable when the content type is rejected
+    memset(&json_error, 0, sizeof(json_error_t));
+    ck_assert_ptr_eq(ulfius_get_json_body_request(&req, &json_error), NULL);
+    ck_assert_str_eq(json_error.source, "ulfius_get_json_body_request");
+    ck_assert_int_ne(o_strlen(json_error.text), 0);
+    ulfius_clean_request(&req);
+  }
+
+  // A valid JSON content type with a malformed body must still surface the
+  // parse error through json_error_t
+  ck_assert_int_eq(ulfius_init_request(&req), U_OK);
+  ck_assert_int_eq(ulfius_set_binary_body_request(&req, "{ broken", o_strlen("{ broken")), U_OK);
+  ck_assert_int_eq(u_map_put(req.map_header, ULFIUS_HTTP_HEADER_CONTENT, "application/json; charset=utf-8"), U_OK);
+  memset(&json_error, 0, sizeof(json_error_t));
+  ck_assert_ptr_eq(ulfius_get_json_body_request(&req, &json_error), NULL);
+  ck_assert_int_ne(o_strlen(json_error.text), 0);
+  ulfius_clean_request(&req);
+
+  // ---- Response side ----
+  for (i = 0; accepted[i] != NULL; i++) {
+    ulfius_init_response(&resp);
+    ck_assert_int_eq(ulfius_set_binary_body_response(&resp, STATUS, str_body, body_len), U_OK);
+    ck_assert_int_eq(u_map_put(resp.map_header, ULFIUS_HTTP_HEADER_CONTENT, accepted[i]), U_OK);
+    j_parsed = ulfius_get_json_body_response(&resp, NULL);
+    ck_assert_ptr_ne(j_parsed, NULL);
+    ck_assert_int_eq(json_equal(j_body, j_parsed), 1);
+    json_decref(j_parsed);
+    ulfius_clean_response(&resp);
+  }
+
+  for (i = 0; rejected[i] != NULL; i++) {
+    ulfius_init_response(&resp);
+    ck_assert_int_eq(ulfius_set_binary_body_response(&resp, STATUS, str_body, body_len), U_OK);
+    ck_assert_int_eq(u_map_put(resp.map_header, ULFIUS_HTTP_HEADER_CONTENT, rejected[i]), U_OK);
+    ck_assert_ptr_eq(ulfius_get_json_body_response(&resp, NULL), NULL);
+    ulfius_clean_response(&resp);
+  }
+
+  o_free(str_body);
+  json_decref(j_body);
+#endif
+}
+END_TEST
+
 START_TEST(test_ulfius_response_export)
 {
   struct _u_response resp;
@@ -1352,6 +1454,7 @@ static Suite *ulfius_suite(void)
 	tcase_add_test(tc_core, test_ulfius_response);
 	tcase_add_test(tc_core, test_ulfius_response_export);
 	tcase_add_test(tc_core, test_ulfius_set_response_properties);
+	tcase_add_test(tc_core, test_ulfius_json_body_content_type);
 	tcase_add_test(tc_core, test_endpoint);
 	tcase_add_test(tc_core, test_endpoint_weirder);
 	tcase_add_test(tc_core, test_ulfius_start_instance);

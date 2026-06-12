@@ -99,6 +99,20 @@ int ulfius_set_response_cookie(struct MHD_Response * mhd_response, const struct 
  */
 const unsigned char * utf8_check(const char * s_orig, size_t len);
 
+#ifndef U_DISABLE_JANSSON
+/**
+ * ulfius_is_json_content_type
+ * Check if the Content-Type header value content_type designates a JSON payload
+ * Accepts the media type "application/json" with optional parameters
+ * (e.g. "application/json; charset=utf-8") and structured syntax suffix types
+ * matching "application/<subtype>+json" (e.g. "application/vnd.api+json").
+ * The media type comparison is case-insensitive and ignores the parameters and
+ * the surrounding whitespace, as described in RFC 7231 section 3.1.1.1
+ * return 1 if content_type is a JSON media type, 0 otherwise
+ */
+int ulfius_is_json_content_type(const char * content_type);
+#endif // U_DISABLE_JANSSON
+
 #ifndef U_DISABLE_WEBSOCKET
 
 #define _U_W_BUFF_LEN 256
