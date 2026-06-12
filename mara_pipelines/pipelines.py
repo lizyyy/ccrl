@@ -238,16 +238,21 @@ class Pipeline(Node):
         Args:
             node: The node to remove
         """
+        # Snapshot the neighbours up front: the loops below mutate the live
+        # `upstreams`/`downstreams` sets, so we must not iterate them directly.
+        upstreams = copy.copy(node.upstreams)
+        downstreams = copy.copy(node.downstreams)
 
-        for upstream in node.upstreams:
-            for downstream in node.downstreams:
+        # Bridge the gap so the rest of the DAG stays connected once `node` is gone.
+        for upstream in upstreams:
+            for downstream in downstreams:
                 self.add_dependency(upstream, downstream)
 
-        for upstream in copy.copy(node.upstreams):
-            self.remove_dependency(upstream, node)
-
-        for downstream in copy.copy(node.downstreams):
-            self.remove_dependency(node, downstream)
+        # Detach `node` from both sides.
+        for upstream in upstreams:
+            self._unlink(upstream, node)
+        for downstream in downstreams:
+            self._unlink(node, downstream)
 
         if self.initial_node == node:
             self.initial_node = None
@@ -255,7 +260,7 @@ class Pipeline(Node):
         if self.final_node == node:
             self.final_node = None
 
-        del (self.nodes[node.id])
+        del self.nodes[node.id]
 
     def replace(self, node: Node, new_node) -> Node:
         """
@@ -273,29 +278,52 @@ class Pipeline(Node):
         self.remove(node)
         self.add(new_node)
 
-    def add_dependency(self, upstream: Union[Node, str], downstream: Union[Node, str]):
-        if isinstance(upstream, str):
-            if not upstream in self.nodes:
-                raise KeyError(f'Node "{upstream}" not found in pipeline "{self.id}"')
-            upstream = self.nodes[upstream]
+    def _resolve_node(self, node: Union[Node, str]) -> Node:
+        """Resolves a node reference (either a node or its id) to a node of this pipeline"""
+        if isinstance(node, str):
+            if node not in self.nodes:
+                raise KeyError(f'Node "{node}" not found in pipeline "{self.id}"')
+            return self.nodes[node]
+        return node
 
-        if isinstance(downstream, str):
-            if not downstream in self.nodes:
-                raise KeyError(f'Node "{downstream}" not found in pipeline "{self.id}"')
-            downstream = self.nodes[downstream]
+    def _link(self, upstream: Node, downstream: Node) -> None:
+        """
+        Creates a dependency edge `upstream` -> `downstream`.
 
+        This is the single place that adds to `upstreams`/`downstreams`, so the
+        two halves of the bidirectional edge can never get out of sync.
+        """
         upstream.downstreams.add(downstream)
         downstream.upstreams.add(upstream)
 
-        if self.final_node and self.final_node != downstream:
-            self.remove_dependency(upstream, self.final_node)
+    def _unlink(self, upstream: Node, downstream: Node) -> None:
+        """
+        Removes the dependency edge `upstream` -> `downstream`.
 
-        if self.initial_node and self.initial_node != upstream:
-            self.remove_dependency(self.initial_node, downstream)
-
-    def remove_dependency(self, upstream: Node, downstream: Node):
+        Mirror of `_link` and the single place that discards from
+        `upstreams`/`downstreams`, so an edge can never end up half-removed.
+        """
         upstream.downstreams.discard(downstream)
         downstream.upstreams.discard(upstream)
+
+    def add_dependency(self, upstream: Union[Node, str], downstream: Union[Node, str]):
+        upstream = self._resolve_node(upstream)
+        downstream = self._resolve_node(downstream)
+
+        self._link(upstream, downstream)
+
+        # The initial/final nodes only bracket the *real* roots and leaves of the
+        # pipeline. Now that `downstream` has a real upstream it is no longer a
+        # root, and now that `upstream` has a real downstream it is no longer a
+        # leaf, so the matching bracketing edges are dropped.
+        if self.final_node and self.final_node != downstream:
+            self._unlink(upstream, self.final_node)
+
+        if self.initial_node and self.initial_node != upstream:
+            self._unlink(self.initial_node, downstream)
+
+    def remove_dependency(self, upstream: Node, downstream: Node):
+        self._unlink(upstream, downstream)
 
     def add_initial(self, node: Node) -> 'Pipeline':
         self.initial_node = node
