@@ -53,19 +53,30 @@ if (BUILD_BENCHMARKS OR BUILD_EXAMPLES)
     find_package(Threads REQUIRED)
 endif()
 
-set(RAPID_JSON_DIR ${RTTR_3RD_PARTY_DIR}/rapidjson-1.1.0)
-set(NONIUS_DIR ${RTTR_3RD_PARTY_DIR}/nonius-1.1.2)
+# RapidJSON is only needed by the json_serialization example
+if (BUILD_EXAMPLES)
+    set(RAPID_JSON_DIR ${RTTR_3RD_PARTY_DIR}/rapidjson-1.1.0)
+endif()
 
-# Prepare "Catch" library for other executables
-set(CATCH_INCLUDE_DIR ${RTTR_3RD_PARTY_DIR}/catch-1.12.0)
-add_library(Catch INTERFACE)
-add_library(Catch2::Catch ALIAS Catch)
-target_include_directories(Catch INTERFACE ${CATCH_INCLUDE_DIR})
+# Nonius is only needed by the benchmarks
+if (BUILD_BENCHMARKS)
+    set(NONIUS_DIR ${RTTR_3RD_PARTY_DIR}/nonius-1.1.2)
+endif()
 
-# Find chai script
-set(CHAISCRIPT_INCLUDE_DIR ${RTTR_3RD_PARTY_DIR}/chaiscript-6.1.0)
-add_library(ChaiScript INTERFACE)
-add_library(ChaiScript::ChaiScript ALIAS ChaiScript)
-target_include_directories(ChaiScript INTERFACE ${CHAISCRIPT_INCLUDE_DIR})
+# Prepare "Catch" library for the unit tests
+if (BUILD_UNIT_TESTS)
+    set(CATCH_INCLUDE_DIR ${RTTR_3RD_PARTY_DIR}/catch-1.12.0)
+    add_library(Catch INTERFACE)
+    add_library(Catch2::Catch ALIAS Catch)
+    target_include_directories(Catch INTERFACE ${CATCH_INCLUDE_DIR})
+endif()
+
+# Find chai script (only needed by the scripting example)
+if (BUILD_EXAMPLES)
+    set(CHAISCRIPT_INCLUDE_DIR ${RTTR_3RD_PARTY_DIR}/chaiscript-6.1.0)
+    add_library(ChaiScript INTERFACE)
+    add_library(ChaiScript::ChaiScript ALIAS ChaiScript)
+    target_include_directories(ChaiScript INTERFACE ${CHAISCRIPT_INCLUDE_DIR})
+endif()
 
 MESSAGE(STATUS "Finished finding 3rd party libs!")
