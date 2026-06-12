@@ -189,7 +189,8 @@ public class BatchSequenceGenerator implements BulkInsertionCapableIdentifierGen
       JdbcEnvironment jdbcEnvironment = context.getServiceRegistry().getService(JdbcEnvironment.class);
       this.sequenceName = determineSequenceName(annotation, jdbcEnvironment);
       this.fetchSize = annotation.fetchSize();
-      
+      validateFetchSize(this.fetchSize);
+
       Class<?> type = getType(annotatedMember);
       this.identifierExtractor = IdentifierExtractor.getIdentifierExtractor(type);
       this.sequenceStructure = this.buildSequenceStructure(type, sequenceName, jdbcEnvironment);
@@ -336,10 +337,20 @@ public class BatchSequenceGenerator implements BulkInsertionCapableIdentifierGen
 
     private static int determineFetchSize(Properties params) {
         int fetchSize = ConfigurationHelper.getInt(FETCH_SIZE_PARAM, params, DEFAULT_FETCH_SIZE);
-        if (fetchSize <= 0) {
-            throw new MappingException("fetch size must be positive");
-        }
+        validateFetchSize(fetchSize);
         return fetchSize;
+    }
+
+    /**
+     * Validates that the given fetch size is a positive integer.
+     *
+     * @param fetchSize the fetch size to validate
+     * @throws MappingException if the fetch size is not positive
+     */
+    static void validateFetchSize(int fetchSize) {
+        if (fetchSize <= 0) {
+            throw new MappingException("fetchSize must be positive, but was: " + fetchSize);
+        }
     }
 
     @Override
