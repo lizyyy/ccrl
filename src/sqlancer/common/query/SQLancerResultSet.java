@@ -19,10 +19,17 @@ public class SQLancerResultSet implements Closeable {
             if (runnableEpilogue != null) {
                 runnableEpilogue.run();
             }
-            rs.getStatement().close();
-            rs.close();
-        } catch (SQLException e) {
-            throw new AssertionError(e);
+        } finally {
+            try {
+                rs.getStatement().close();
+            } catch (SQLException e) {
+                throw new AssertionError(e);
+            }
+            try {
+                rs.close();
+            } catch (SQLException e) {
+                throw new AssertionError(e);
+            }
         }
     }
 
