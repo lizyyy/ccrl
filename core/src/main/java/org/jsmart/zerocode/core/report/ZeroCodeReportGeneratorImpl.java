@@ -99,7 +99,11 @@ public class ZeroCodeReportGeneratorImpl implements ZeroCodeReportGenerator {
         Map<String, ZeroCodeReportStep> result = new LinkedHashMap<>();
         steps.forEach(step -> {
             result.merge(step.getCorrelationId(), step,
-                    (s1, s2) -> RESULT_PASS.equals(s1.getResult()) ? s1 : s2);
+                    (existing, incoming) -> {
+                        if (RESULT_PASS.equals(existing.getResult())) return existing;
+                        if (RESULT_PASS.equals(incoming.getResult())) return incoming;
+                        return incoming;
+                    });
         });
         return new ArrayList<>(result.values());
     }

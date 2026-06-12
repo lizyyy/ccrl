@@ -181,6 +181,80 @@ public class ZeroCodeReportGeneratorImplTest {
     }
 
     @Test
+    public void testGetUniqueSteps_failThenPass_reportsPass() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                new ZeroCodeReportStep("cid-1", RESULT_FAIL),
+                new ZeroCodeReportStep("cid-1", RESULT_PASS)
+        );
+        List<ZeroCodeReportStep> unique = zeroCodeReportGenerator.getUniqueSteps(steps);
+        assertEquals(1, unique.size());
+        assertEquals(RESULT_PASS, unique.get(0).getResult());
+    }
+
+    @Test
+    public void testGetUniqueSteps_multipleFailsThenPass_reportsPass() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                new ZeroCodeReportStep("cid-1", RESULT_FAIL),
+                new ZeroCodeReportStep("cid-1", RESULT_FAIL),
+                new ZeroCodeReportStep("cid-1", RESULT_PASS)
+        );
+        List<ZeroCodeReportStep> unique = zeroCodeReportGenerator.getUniqueSteps(steps);
+        assertEquals(1, unique.size());
+        assertEquals(RESULT_PASS, unique.get(0).getResult());
+    }
+
+    @Test
+    public void testGetUniqueSteps_passThenMultipleFails_reportsPass() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                new ZeroCodeReportStep("cid-1", RESULT_PASS),
+                new ZeroCodeReportStep("cid-1", RESULT_FAIL),
+                new ZeroCodeReportStep("cid-1", RESULT_FAIL)
+        );
+        List<ZeroCodeReportStep> unique = zeroCodeReportGenerator.getUniqueSteps(steps);
+        assertEquals(1, unique.size());
+        assertEquals(RESULT_PASS, unique.get(0).getResult());
+    }
+
+    @Test
+    public void testGetUniqueSteps_passInMiddle_reportsPass() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                new ZeroCodeReportStep("cid-1", RESULT_FAIL),
+                new ZeroCodeReportStep("cid-1", RESULT_PASS),
+                new ZeroCodeReportStep("cid-1", RESULT_FAIL)
+        );
+        List<ZeroCodeReportStep> unique = zeroCodeReportGenerator.getUniqueSteps(steps);
+        assertEquals(1, unique.size());
+        assertEquals(RESULT_PASS, unique.get(0).getResult());
+    }
+
+    @Test
+    public void testGetUniqueSteps_allFails_keepsLastFailure() {
+        ZeroCodeReportStep fail1 = new ZeroCodeReportStep("cid-1", RESULT_FAIL);
+        ZeroCodeReportStep fail2 = new ZeroCodeReportStep("cid-1", RESULT_FAIL);
+        ZeroCodeReportStep fail3 = new ZeroCodeReportStep("cid-1", RESULT_FAIL);
+        List<ZeroCodeReportStep> steps = Arrays.asList(fail1, fail2, fail3);
+        List<ZeroCodeReportStep> unique = zeroCodeReportGenerator.getUniqueSteps(steps);
+        assertEquals(1, unique.size());
+        assertThat(unique.get(0), is(fail3));
+    }
+
+    @Test
+    public void testGetUniqueSteps_mixedCorrelationIds_preservesOrderAndDedup() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                new ZeroCodeReportStep("cid-A", RESULT_FAIL),
+                new ZeroCodeReportStep("cid-B", RESULT_FAIL),
+                new ZeroCodeReportStep("cid-A", RESULT_PASS),
+                new ZeroCodeReportStep("cid-B", RESULT_FAIL)
+        );
+        List<ZeroCodeReportStep> unique = zeroCodeReportGenerator.getUniqueSteps(steps);
+        assertEquals(2, unique.size());
+        assertThat(unique.get(0).getCorrelationId(), is("cid-A"));
+        assertEquals(RESULT_PASS, unique.get(0).getResult());
+        assertThat(unique.get(1).getCorrelationId(), is("cid-B"));
+        assertEquals(RESULT_FAIL, unique.get(1).getResult());
+    }
+
+    @Test
     public void resolveHtmlReportName_returnsCustomName_whenKeyPresentInZerocodeProperties() {
         assertThat(zeroCodeReportGenerator.resolveHtmlReportName(), is("target/my-custom-report.html"));
     }
