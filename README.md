@@ -266,12 +266,7 @@ Another example is the Node.js [unofficial-builds project](https://github.com/no
 
     export N_NODE_MIRROR=https://unofficial-builds.nodejs.org/download/release
 
-You may need to specify the architecture explicitly if not autodetected by `n`, such as using `musl` `libc` on Alpine. You can do that with `N_ARCH` or `--arch`:
-
-    export N_NODE_MIRROR=https://unofficial-builds.nodejs.org/download/release
-    export N_ARCH=x64-musl
-    apk add bash curl libstdc++
-    n install lts
+You may also need to override the architecture (see [Custom Architecture](#custom-architecture)), for example when using `musl` libc on Alpine.
 
 If the custom mirror requires authentication you can add the [url-encoded](https://urlencode.org) username and password into the URL. e.g.
 
@@ -281,19 +276,38 @@ There is also `N_NODE_DOWNLOAD_MIRROR` for a different mirror with same layout a
 
 ## Custom Architecture
 
-By default `n` picks the binaries matching your system architecture. For example, on a 64 bit system `n` will download 64 bit binaries.
+By default `n` picks the binaries matching your system architecture, using `uname -m` to detect it.
+The detected value is mapped to the Node.js download naming: `x86_64` → `x64`, `aarch64` and `armv8l` → `arm64`, `i386`/`i686` → `x86`.
+Other values (such as `armv6l` or `armv7l`) are passed through as-is.
 
-On a Mac with Apple silicon:
+The architecture is resolved in this priority order:
 
-- for Node.js 16 and higher, `n` defaults to arm64 binaries which run natively
-- for older versions of Node.js, `n` defaults to x64 binaries which run in Rosetta 2
+1. `--arch` flag on the command line (highest priority)
+2. `N_ARCH` environment variable
+3. version-specific auto-adjustment (see Apple Silicon below)
+4. `uname -m` auto-detection (lowest priority)
 
-You can override the default architecture by using the `-a` or `--arch` option, or set `N_ARCH` environment variable.
+On a Mac with Apple Silicon (`darwin-arm64`):
 
-e.g. reinstall latest version of Node.js with x64 binaries:
+- for Node.js 16 and higher, `n` defaults to `arm64` binaries which run natively
+- for older versions of Node.js, `n` falls back to `x64` binaries which run under Rosetta 2 (no `arm64` builds were published before Node.js 16)
+
+This automatic fallback only applies when you have **not** explicitly set an architecture. If you set `--arch arm64` or `N_ARCH=arm64`, the fallback is bypassed and installing a pre-16 version will fail because no `darwin-arm64` tarball exists for it.
+
+You can override the default architecture using the `-a`/`--arch` option or the `N_ARCH` environment variable.
+For example, to reinstall the current Node.js version with `x64` binaries (useful if a native module only has `x64` prebuilds):
 
     n rm current
     n --arch x64 current
+
+On **Alpine Linux** (or any distro using `musl` libc), `uname -m` reports `x86_64` and `n` would normally download the standard `linux-x64` tarball from nodejs.org — but that binary is linked against `glibc` and will not run on `musl`. You need both the [unofficial-builds](https://github.com/nodejs/unofficial-builds/) mirror and the `x64-musl` architecture name:
+
+    export N_NODE_MIRROR=https://unofficial-builds.nodejs.org/download/release
+    export N_ARCH=x64-musl
+    apk add bash curl libstdc++
+    n install lts
+
+The same unofficial-builds mirror also provides tarballs for platforms not built officially, such as `armv6l` (Raspberry Pi Zero/1) and 32-bit `x86`. Set `N_ARCH` to the exact architecture suffix used in the tarball filename (e.g. `armv6l`, `x86`) if `uname -m` does not already match.
 
 ## Optional Environment Variables
 
