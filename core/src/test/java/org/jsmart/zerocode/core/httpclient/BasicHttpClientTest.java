@@ -27,6 +27,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static javax.ws.rs.core.MediaType.APPLICATION_JSON;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.core.Is.is;
+import static org.hamcrest.core.IsNull.nullValue;
 import static org.hamcrest.core.IsNot.not;
 
 public class BasicHttpClientTest {
@@ -215,5 +216,23 @@ public class BasicHttpClientTest {
         BasicHttpClient basicHttpClient = new BasicHttpClient();
         final String responseBodyActual = (String) basicHttpClient.handleResponse(closeableHttpResponse).getEntity();
         assertThat(responseBodyActual, CoreMatchers.is(response));
+    }
+
+    @Test
+    public void willHandleNoContentResponse() throws Exception {
+        WireMock.configureFor(9073);
+        givenThat(get(urlEqualTo("/no-content"))
+                .willReturn(aResponse()
+                        .withStatus(204)));
+
+        CloseableHttpClient httpClient = HttpClients.createDefault();
+        HttpGet request = new HttpGet("http://localhost:9073" + "/no-content");
+
+        CloseableHttpResponse closeableHttpResponse = httpClient.execute(request);
+
+        BasicHttpClient basicHttpClient = new BasicHttpClient();
+        javax.ws.rs.core.Response response = basicHttpClient.handleResponse(closeableHttpResponse);
+        assertThat(response.getStatus(), is(204));
+        assertThat(response.getEntity(), is(nullValue()));
     }
 }

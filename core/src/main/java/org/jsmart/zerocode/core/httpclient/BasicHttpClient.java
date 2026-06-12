@@ -186,11 +186,16 @@ public class BasicHttpClient {
      */
     public Response createCharsetResponse(CloseableHttpResponse httpResponse) throws IOException {
         HttpEntity entity = httpResponse.getEntity();
-        Charset charset = ContentType.getOrDefault(httpResponse.getEntity()).getCharset();
+        if (entity == null) {
+            return Response
+                    .status(httpResponse.getStatusLine().getStatusCode())
+                    .build();
+        }
+        Charset charset = ContentType.getOrDefault(entity).getCharset();
         charset = (charset == null) ? Charset.defaultCharset() : charset;
         return Response
                 .status(httpResponse.getStatusLine().getStatusCode())
-                .entity(entity != null ? IOUtils.toString(entity.getContent(), charset) : null)
+                .entity(IOUtils.toString(entity.getContent(), charset))
                 .build();
     }
 
