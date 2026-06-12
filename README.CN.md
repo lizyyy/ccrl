@@ -373,6 +373,18 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
         log_interval 5s; #log 模块在 access.log 中记录日志的间隔时间，对调试非常有用
         log_size     1m; #log 模块用来记录日志的缓冲区大小
 
+        # 可选：带码率（bps）的自定义日志格式。
+        # $bitrate / $bitrate_sent / $bitrate_received 必须出现在
+        # 格式字符串中 $bytes_sent 和 $bytes_received 之后。
+        #
+        # log_format bitrate_fmt '$remote_addr [$time_local] $command '
+        #     '"$app" "$name" "$args" - '
+        #     '$bytes_received $bytes_sent '
+        #     '$bitrate_received $bitrate_sent $bitrate '
+        #     '"$pageurl" "$flashver" ($session_readable_time)';
+        #
+        # access_log logs/access_bitrate.log bitrate_fmt;
+
         server {
             listen 1935;
             server_name www.test.*; #用于虚拟主机名后缀通配
@@ -415,3 +427,85 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
             }
         }
     }
+
+## 访问日志变量
+
+以下变量可在 `log_format` 中使用。默认的 `combined` 格式**不会
+改变**；需要通过 `log_format` 定义自定义格式，并在 `access_log`
+中引用，才能使用新变量。
+
+### 码率变量（单位：**bits per second (bps)**，整数）
+
+| 变量 | 说明 |
+|---|---|
+| `$bitrate_sent` | 下行码率（服务器 → 客户端）。 |
+| `$bitrate_received` | 上行码率（客户端 → 服务器）。 |
+| `$bitrate` | 总码率（`$bitrate_sent` + `$bitrate_received`）。 |
+
+**Publish / Play 口径**（以服务器视角）：
+
+| 会话类型 | `$bitrate_received` 含义 | `$bitrate_sent` 含义 |
+|---|---|---|
+| PUBLISH | 推流端上行（上传）码率 | 极小（ACK / 控制包） |
+| PLAY | 极小（命令包） | 播放端下行（下载）码率 |
+| PLAY+PUBLISH | 上行推流码率 | 下行播放码率 |
+
+**interval log**（设置了 `log_interval`）：每条周期性日志行报告
+该时间窗口内的瞬时码率（字节增量 / 实际时间增量）。
+
+**会话结束日志**（未设 interval）：单条日志行报告整个会话生命周
+期的平均码率（总字节 / 会话时长）。
+
+> **顺序要求：** `$bitrate*` 变量读取 `$bytes_sent` 和
+> `$bytes_received` 缓存的字节增量，因此在 `log_format` 字符串
+> 中码率变量**必须**出现在 `$bytes_sent` 和 `$bytes_received`
+> **之后**。
+
+### 示例：带码率的自定义格式
+
+```nginx
+rtmp {
+    log_format with_bitrate '$remote_addr [$time_local] $command '
+        '"$app" "$name" "$args" - '
+        '$bytes_received $bytes_sent '
+        '$bitrate_received $bitrate_sent $bitrate '
+        '"$pageurl" "$flashver" ($session_readable_time)';
+
+    access_log logs/access.log with_bitrate;
+
+    server {
+        listen 1935;
+        application live {
+            live on;
+            log_interval 10s;   # 每 10 秒输出一条周期性日志
+        }
+    }
+}
+```
+
+示例输出（interval log，10 秒周期，PUBLISH 会话）：
+
+```
+10.0.0.1 [12/Jun/2026:10:00:10 +0800] PUBLISH "live" "test" "" - 1250000 5000 1000000 4000 1004000 "" "FMLE/3.0" (0m 10s)
+10.0.0.1 [12/Jun/2026:10:00:20 +0800] PUBLISH "live" "test" "" - 1300000 5200 1040000 4160 1044160 "" "FMLE/3.0" (0m 20s)
+```
+
+### 验证方法
+
+1. **短连接（未设 `log_interval`）**
+   推流 5 秒后断开。应看到**一条**断连日志，`$bitrate*` 为会话
+   平均值：`total_bytes * 8 / session_time`。
+
+2. **长连接 + `log_interval`**
+   设置 `log_interval 10s;`。推流 30 秒后断开，应看到 3 条周期
+   性日志 + 1 条断连日志。每条周期性日志的 `$bitrate*` 反映该
+   10 秒窗口的瞬时码率；断连日志反映最后一个不完整窗口。
+
+3. **极低码率场景**
+   设置 `log_interval 1s;` 且码率极低时，某些 interval 行的
+   `$bitrate_received` 可能为 `0`（该窗口内无数据到达）——这是
+   预期行为。
+
+4. **交叉验证**
+   对任意一行验证：
+   `$bitrate ≈ ($bytes_received + $bytes_sent) * 8 / elapsed_seconds`。

@@ -374,6 +374,18 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
         log_interval 5s; #interval used by log module to log in access.log, it is very useful for debug
         log_size     1m; #buffer size used by log module to log in access.log
 
+        # Optional: custom log format with bitrate (bps).
+        # $bitrate / $bitrate_sent / $bitrate_received must appear
+        # AFTER $bytes_sent and $bytes_received in the format string.
+        #
+        # log_format bitrate_fmt '$remote_addr [$time_local] $command '
+        #     '"$app" "$name" "$args" - '
+        #     '$bytes_received $bytes_sent '
+        #     '$bitrate_received $bitrate_sent $bitrate '
+        #     '"$pageurl" "$flashver" ($session_readable_time)';
+        #
+        # access_log logs/access_bitrate.log bitrate_fmt;
+
         server {
             listen 1935;
             server_name www.test.*; #for suffix wildcard matching of virtual host name
@@ -416,3 +428,89 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             }
         }
     }
+
+## Access Log Variables
+
+The following variables can be used in `log_format` for the RTMP access
+log.  The default `combined` format is **unchanged**; define a custom
+format with `log_format` and reference it from `access_log` to use the
+new variables.
+
+### Bitrate variables (unit: **bits per second**, integer)
+
+| Variable | Description |
+|---|---|
+| `$bitrate_sent` | Downstream bitrate (server → client). |
+| `$bitrate_received` | Upstream bitrate (client → server). |
+| `$bitrate` | Total bitrate (`$bitrate_sent` + `$bitrate_received`). |
+
+**Publish vs Play semantics** (from the server's point of view):
+
+| Session type | `$bitrate_received` represents | `$bitrate_sent` represents |
+|---|---|---|
+| PUBLISH | Publisher's ingest (upload) bitrate | Negligible (ACKs / control) |
+| PLAY | Negligible (commands) | Player's egress (download) bitrate |
+| PLAY+PUBLISH | Ingest bitrate | Egress bitrate |
+
+**Interval log** (`log_interval` set): each periodic line reports the
+bitrate measured over that interval (byte-delta / wall-clock delta).
+
+**Session-end log** (no interval): the single line reports the
+session-lifetime average bitrate (total bytes / session time).
+
+> **Ordering requirement:** `$bitrate*` variables read the byte deltas
+> cached by `$bytes_sent` and `$bytes_received`, so the bitrate
+> variables **must** appear after `$bytes_sent` **and**
+> `$bytes_received` in the `log_format` string.
+
+### Example: custom format with bitrate
+
+```nginx
+rtmp {
+    log_format with_bitrate '$remote_addr [$time_local] $command '
+        '"$app" "$name" "$args" - '
+        '$bytes_received $bytes_sent '
+        '$bitrate_received $bitrate_sent $bitrate '
+        '"$pageurl" "$flashver" ($session_readable_time)';
+
+    access_log logs/access.log with_bitrate;
+
+    server {
+        listen 1935;
+        application live {
+            live on;
+            log_interval 10s;   # periodic lines every 10 s
+        }
+    }
+}
+```
+
+Sample output (interval log, 10 s period, a PUBLISH session):
+
+```
+10.0.0.1 [12/Jun/2026:10:00:10 +0800] PUBLISH "live" "test" "" - 1250000 5000 1000000 4000 1004000 "" "FMLE/3.0" (0m 10s)
+10.0.0.1 [12/Jun/2026:10:00:20 +0800] PUBLISH "live" "test" "" - 1300000 5200 1040000 4160 1044160 "" "FMLE/3.0" (0m 20s)
+```
+
+### Verification guide
+
+1. **Short-lived session (no `log_interval`)**
+   Push a 5-second stream, then stop.  Expect **one** access-log line
+   at disconnect.  `$bitrate*` shows the session average:
+   `total_bytes * 8 / session_time`.
+
+2. **Long-lived session with `log_interval`**
+   Set `log_interval 10s;`.  After the stream runs for 30 s you should
+   see three periodic lines plus a final disconnect line.  Each
+   periodic line's `$bitrate*` reflects that 10-second window; the
+   disconnect line reflects only the residual window since the last
+   periodic line.
+
+3. **Interval shorter than one RTMP chunk**
+   With very low-bitrate streams and `log_interval 1s;`, some interval
+   lines may show `0` for `$bitrate_received` if no data arrived in
+   that window — this is expected.
+
+4. **Cross-check**
+   For any line, verify:
+   `$bitrate ≈ ($bytes_received + $bytes_sent) * 8 / elapsed_seconds`.

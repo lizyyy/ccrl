@@ -91,6 +91,9 @@ typedef struct {
     u_char                      args[NGX_RTMP_MAX_ARGS];
     uint32_t                    last_sent;
     uint32_t                    last_received;
+    uint32_t                    delta_sent;
+    uint32_t                    delta_received;
+    ngx_msec_t                  last_time;
 } ngx_rtmp_log_ctx_t;
 
 
@@ -418,9 +421,9 @@ ngx_rtmp_log_var_session_bytesent_getdata(ngx_rtmp_session_t *s,
 {
     ngx_rtmp_log_ctx_t  *ctx;
     uint32_t             sent;
- 
+
     ctx = ngx_rtmp_get_module_ctx(s, ngx_rtmp_log_module);
-    if (ctx == NULL) {        
+    if (ctx == NULL) {
         if (s->out_bytes > 0) {
             return ngx_sprintf(buf, "%uD", s->out_bytes);
         }
@@ -428,9 +431,11 @@ ngx_rtmp_log_var_session_bytesent_getdata(ngx_rtmp_session_t *s,
         *buf = '0';
         return buf + 1;
     }
-    
+
     sent = s->out_bytes - ctx->last_sent;
     ctx->last_sent = s->out_bytes;
+    ctx->delta_sent = sent;
+    ctx->last_time = ngx_current_msec;
 
     if (sent > 0) {
         return ngx_sprintf(buf, "%uD", sent);
@@ -460,6 +465,8 @@ ngx_rtmp_log_var_session_bytereceived_getdata(ngx_rtmp_session_t *s,
 
     received = s->in_bytes - ctx->last_received;
     ctx->last_received = s->in_bytes;
+    ctx->delta_received = received;
+    ctx->last_time = ngx_current_msec;
 
     if (received > 0) {
         return ngx_sprintf(buf, "%uD", received);
@@ -467,6 +474,120 @@ ngx_rtmp_log_var_session_bytereceived_getdata(ngx_rtmp_session_t *s,
 
     *buf = '0';
     return buf + 1;
+}
+
+
+static size_t
+ngx_rtmp_log_var_bitrate_getlen(ngx_rtmp_session_t *s,
+    ngx_rtmp_log_op_t *op)
+{
+    return NGX_INT64_LEN;
+}
+
+
+/*
+ * Bitrate calculation helper.
+ *
+ * Returns bits per second (bps) as an integer.
+ *
+ * With interval logging enabled, the bitrate is computed from the
+ * byte delta cached in ctx by the $bytes_sent / $bytes_received
+ * getdata callbacks (which MUST appear earlier in the log_format)
+ * divided by the wall-clock time elapsed since the previous log
+ * line.  The bytes callbacks also update ctx->last_time so that
+ * multiple $bitrate* variables on the same log line all see the
+ * same time delta.
+ *
+ * Without interval logging (ctx == NULL), the bitrate is the
+ * session average: total_bytes * 8 / session_time.
+ *
+ * "bytes" is either out_bytes (sent) or in_bytes (received),
+ * passed in by the caller.
+ */
+static uint64_t
+ngx_rtmp_log_calc_bitrate(ngx_rtmp_session_t *s, ngx_rtmp_log_ctx_t *ctx,
+    uint32_t total_bytes)
+{
+    ngx_msec_t   time_delta;
+    uint64_t     bps;
+
+    if (ctx != NULL) {
+        time_delta = ngx_current_msec - ctx->last_time;
+
+        if (time_delta == 0) {
+            return 0;
+        }
+
+        /* bps = delta_bytes * 8 * 1000 / time_delta_ms */
+        bps = (uint64_t) total_bytes * 8000 / time_delta;
+
+    } else {
+        time_delta = ngx_current_msec - s->epoch;
+
+        if (time_delta == 0) {
+            return 0;
+        }
+
+        bps = (uint64_t) total_bytes * 8000 / time_delta;
+    }
+
+    return bps;
+}
+
+
+static u_char *
+ngx_rtmp_log_var_bitrate_sent_getdata(ngx_rtmp_session_t *s, u_char *buf,
+    ngx_rtmp_log_op_t *op)
+{
+    ngx_rtmp_log_ctx_t  *ctx;
+    uint64_t             bps;
+    uint32_t             bytes;
+
+    ctx = ngx_rtmp_get_module_ctx(s, ngx_rtmp_log_module);
+    bytes = ctx ? ctx->delta_sent : s->out_bytes;
+
+    bps = ngx_rtmp_log_calc_bitrate(s, ctx, bytes);
+
+    return ngx_sprintf(buf, "%uL", bps);
+}
+
+
+static u_char *
+ngx_rtmp_log_var_bitrate_received_getdata(ngx_rtmp_session_t *s, u_char *buf,
+    ngx_rtmp_log_op_t *op)
+{
+    ngx_rtmp_log_ctx_t  *ctx;
+    uint64_t             bps;
+    uint32_t             bytes;
+
+    ctx = ngx_rtmp_get_module_ctx(s, ngx_rtmp_log_module);
+    bytes = ctx ? ctx->delta_received : s->in_bytes;
+
+    bps = ngx_rtmp_log_calc_bitrate(s, ctx, bytes);
+
+    return ngx_sprintf(buf, "%uL", bps);
+}
+
+
+static u_char *
+ngx_rtmp_log_var_bitrate_getdata(ngx_rtmp_session_t *s, u_char *buf,
+    ngx_rtmp_log_op_t *op)
+{
+    ngx_rtmp_log_ctx_t  *ctx;
+    uint64_t             bps;
+    uint32_t             bytes;
+
+    ctx = ngx_rtmp_get_module_ctx(s, ngx_rtmp_log_module);
+
+    if (ctx != NULL) {
+        bytes = ctx->delta_sent + ctx->delta_received;
+    } else {
+        bytes = s->out_bytes + s->in_bytes;
+    }
+
+    bps = ngx_rtmp_log_calc_bitrate(s, ctx, bytes);
+
+    return ngx_sprintf(buf, "%uL", bps);
 }
 
 
@@ -549,6 +670,21 @@ static ngx_rtmp_log_var_t ngx_rtmp_log_vars[] = {
     { ngx_string("session_readable_time"),
       ngx_rtmp_log_var_session_readable_time_getlen,
       ngx_rtmp_log_var_session_readable_time_getdata,
+      0 },
+
+    { ngx_string("bitrate_sent"),
+      ngx_rtmp_log_var_bitrate_getlen,
+      ngx_rtmp_log_var_bitrate_sent_getdata,
+      0 },
+
+    { ngx_string("bitrate_received"),
+      ngx_rtmp_log_var_bitrate_getlen,
+      ngx_rtmp_log_var_bitrate_received_getdata,
+      0 },
+
+    { ngx_string("bitrate"),
+      ngx_rtmp_log_var_bitrate_getlen,
+      ngx_rtmp_log_var_bitrate_getdata,
       0 },
 
     { ngx_null_string, NULL, NULL, 0 }
@@ -947,6 +1083,7 @@ ngx_rtmp_log_set_names(ngx_rtmp_session_t *s, u_char *name, u_char *args)
             ctx->ev.timer_set = 0;
             ctx->last_sent = 0;
             ctx->last_received = 0;
+            ctx->last_time = ngx_current_msec;
 
             ngx_add_timer(&ctx->ev, lacf->interval);
         }
