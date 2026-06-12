@@ -157,7 +157,7 @@ class SyncBucketActionsMixin:
 
         final_url = ["object", "upload", "sign", self.id, *path_parts]
 
-        options: UploadSignedUrlFileOptions = file_options or {}
+        options: UploadSignedUrlFileOptions = dict(file_options) if file_options else {}
         cache_control = options.get("cache-control")
         # cacheControl is also passed as form data
         # https://github.com/supabase/storage-js/blob/fa44be8156295ba6320ffeff96bdf91016536a46/src/packages/StorageFileApi.ts#L89
@@ -512,6 +512,8 @@ class SyncBucketActionsMixin:
         """
         if file_options is None:
             file_options = {}
+        else:
+            file_options = dict(file_options)
         cache_control = file_options.pop("cache-control", None)
         _data = {}
 

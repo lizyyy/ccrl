@@ -531,6 +531,57 @@ async def test_client_upload_with_custom_metadata(
     }
 
 
+async def test_upload_does_not_mutate_file_options(
+    storage_file_client_public: AsyncBucketProxy, multi_file: list[FileForTesting]
+) -> None:
+    """Ensure reusing the same file_options dict across uploads works correctly"""
+    file_options = {
+        "content-type": multi_file[0].mime_type,
+        "metadata": {"key": "value"},
+        "upsert": "true",
+        "cache-control": "3600",
+    }
+    expected = dict(file_options)
+
+    await storage_file_client_public.upload(
+        multi_file[0].bucket_path, multi_file[0].local_path, file_options
+    )
+    assert file_options == expected
+
+    await storage_file_client_public.upload(
+        multi_file[1].bucket_path, multi_file[1].local_path, file_options
+    )
+    assert file_options == expected
+
+    info = await storage_file_client_public.info(multi_file[1].bucket_path)
+    assert info["metadata"] == {"key": "value"}
+
+
+async def test_update_does_not_mutate_file_options(
+    storage_file_client_public: AsyncBucketProxy, multi_file: list[FileForTesting]
+) -> None:
+    """Ensure reusing the same file_options dict across updates works correctly"""
+    file_options = {
+        "content-type": multi_file[0].mime_type,
+        "metadata": {"key": "value"},
+        "cache-control": "3600",
+    }
+    expected = dict(file_options)
+
+    await storage_file_client_public.upload(
+        multi_file[0].bucket_path, multi_file[0].local_path, file_options
+    )
+    assert file_options == expected
+
+    await storage_file_client_public.update(
+        multi_file[0].bucket_path, multi_file[1].local_path, file_options
+    )
+    assert file_options == expected
+
+    info = await storage_file_client_public.info(multi_file[0].bucket_path)
+    assert info["metadata"] == {"key": "value"}
+
+
 async def test_client_info(
     storage_file_client_public: AsyncBucketProxy, file: FileForTesting
 ) -> None:
