@@ -389,6 +389,14 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
                 hls_path /tmp/hls;
             }
 
+            # Audio-only HLS (e.g. radio / podcast streams)
+            application hls_audio {
+                live on;
+                hls on;
+                hls_path /tmp/hls_audio;
+                hls_audio_only on;
+            }
+
             application dash {
                 live on;
                 dash on;
@@ -416,3 +424,76 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             }
         }
     }
+
+## HLS Audio-Only Mode
+
+### `hls_audio_only`
+
+syntax: `hls_audio_only on|off`
+
+default: `hls_audio_only off`
+
+context: `rtmp`, `server`, `application`
+
+When set to `on`, the HLS module emits extra m3u8 tags that help players
+(Safari, iOS, hls.js, etc.) recognize the stream as **audio-only** without
+waiting for a video track that will never arrive:
+
+* Media playlist: adds `#EXT-X-INDEPENDENT-SEGMENTS` (tells players each
+  TS segment is independently decodable — no video key-frame dependency).
+* Variant playlist: injects `CODECS="mp4a.40.2"` into
+  `#EXT-X-STREAM-INF` so the player knows upfront that the stream
+  contains only AAC audio.
+
+The TS container (PAT/PMT) already omits the video PID automatically when
+no video codec is detected, so `hls_audio_only` only affects the
+**playlist signalling**, not the segment content.
+
+> **Note:** For normal audio+video streams, leave this directive `off`
+> (the default) — enabling it on A/V streams is harmless but misleading.
+
+### Example — audio-only application block
+
+    application hls_audio {
+        live on;
+        hls on;
+        hls_path        /tmp/hls_audio;
+        hls_fragment    4s;
+        hls_playlist_length 60s;
+        hls_audio_only  on;
+    }
+
+### Verify with FFmpeg
+
+1. **Push an audio-only stream** (no video, sine-wave test tone):
+
+       ffmpeg -re -f lavfi -i "sine=frequency=1000:duration=120" \
+              -c:a aac -b:a 128k -ar 44100 -ac 2 \
+              -f flv rtmp://127.0.0.1/hls_audio/test
+
+2. **Inspect the generated m3u8** (should appear within ~5 s):
+
+       curl -s http://127.0.0.1/hls_audio/test.m3u8
+
+   Expected output (excerpt):
+
+       #EXTM3U
+       #EXT-X-VERSION:3
+       #EXT-X-MEDIA-SEQUENCE:0
+       #EXT-X-TARGETDURATION:4
+       #EXT-X-INDEPENDENT-SEGMENTS
+       #EXTINF:4.000,
+       test-0.ts
+       ...
+
+3. **Probe a TS segment** to confirm there is no video PID:
+
+       ffprobe -v error -show_entries stream=codec_type \
+               -of csv=p=0 "http://127.0.0.1/hls_audio/test-0.ts"
+
+   Expected output: `audio` only — no `video` line.
+
+4. **Play back** to sanity-check:
+
+       ffplay "http://127.0.0.1/hls_audio/test.m3u8"
+

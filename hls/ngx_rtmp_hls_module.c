@@ -119,6 +119,7 @@ typedef struct {
     ngx_uint_t                          frags_per_key;
     ngx_uint_t                          dir_access;
     ngx_str_t                           nested_index_filename;
+    ngx_flag_t                          audio_only;
 } ngx_rtmp_hls_app_conf_t;
 
 
@@ -327,6 +328,13 @@ static ngx_command_t ngx_rtmp_hls_commands[] = {
       offsetof(ngx_rtmp_hls_app_conf_t, nested_index_filename),
       NULL },
 
+    { ngx_string("hls_audio_only"),
+      NGX_RTMP_MAIN_CONF|NGX_RTMP_SRV_CONF|NGX_RTMP_APP_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_flag_slot,
+      NGX_RTMP_APP_CONF_OFFSET,
+      offsetof(ngx_rtmp_hls_app_conf_t, audio_only),
+      NULL },
+
     ngx_null_command
 };
 
@@ -454,6 +462,10 @@ ngx_rtmp_hls_write_variant_playlist(ngx_rtmp_session_t *s)
         /* TODO: PROGRAM-ID was removed in protocol version 6 */
         p = ngx_slprintf(p, last, "#EXT-X-STREAM-INF:PROGRAM-ID=1");
 
+        if (hacf->audio_only) {
+            p = ngx_slprintf(p, last, ",CODECS=\"mp4a.40.2\"");
+        }
+
         arg = var->args.elts;
         for (k = 0; k < var->args.nelts; k++, arg++) {
             p = ngx_slprintf(p, last, ",%V", arg);
@@ -546,6 +558,10 @@ ngx_rtmp_hls_write_playlist(ngx_rtmp_session_t *s)
                      "#EXT-X-MEDIA-SEQUENCE:%uL\n"
                      "#EXT-X-TARGETDURATION:%ui\n",
                      ctx->frag, max_frag);
+
+    if (hacf->audio_only) {
+        p = ngx_slprintf(p, end, "#EXT-X-INDEPENDENT-SEGMENTS\n");
+    }
 
     if (hacf->type == NGX_RTMP_HLS_TYPE_EVENT) {
         p = ngx_slprintf(p, end, "#EXT-X-PLAYLIST-TYPE: EVENT\n");
@@ -2438,6 +2454,7 @@ ngx_rtmp_hls_create_app_conf(ngx_conf_t *cf)
     conf->keys = NGX_CONF_UNSET;
     conf->frags_per_key = NGX_CONF_UNSET_UINT;
     conf->dir_access = NGX_CONF_UNSET_UINT;
+    conf->audio_only = NGX_CONF_UNSET;
 
     return conf;
 }
@@ -2479,6 +2496,7 @@ ngx_rtmp_hls_merge_app_conf(ngx_conf_t *cf, void *parent, void *child)
                               NGX_RTMP_HLS_DEFAULT_DIR_ACCESS);
     ngx_conf_merge_str_value(conf->nested_index_filename,
                              prev->nested_index_filename, "index");
+    ngx_conf_merge_value(conf->audio_only, prev->audio_only, 0);
 
     if (conf->fraglen) {
         conf->winfrags = conf->playlen / conf->fraglen;

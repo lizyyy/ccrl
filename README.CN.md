@@ -388,6 +388,14 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
                 hls_path /tmp/hls;
             }
 
+            # 纯音频 HLS（例如电台/播客流）
+            application hls_audio {
+                live on;
+                hls on;
+                hls_path /tmp/hls_audio;
+                hls_audio_only on;
+            }
+
             application dash {
                 live on;
                 dash on;
@@ -415,3 +423,73 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
             }
         }
     }
+
+## HLS 纯音频模式
+
+### `hls_audio_only`
+
+语法: `hls_audio_only on|off`
+
+默认值: `hls_audio_only off`
+
+可用上下文: `rtmp`、`server`、`application`
+
+设置为 `on` 时，HLS 模块会在 m3u8 中输出额外标签，帮助播放器
+（Safari、iOS、hls.js 等）识别这是一个**纯音频**流，而不会因为等待
+永远不会出现的视频轨道而卡住：
+
+* 媒体播放列表：添加 `#EXT-X-INDEPENDENT-SEGMENTS`（告知播放器
+  每个 TS 片段可独立解码，无需视频关键帧依赖）。
+* 变体播放列表：在 `#EXT-X-STREAM-INF` 中注入 `CODECS="mp4a.40.2"`，
+  让播放器提前知道流中仅包含 AAC 音频。
+
+TS 容器（PAT/PMT）在未检测到视频编码时会自动省略视频 PID，因此
+`hls_audio_only` 仅影响**播放列表信令**，不影响片段内容。
+
+> **注意：** 普通音视频流请保持此指令为 `off`（默认值）。
+> 在音视频流上开启不会导致错误，但会生成误导信息。
+
+### 示例 — 纯音频 application 块
+
+    application hls_audio {
+        live on;
+        hls on;
+        hls_path        /tmp/hls_audio;
+        hls_fragment    4s;
+        hls_playlist_length 60s;
+        hls_audio_only  on;
+    }
+
+### 使用 FFmpeg 验证
+
+1. **推送纯音频流**（无视频，正弦波测试音）：
+
+       ffmpeg -re -f lavfi -i "sine=frequency=1000:duration=120" \
+              -c:a aac -b:a 128k -ar 44100 -ac 2 \
+              -f flv rtmp://127.0.0.1/hls_audio/test
+
+2. **检查生成的 m3u8**（约 5 秒内出现）：
+
+       curl -s http://127.0.0.1/hls_audio/test.m3u8
+
+   预期输出（片段）：
+
+       #EXTM3U
+       #EXT-X-VERSION:3
+       #EXT-X-MEDIA-SEQUENCE:0
+       #EXT-X-TARGETDURATION:4
+       #EXT-X-INDEPENDENT-SEGMENTS
+       #EXTINF:4.000,
+       test-0.ts
+       ...
+
+3. **探测 TS 片段**确认没有视频 PID：
+
+       ffprobe -v error -show_entries stream=codec_type \
+               -of csv=p=0 "http://127.0.0.1/hls_audio/test-0.ts"
+
+   预期输出：仅有 `audio`，无 `video` 行。
+
+4. **播放验证**：
+
+       ffplay "http://127.0.0.1/hls_audio/test.m3u8"
