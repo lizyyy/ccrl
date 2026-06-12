@@ -1,0 +1,309 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux x86_64 (glibc)
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            use_cross: false
+            binary_suffix: ""
+
+          # Linux x86_64 (musl — fully static)
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            use_cross: true
+            binary_suffix: ""
+
+          # Linux aarch64 (cross-compiled)
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            use_cross: true
+            binary_suffix: ""
+
+          # macOS x86_64
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            use_cross: false
+            binary_suffix: ""
+
+          # macOS Apple Silicon
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            use_cross: false
+            binary_suffix: ""
+
+          # Windows x86_64
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            use_cross: false
+            binary_suffix: ".exe"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.target }}-cargo-
+
+      - name: Install cross
+        if: matrix.use_cross
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+
+      - name: Build binaries (cross)
+        if: matrix.use_cross
+        run: |
+          cross build --release --target ${{ matrix.target }} -p rustunnel-client
+          cross build --release --target ${{ matrix.target }} -p rustunnel-mcp
+
+      - name: Build binaries (cargo)
+        if: "!matrix.use_cross"
+        run: |
+          cargo build --release --target ${{ matrix.target }} -p rustunnel-client
+          cargo build --release --target ${{ matrix.target }} -p rustunnel-mcp
+
+      - name: Package binaries
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          TARGET="${{ matrix.target }}"
+          SUFFIX="${{ matrix.binary_suffix }}"
+
+          CLIENT_BIN="rustunnel${SUFFIX}"
+          MCP_BIN="rustunnel-mcp${SUFFIX}"
+          ARCHIVE="rustunnel-${TAG}-${TARGET}.tar.gz"
+
+          mkdir -p dist
+
+          cp "target/${TARGET}/release/${CLIENT_BIN}" dist/
+          cp "target/${TARGET}/release/${MCP_BIN}" dist/
+
+          cd dist
+          if [[ "${SUFFIX}" == ".exe" ]]; then
+            7z a "../${ARCHIVE%.tar.gz}.zip" "${CLIENT_BIN}" "${MCP_BIN}"
+            echo "ASSET=${ARCHIVE%.tar.gz}.zip" >> "$GITHUB_ENV"
+          else
+            tar czf "../${ARCHIVE}" "${CLIENT_BIN}" "${MCP_BIN}"
+            echo "ASSET=${ARCHIVE}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Compute SHA256
+        shell: bash
+        run: |
+          if [[ -f "${ASSET}" ]]; then
+            sha256sum "${ASSET}" > "${ASSET}.sha256" 2>/dev/null \
+              || shasum -a 256 "${ASSET}" > "${ASSET}.sha256"
+          fi
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            ${{ env.ASSET }}
+            ${{ env.ASSET }}.sha256
+          retention-days: 1
+
+  build-server:
+    name: Build rustunnel-server (Linux x86_64)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ubuntu-x86_64-unknown-linux-gnu-server-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ubuntu-x86_64-unknown-linux-gnu-server-cargo-
+
+      - name: Build rustunnel-server
+        run: cargo build --release --target x86_64-unknown-linux-gnu -p rustunnel-server
+
+      - name: Rename binary
+        run: |
+          cp target/x86_64-unknown-linux-gnu/release/rustunnel-server rustunnel-server-linux-x86_64
+
+      - name: Compute SHA256
+        run: sha256sum rustunnel-server-linux-x86_64 > rustunnel-server-linux-x86_64.sha256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-server-linux-x86_64
+          path: |
+            rustunnel-server-linux-x86_64
+            rustunnel-server-linux-x86_64.sha256
+          retention-days: 1
+
+  build-mcpb:
+    name: Package MCPB bundles
+    needs: [build]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Pattern also matches release-server-* / release-mcpb on re-runs;
+      # harmless — the loop below selects exact filenames.
+      - name: Download client/MCP artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: archives/
+          pattern: release-*
+          merge-multiple: true
+
+      - name: Repack archives into .mcpb bundles
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p mcpb-out
+          # One bundle per OS/arch the registry should offer. linux x86_64
+          # uses the musl build (fully static — runs on any distro).
+          # (No aarch64-musl build exists in the matrix, so the linux arm64
+          # bundle is glibc-based and won't run on Alpine ARM hosts.)
+          for target in \
+            aarch64-apple-darwin \
+            x86_64-apple-darwin \
+            x86_64-unknown-linux-musl \
+            aarch64-unknown-linux-gnu \
+            x86_64-pc-windows-msvc; do
+            archive=""
+            for ext in tar.gz zip; do
+              f="archives/rustunnel-v${VERSION}-${target}.${ext}"
+              if [[ -f "$f" ]]; then archive=$f; break; fi
+            done
+            if [[ -z "$archive" ]]; then
+              echo "::error::no archive found for ${target}"
+              exit 1
+            fi
+            ./deploy/mcpb/build-mcpb.sh "$VERSION" "$target" "$archive" mcpb-out
+          done
+          ls -lh mcpb-out/
+
+      - name: Upload MCPB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-mcpb
+          path: mcpb-out/*
+          retention-days: 1
+
+  publish:
+    name: Create GitHub Release
+    needs: [build, build-server, build-mcpb]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts/
+          pattern: release-*
+          merge-multiple: true
+
+      - name: List assets
+        run: ls -lh artifacts/
+
+      - name: Combine checksums
+        run: |
+          cat artifacts/*.sha256 > artifacts/SHA256SUMS
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "rustunnel ${{ github.ref_name }}"
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            artifacts/*
+
+  update-homebrew:
+    name: Update Homebrew Formula
+    needs: publish
+    # Skip pre-releases (tags containing a hyphen, e.g. v1.0.0-rc1).
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Update Homebrew tap
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          bash .github/scripts/update-homebrew-formula.sh \
+            "${{ github.ref_name }}" \
+            "joaoh82/rustunnel" \
+            "joaoh82/homebrew-rustunnel"
+
+  publish-mcp-image:
+    name: Publish MCP Docker image
+    needs: [publish]
+    if: ${{ !contains(github.ref_name, '-') }}
+    uses: ./.github/workflows/publish-mcp-image.yml
+    with:
+      tag: ${{ github.ref_name }}
+    permissions:
+      contents: read
+      packages: write
+
+  publish-mcp-registry:
+    name: Publish to MCP Registry
+    # Image first: the registry's oci ownership check pulls the image manifest.
+    needs: [publish, publish-mcp-image]
+    # Skip pre-releases, same as the Homebrew update.
+    if: ${{ !contains(github.ref_name, '-') }}
+    uses: ./.github/workflows/publish-mcp.yml
+    with:
+      tag: ${{ github.ref_name }}
+    permissions:
+      id-token: write
+      contents: read
