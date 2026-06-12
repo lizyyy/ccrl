@@ -505,6 +505,20 @@ class Config:
                         for dv in value
                     ]
                 else:
+                    non_str = [
+                        (i, type(v).__name__)
+                        for i, v in enumerate(value)
+                        if not isinstance(v, str)
+                    ]
+                    if non_str:
+                        details = ", ".join(
+                            f"index {i} (got {t})" for i, t in non_str
+                        )
+                        raise util.CommandError(
+                            f"TOML list for key {name!r} must contain "
+                            f"only strings; non-string elements found "
+                            f"at: {details}"
+                        )
                     value = cast(
                         "list[str]", [v % (self.toml_args) for v in value]
                     )

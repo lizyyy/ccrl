@@ -696,6 +696,97 @@ script_location = "%(here)s/scripts"
             eq_(getattr(sd, param_name), 42)
 
 
+    @testing.combinations(
+        "version_locations",
+        "prepend_sys_path",
+        "my_string_list",
+        argnames="paramname",
+    )
+    def test_string_list_rejects_non_string_elements(
+        self, pyproject_only_env, paramname
+    ):
+        """Regression: TOML arrays for list-valued keys must contain
+        only strings.  Mixed types (int, bool, nested list) should
+        produce a clear CommandError rather than a cryptic TypeError
+        or silent misbehaviour.
+        """
+        cfg = pyproject_only_env
+        with cfg._toml_file_path.open("w") as file_:
+            file_.write(
+                rf"""
+
+[tool.alembic]
+script_location = "%(here)s/scripts"
+
+{paramname} = ["/good/path", 42, true]
+"""
+            )
+        if "toml_alembic_config" in cfg.__dict__:
+            cfg.__dict__.pop("toml_alembic_config")
+
+        with expect_raises_message(
+            util.CommandError,
+            rf"TOML list for key '{paramname}' must contain only strings"
+            r"; non-string elements found at:"
+            r" index 1 \(got int\), index 2 \(got bool\)",
+        ):
+            cfg.get_alembic_option(paramname)
+
+    def test_version_locations_rejects_non_string_toml(
+        self, pyproject_only_env
+    ):
+        """Regression: version_locations with a bare int in the TOML
+        array must raise a descriptive CommandError.
+        """
+        cfg = pyproject_only_env
+        with cfg._toml_file_path.open("w") as file_:
+            file_.write(
+                r"""
+
+[tool.alembic]
+script_location = "%(here)s/scripts"
+
+version_locations = ["/ok", 123]
+"""
+            )
+        if "toml_alembic_config" in cfg.__dict__:
+            cfg.__dict__.pop("toml_alembic_config")
+
+        with expect_raises_message(
+            util.CommandError,
+            r"TOML list for key 'version_locations' must contain "
+            r"only strings.*index 1 \(got int\)",
+        ):
+            cfg.get_version_locations_list()
+
+    def test_prepend_sys_path_rejects_non_string_toml(
+        self, pyproject_only_env
+    ):
+        """Regression: prepend_sys_path with a nested list in the TOML
+        array must raise a descriptive CommandError.
+        """
+        cfg = pyproject_only_env
+        with cfg._toml_file_path.open("w") as file_:
+            file_.write(
+                r"""
+
+[tool.alembic]
+script_location = "%(here)s/scripts"
+
+prepend_sys_path = [".", ["nested"]]
+"""
+            )
+        if "toml_alembic_config" in cfg.__dict__:
+            cfg.__dict__.pop("toml_alembic_config")
+
+        with expect_raises_message(
+            util.CommandError,
+            r"TOML list for key 'prepend_sys_path' must contain "
+            r"only strings.*index 1 \(got list\)",
+        ):
+            cfg.get_prepend_sys_paths_list()
+
+
 class StdoutOutputEncodingTest(TestBase):
     def test_plain(self):
         stdout = mock.Mock(encoding="latin-1")
