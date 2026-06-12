@@ -1,0 +1,2 @@
+SOURCES += \
+	$$PWD/templatetest.cpp
