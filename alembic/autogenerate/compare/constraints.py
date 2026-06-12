@@ -638,11 +638,26 @@ def _compare_foreign_keys(
         return PriorityDispatchResult.CONTINUE
 
     inspector = autogen_context.inspector
-    metadata_fks = {
-        fk
-        for fk in metadata_table.constraints
-        if isinstance(fk, sa_schema.ForeignKeyConstraint)
-    }
+
+    # Filter metadata FKs: exclude FKs whose referred table is filtered out
+    # by include_name. This prevents generating FK diffs that reference
+    # excluded tables.
+    metadata_fks = set()
+    for fk in metadata_table.constraints:
+        if not isinstance(fk, sa_schema.ForeignKeyConstraint):
+            continue
+        # Get referred table info from the FK constraint
+        if fk.elements:
+            referred_table_name = fk.elements[0].column.table.name
+            referred_schema = fk.elements[0].column.table.schema
+            # Check if the referred table passes name filters
+            if not autogen_context.run_name_filters(
+                referred_table_name,
+                "table",
+                {"schema_name": referred_schema},
+            ):
+                continue
+        metadata_fks.add(fk)
 
     conn_fks_list = [
         fk
@@ -653,6 +668,13 @@ def _compare_foreign_keys(
             fk["name"],
             "foreign_key_constraint",
             {"table_name": tname, "schema_name": schema},
+        )
+        # Also filter by referred table name: exclude FKs pointing to
+        # tables that are filtered out by include_name
+        and autogen_context.run_name_filters(
+            fk["referred_table"],
+            "table",
+            {"schema_name": fk.get("referred_schema")},
         )
     ]
 

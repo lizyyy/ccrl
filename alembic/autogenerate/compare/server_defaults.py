@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import logging
 import re
-from types import NoneType
+import sys
+
+if sys.version_info >= (3, 10):
+    from types import NoneType
+else:
+    NoneType = type(None)
 from typing import Any
 from typing import cast
 from typing import Optional

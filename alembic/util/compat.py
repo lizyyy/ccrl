@@ -100,7 +100,13 @@ def importlib_metadata_get(group: str) -> Sequence[EntryPoint]:
     still in this module for compatibility reasons.
 
     """
-    return metadata.entry_points().select(group=group)
+    eps = metadata.entry_points()
+    # Python 3.9: entry_points() returns a dict-like object
+    # Python 3.10+: entry_points() supports .select(group=...)
+    if hasattr(eps, "select"):
+        return eps.select(group=group)
+    else:
+        return eps.get(group, [])
 
 
 def formatannotation_fwdref(

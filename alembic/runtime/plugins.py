@@ -171,7 +171,7 @@ def _make_re(name: str) -> Pattern[str]:
 
 def _setup() -> None:
     # setup third party plugins
-    for entrypoint in metadata.entry_points(group="alembic.plugins"):
+    for entrypoint in util.compat.importlib_metadata_get("alembic.plugins"):
         for mod in entrypoint.load():
             Plugin.setup_plugin_from_module(mod, entrypoint.name)
 
