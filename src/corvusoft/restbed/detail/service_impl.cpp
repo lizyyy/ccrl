@@ -315,7 +315,7 @@ namespace restbed
         
         string ServiceImpl::sanitise_path( const string& path ) const
         {
-            if ( path == "/" )
+            if ( path == "/" or path == "*" )
             {
                 return path;
             }
@@ -535,6 +535,13 @@ namespace restbed
         
         void ServiceImpl::extract_path_parameters( const string& sanitised_path, const shared_ptr< const Request >& request ) const
         {
+            // Asterisk-form has no path parameters.
+            if ( request->get_path( ) == "*" )
+            {
+                request->m_pimpl->m_path_parameters.clear( );
+                return;
+            }
+
             smatch matches;
             static const regex pattern( "^\\{([a-zA-Z0-9_\\-]+): ?.*\\}$" );
             
@@ -589,8 +596,18 @@ namespace restbed
         bool ServiceImpl::resource_router( const shared_ptr< Session > session, const pair< string, shared_ptr< const Resource > >& route ) const
         {
             const auto request = session->get_request( );
-            const auto path_folders = String::split( request->get_path( ), '/' );
-            const auto route_folders = String::split( m_settings->get_root( ) + "/" + route.first, '/' );
+            const auto request_path = request->get_path( );
+            const auto route_path = route.first;
+
+            // RFC 7230 §5.3.4 asterisk-form: "*" is not a regex-safe path
+            // segment, so match it as a literal.
+            if ( request_path == "*" or route_path == "*" )
+            {
+                return request_path == route_path;
+            }
+
+            const auto path_folders = String::split( request_path, '/' );
+            const auto route_folders = String::split( m_settings->get_root( ) + "/" + route_path, '/' );
             
             if ( path_folders.empty( ) and route_folders.empty( ) )
             {
@@ -702,13 +719,26 @@ namespace restbed
             try
             {
                 const auto items = parse_request_line( stream );
-                const auto uri = Uri::parse( "http://localhost" + items.at( "path" ) );
-                
+                const auto path = items.at( "path" );
+
                 session->m_pimpl->m_request->m_pimpl->m_body.clear( );
-                session->m_pimpl->m_request->m_pimpl->m_path = Uri::decode( uri.get_path( ) );
                 session->m_pimpl->m_request->m_pimpl->m_method = items.at( "method" );
                 session->m_pimpl->m_request->m_pimpl->m_headers = parse_request_headers( stream );
-                session->m_pimpl->m_request->m_pimpl->m_query_parameters = uri.get_query_parameters( );
+
+                // RFC 7230 §5.3.4 asterisk-form: "*" targets the server as a
+                // whole, not a specific resource.  It is not a regular URI
+                // path, so bypass Uri::parse (which would reject it).
+                if ( path == "*" )
+                {
+                    session->m_pimpl->m_request->m_pimpl->m_path = "*";
+                    // asterisk-form carries no query parameters
+                }
+                else
+                {
+                    const auto uri = Uri::parse( "http://localhost" + path );
+                    session->m_pimpl->m_request->m_pimpl->m_path = Uri::decode( uri.get_path( ) );
+                    session->m_pimpl->m_request->m_pimpl->m_query_parameters = uri.get_query_parameters( );
+                }
                 
                 char* locale = strdup( setlocale( LC_NUMERIC, nullptr ) );
                 setlocale( LC_NUMERIC, "C" );
