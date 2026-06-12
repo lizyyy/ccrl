@@ -387,6 +387,20 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
                 live on;
                 hls on;
                 hls_path /tmp/hls;
+                hls_fragment 5s;
+                hls_playlist_length 30s;
+                hls_nested on;
+
+                # hls_fragment_prefix on;
+                # When enabled with hls_nested, .ts fragment filenames will
+                # include the stream name as a prefix, e.g.:
+                #   /tmp/hls/streamname/streamname-0.ts
+                # instead of the default:
+                #   /tmp/hls/streamname/0.ts
+                # This makes it easier to identify and clean up fragments
+                # belonging to a specific stream. Default is off.
+                # Has no effect when hls_nested is off (non-nested mode
+                # already uses streamname-{id}.ts).
             }
 
             application dash {

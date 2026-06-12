@@ -119,6 +119,7 @@ typedef struct {
     ngx_uint_t                          frags_per_key;
     ngx_uint_t                          dir_access;
     ngx_str_t                           nested_index_filename;
+    ngx_flag_t                          fragment_prefix;
 } ngx_rtmp_hls_app_conf_t;
 
 
@@ -325,6 +326,13 @@ static ngx_command_t ngx_rtmp_hls_commands[] = {
       ngx_conf_set_str_slot,
       NGX_RTMP_APP_CONF_OFFSET,
       offsetof(ngx_rtmp_hls_app_conf_t, nested_index_filename),
+      NULL },
+
+    { ngx_string("hls_fragment_prefix"),
+      NGX_RTMP_MAIN_CONF|NGX_RTMP_SRV_CONF|NGX_RTMP_APP_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_flag_slot,
+      NGX_RTMP_APP_CONF_OFFSET,
+      offsetof(ngx_rtmp_hls_app_conf_t, fragment_prefix),
       NULL },
 
     ngx_null_command
@@ -564,13 +572,26 @@ ngx_rtmp_hls_write_playlist(ngx_rtmp_session_t *s)
     key_sep = hacf->nested ? (hacf->key_url.len ? "/" : "") : "-";
 
     name_part.len = 0;
-    if (!hacf->nested || hacf->base_url.len) {
+    if (!hacf->nested || hacf->base_url.len || hacf->fragment_prefix) {
         name_part = ctx->name;
     }
 
     key_name_part.len = 0;
-    if (!hacf->nested || hacf->key_url.len) {
+    if (!hacf->nested || hacf->key_url.len || hacf->fragment_prefix) {
         key_name_part = ctx->name;
+    }
+
+    /*
+     * When hls_nested is on and hls_fragment_prefix is on (but no base_url),
+     * the separator between the stream name and the fragment id is '-'
+     * (not '/' which would imply a subdirectory).
+     */
+    if (hacf->nested && hacf->fragment_prefix && !hacf->base_url.len) {
+        sep = "-";
+    }
+
+    if (hacf->nested && hacf->fragment_prefix && !hacf->key_url.len) {
+        key_sep = "-";
     }
 
     prev_key_id = 0;
@@ -1303,7 +1324,7 @@ ngx_rtmp_hls_publish(ngx_rtmp_session_t *s, ngx_rtmp_publish_t *v)
     u_char                         *p, *pp;
     ngx_rtmp_hls_frag_t            *f;
     ngx_buf_t                      *b;
-    size_t                          len;
+    size_t                          len, extra;
     ngx_rtmp_hls_variant_t         *var;
     ngx_uint_t                      n;
 
@@ -1395,8 +1416,20 @@ ngx_rtmp_hls_publish(ngx_rtmp_session_t *s, ngx_rtmp_publish_t *v)
      */
 
     ctx->stream.len = p - ctx->playlist.data + 1;
+
+    /*
+     * When hls_nested is on and hls_fragment_prefix is on,
+     * fragment filenames include the stream name prefix:
+     *   {streamname}/{streamname}-{id}.ts
+     * so we need extra space for "{streamname}-" after the '/'.
+     */
+    extra = 0;
+    if (hacf->nested && hacf->fragment_prefix) {
+        extra = ctx->name.len + 1;
+    }
+
     ctx->stream.data = ngx_palloc(s->connection->pool,
-                                  ctx->stream.len + NGX_INT64_LEN +
+                                  ctx->stream.len + extra + NGX_INT64_LEN +
                                   sizeof(".ts"));
     if (ctx->stream.data == NULL) {
         return NGX_ERROR;
@@ -1404,6 +1437,13 @@ ngx_rtmp_hls_publish(ngx_rtmp_session_t *s, ngx_rtmp_publish_t *v)
 
     ngx_memcpy(ctx->stream.data, ctx->playlist.data, ctx->stream.len - 1);
     ctx->stream.data[ctx->stream.len - 1] = (hacf->nested ? '/' : '-');
+
+    if (hacf->nested && hacf->fragment_prefix) {
+        pp = ngx_cpymem(ctx->stream.data + ctx->stream.len,
+                        ctx->name.data, ctx->name.len);
+        *pp = '-';
+        ctx->stream.len += ctx->name.len + 1;
+    }
 
     /* variant playlist path */
 
@@ -1489,6 +1529,10 @@ ngx_rtmp_hls_publish(ngx_rtmp_session_t *s, ngx_rtmp_publish_t *v)
         len = hacf->key_path.len + 1 + ctx->name.len + 1 + NGX_INT64_LEN
               + sizeof(".key");
 
+        if (hacf->nested && hacf->fragment_prefix) {
+            len += ctx->name.len + 1;
+        }
+
         ctx->keyfile.data = ngx_palloc(s->connection->pool, len);
         if (ctx->keyfile.data == NULL) {
             return NGX_ERROR;
@@ -1503,6 +1547,11 @@ ngx_rtmp_hls_publish(ngx_rtmp_session_t *s, ngx_rtmp_publish_t *v)
 
         p = ngx_cpymem(p, ctx->name.data, ctx->name.len);
         *p++ = (hacf->nested ? '/' : '-');
+
+        if (hacf->nested && hacf->fragment_prefix) {
+            p = ngx_cpymem(p, ctx->name.data, ctx->name.len);
+            *p++ = '-';
+        }
 
         ctx->keyfile.len = p - ctx->keyfile.data;
     }
@@ -2438,6 +2487,7 @@ ngx_rtmp_hls_create_app_conf(ngx_conf_t *cf)
     conf->keys = NGX_CONF_UNSET;
     conf->frags_per_key = NGX_CONF_UNSET_UINT;
     conf->dir_access = NGX_CONF_UNSET_UINT;
+    conf->fragment_prefix = NGX_CONF_UNSET;
 
     return conf;
 }
@@ -2479,6 +2529,7 @@ ngx_rtmp_hls_merge_app_conf(ngx_conf_t *cf, void *parent, void *child)
                               NGX_RTMP_HLS_DEFAULT_DIR_ACCESS);
     ngx_conf_merge_str_value(conf->nested_index_filename,
                              prev->nested_index_filename, "index");
+    ngx_conf_merge_value(conf->fragment_prefix, prev->fragment_prefix, 0);
 
     if (conf->fraglen) {
         conf->winfrags = conf->playlen / conf->fraglen;

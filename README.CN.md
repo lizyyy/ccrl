@@ -386,6 +386,19 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
                 live on;
                 hls on;
                 hls_path /tmp/hls;
+                hls_fragment 5s;
+                hls_playlist_length 30s;
+                hls_nested on;
+
+                # hls_fragment_prefix on;
+                # 与 hls_nested 配合使用时，.ts 分片文件名会带上
+                # stream 名称作为前缀，例如：
+                #   /tmp/hls/streamname/streamname-0.ts
+                # 默认为：
+                #   /tmp/hls/streamname/0.ts
+                # 便于识别和清理属于特定 stream 的分片文件。
+                # 默认为 off。当 hls_nested 为 off 时无效
+                # （非嵌套模式已使用 streamname-{id}.ts）。
             }
 
             application dash {
