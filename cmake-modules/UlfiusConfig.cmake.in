@@ -8,6 +8,10 @@ set(ULFIUS_YDER         @WITH_YDER@)
 set(ULFIUS_JANSSON      @WITH_JANSSON@)
 set(ULFIUS_CURL         @WITH_CURL@)
 
+# Machine-readable capability summary
+set(ULFIUS_CAPABILITIES "@ULFIUS_CAPABILITIES_LIST@")
+set(ULFIUS_CAPABILITIES_JSON "${CMAKE_CURRENT_LIST_DIR}/ulfius-capabilities.json")
+
 set(CMAKE_CURRENT_LIST_DIR ${_original_cmake_module_path})
 
 if(TARGET Yder::Yder-static)

@@ -1,0 +1,30 @@
+{
+  "name": "ulfius",
+  "version": "@PROJECT_VERSION@",
+  "capabilities": {
+    "gnutls": {
+      "enabled": @ULFIUS_CAP_GNUTLS@,
+      "description": "GNU TLS support"
+    },
+    "websocket": {
+      "enabled": @ULFIUS_CAP_WEBSOCKET@,
+      "description": "WebSocket support"
+    },
+    "ws_message_list": {
+      "enabled": @ULFIUS_CAP_WEBSOCKET_MESSAGE_LIST@,
+      "description": "WebSocket message list support"
+    },
+    "curl": {
+      "enabled": @ULFIUS_CAP_CURL@,
+      "description": "Outgoing requests (libcurl)"
+    },
+    "jansson": {
+      "enabled": @ULFIUS_CAP_JANSSON@,
+      "description": "JSON data (Jansson)"
+    },
+    "yder": {
+      "enabled": @ULFIUS_CAP_YDER@,
+      "description": "Logging (Yder)"
+    }
+  }
+}

@@ -315,6 +315,27 @@ else ()
     set(U_DISABLE_YDER ON)
 endif ()
 
+# ---- Machine-readable capability summary ----
+# Compute JSON-safe booleans from the final WITH_* values (which may have
+# been overridden by dependency checks above, e.g. WebSocket forced off
+# when MHD < 0.9.53 or when GnuTLS is disabled).
+
+set(ULFIUS_CAPABILITIES_LIST "")
+foreach(_feat GNUTLS WEBSOCKET WEBSOCKET_MESSAGE_LIST CURL JANSSON YDER)
+    if(WITH_${_feat})
+        set(ULFIUS_CAP_${_feat} true)
+        string(TOLOWER "${_feat}" _feat_lower)
+        list(APPEND ULFIUS_CAPABILITIES_LIST "${_feat_lower}")
+    else()
+        set(ULFIUS_CAP_${_feat} false)
+    endif()
+endforeach()
+
+configure_file(
+    "${U_CMAKE_MODULE_PATH}/ulfius-capabilities.json.in"
+    "${PROJECT_BINARY_DIR}/ulfius-capabilities.json"
+    @ONLY)
+
 # build uwsc
 
 cmake_dependent_option(BUILD_UWSC "Build uwsc application." ON "WITH_WEBSOCKET" OFF)
@@ -483,6 +504,7 @@ if (INSTALL_HEADER)
                 cmake-modules/FindMHD.cmake
                 "${PROJECT_BINARY_DIR}/UlfiusConfig.cmake"
                 "${PROJECT_BINARY_DIR}/UlfiusConfigVersion.cmake"
+                "${PROJECT_BINARY_DIR}/ulfius-capabilities.json"
             DESTINATION "${ULFIUS_INSTALL_CMAKEDIR}")
 endif ()
 
@@ -579,3 +601,116 @@ message(STATUS "Build TAR.GZ package:           ${BUILD_TGZ}")
 message(STATUS "Build DEB package:              ${BUILD_DEB}")
 message(STATUS "Build RPM package:              ${BUILD_RPM}")
 message(STATUS "Build documentation:            ${BUILD_ULFIUS_DOCUMENTATION}")
+message(STATUS "Capabilities JSON:              ${PROJECT_BINARY_DIR}/ulfius-capabilities.json")
+
+# ---- Capability verification tests ----
+# These tests re-configure the project with different option combinations
+# and verify that the generated ulfius-capabilities.json reflects the
+# expected feature set.
+
+option(BUILD_ULFIUS_CAPABILITY_TESTS "Build capability combination tests" OFF)
+
+if (BUILD_ULFIUS_CAPABILITY_TESTS OR BUILD_ULFIUS_TESTING)
+    if (NOT TARGET enable_testing_called)
+        enable_testing()
+        add_custom_target(enable_testing_called)
+    endif ()
+
+    set(_cap_verify_script "${CMAKE_CURRENT_SOURCE_DIR}/cmake-modules/UlfiusVerifyCapabilities.cmake")
+    set(_cap_src_dir "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    # Helper function: add a capability verification test
+    # cap_test(<name> <extra_cmake_args...> EXPECTED <features...> [DISABLED <features...>])
+    function(cap_test _name)
+        set(_opts "")
+        set(_expected "")
+        set(_disabled "")
+        set(_parsing "")
+        foreach(_arg ${ARGN})
+            if(_arg STREQUAL "EXPECTED")
+                set(_parsing "expected")
+            elseif(_arg STREQUAL "DISABLED")
+                set(_parsing "disabled")
+            elseif(_parsing STREQUAL "expected")
+                list(APPEND _expected "${_arg}")
+            elseif(_parsing STREQUAL "disabled")
+                list(APPEND _disabled "${_arg}")
+            else()
+                list(APPEND _opts "${_arg}")
+            endif()
+        endforeach()
+
+        set(_build_dir "${CMAKE_CURRENT_BINARY_DIR}/cap_test_${_name}")
+
+        add_test(NAME "cap-${_name}-configure"
+            COMMAND ${CMAKE_COMMAND}
+                -S "${_cap_src_dir}"
+                -B "${_build_dir}"
+                ${_opts}
+                -DBUILD_ULFIUS_TESTING=OFF
+                -DBUILD_ULFIUS_CAPABILITY_TESTS=OFF
+                -DBUILD_SHARED=ON
+                -DBUILD_STATIC=OFF
+                -DINSTALL_HEADER=ON
+        )
+        set_tests_properties("cap-${_name}-configure" PROPERTIES
+            FIXTURES_SETUP "cap-${_name}")
+
+        add_test(NAME "cap-${_name}-verify"
+            COMMAND ${CMAKE_COMMAND}
+                -DBUILD_DIR=${_build_dir}
+                -DEXPECTED=${_expected}
+                -DEXPECTED_DISABLED=${_disabled}
+                -P "${_cap_verify_script}"
+        )
+        set_tests_properties("cap-${_name}-verify" PROPERTIES
+            FIXTURES_REQUIRED "cap-${_name}")
+    endfunction()
+
+    # Test 1: All features ON (default)
+    cap_test(all_on
+        -DWITH_GNUTLS=ON -DWITH_WEBSOCKET=ON -DWITH_CURL=ON -DWITH_JANSSON=ON -DWITH_YDER=ON
+        EXPECTED gnutls websocket curl jansson yder)
+
+    # Test 2: GnuTLS OFF → websocket forced OFF
+    cap_test(no_gnutls
+        -DWITH_GNUTLS=OFF -DWITH_CURL=ON -DWITH_JANSSON=ON -DWITH_YDER=ON
+        EXPECTED curl jansson yder
+        DISABLED gnutls websocket)
+
+    # Test 3: Curl OFF
+    cap_test(no_curl
+        -DWITH_CURL=OFF -DWITH_GNUTLS=ON -DWITH_WEBSOCKET=ON -DWITH_JANSSON=ON -DWITH_YDER=ON
+        EXPECTED gnutls websocket jansson yder
+        DISABLED curl)
+
+    # Test 4: Jansson OFF
+    cap_test(no_jansson
+        -DWITH_JANSSON=OFF -DWITH_GNUTLS=ON -DWITH_WEBSOCKET=ON -DWITH_CURL=ON -DWITH_YDER=ON
+        EXPECTED gnutls websocket curl yder
+        DISABLED jansson)
+
+    # Test 5: WebSocket OFF
+    cap_test(no_ws
+        -DWITH_WEBSOCKET=OFF -DWITH_GNUTLS=ON -DWITH_CURL=ON -DWITH_JANSSON=ON -DWITH_YDER=ON
+        EXPECTED gnutls curl jansson yder
+        DISABLED websocket)
+
+    # Test 6: Yder OFF
+    cap_test(no_yder
+        -DWITH_YDER=OFF -DWITH_GNUTLS=ON -DWITH_WEBSOCKET=ON -DWITH_CURL=ON -DWITH_JANSSON=ON
+        EXPECTED gnutls websocket curl jansson
+        DISABLED yder)
+
+    # Test 7: All features OFF (minimal build)
+    cap_test(minimal
+        -DWITH_GNUTLS=OFF -DWITH_WEBSOCKET=OFF -DWITH_CURL=OFF -DWITH_JANSSON=OFF -DWITH_YDER=OFF
+        EXPECTED ""
+        DISABLED gnutls websocket curl jansson yder)
+
+    # Test 8: WebSocket message list OFF
+    cap_test(no_ws_msg_list
+        -DWITH_WEBSOCKET_MESSAGE_LIST=OFF -DWITH_GNUTLS=ON -DWITH_WEBSOCKET=ON -DWITH_CURL=ON -DWITH_JANSSON=ON -DWITH_YDER=ON
+        EXPECTED gnutls websocket curl jansson yder
+        DISABLED ws_message_list)
+endif ()
