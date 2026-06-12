@@ -1,0 +1,91 @@
+# Project Files.
+build/
+
+# Compiled source.
+*.com
+*.class
+*.dll
+*.exe
+*.o
+*.so
+*.dylib
+*.pyc
+*.cab
+*.msi
+*.msm
+*.msp
+*.slo
+*.lo
+*.obj
+*.lai
+*.la
+*.a
+*.lib
+*.exe
+*.out
+*.app
+*.gch
+*.pch
+
+# Packages.
+*.7z
+*.dmg
+*.gz
+*.iso
+*.jar
+*.rar
+*.tar
+*.zip
+
+# Logs and databases.
+*.log
+*.sql
+*.sqlite
+*.bak
+*.swp
+
+# OS generated files.
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Icon?
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# IDE Related.
+.vscode/
+.idea/
+
+# Autotools generated files.
+Makefile
+Makefile.in
+configure
+configure~
+config.log
+aclocal.m4
+config.status
+libtool
+autom4te.cache/
+build-aux/
+restbed.pc
+
+# libtool-generated m4 macros, recreated by autoreconf -fiv. Only these
+# generated files are ignored by name; any hand-written m4 macro added
+# later will have a different name and stay tracked.
+m4/libtool.m4
+m4/lt~obsolete.m4
+m4/ltoptions.m4
+m4/ltsugar.m4
+m4/ltversion.m4
+*.trs
+.dirstamp
+.deps/
+.libs/
+
+# Compiled test executables.
+test/*_suite
