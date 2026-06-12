@@ -90,16 +90,40 @@ As a result, both `n` itself and all Node.js versions it manages are hosted insi
 
 ### Replacing a previous node install
 
-Changing from a previous Node.js installed to a different location may involve a few extra steps. See docs for [changing node location](./docs/changing-node-location.md) for a walk-through example of switching from using Homebrew to using `n` to manage Node.js.
-
-You have a problem with multiple versions if after installing node you see the "installed" and "active" locations are different:
+If you already have Node.js installed elsewhere (e.g. via Homebrew, nvm, or your system package manager), `n` will install to its own prefix and you can end up with two copies of `node` on your `PATH`. The key symptom is a mismatch between where `n` **installed** and what is **active**:
 
 ```console
 % n lts
-     copying : node/20.12.2
-   installed : v20.12.2 to /usr/local/bin/node
-      active : v21.7.3 at /opt/homebrew/bin/node
+     copying : node/20.18.1
+   installed : v20.18.1 to /usr/local/bin/node
+      active : v22.4.0 at /opt/homebrew/bin/node
 ```
+
+`n doctor` will flag the conflict:
+
+```console
+% n doctor
+
+CHECKS
+
+Checking n install destination priority in PATH...
+⚠️ There is a version of node installed which will be found in PATH before the n installed version.
+
+Checking npm install destination...
+⚠️ There is an active version of npm shadowing the version installed by n. Check order of entries in PATH.
+   installed : /usr/local/bin/npm
+      active : /opt/homebrew/bin/npm
+```
+
+The recommended fix is to:
+
+1. **Inventory** your old global npm packages (`npm list --global`)
+2. **Install** `n` and a Node.js version (`brew install n && n lts`)
+3. **Remove** the old packages and the old Node.js (`npm uninstall -g ...` then `brew uninstall node`)
+4. **Verify** with `command -v node` and `n doctor` (all checks green)
+5. **Reinstall** your global packages under the new prefix
+
+See the full walk-through in [docs/changing-node-location.md](./docs/changing-node-location.md) for a step-by-step example of switching from Homebrew, including how to adapt for nvm, fnm, apt, and other setups.
 
 ## Installing Node.js Versions
 
