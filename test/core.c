@@ -23,6 +23,8 @@
 #define TIMEOUT 1
 #define AUTH_BASIC_USER "auth_basic_user"
 #define AUTH_BASIC_PASSWORD "auth_basic_password"
+#define AUTH_BASIC_PROXY_USER "auth_basic_proxy_user"
+#define AUTH_BASIC_PROXY_PASSWORD "auth_basic_proxy_password"
 #define MAP_URL_KEY "map_url_key"
 #define MAP_URL_VALUE "map_url_value"
 #define MAP_HEADER_KEY "map_header_key"
@@ -189,6 +191,8 @@ START_TEST(test_ulfius_request)
   ck_assert_ptr_eq(req1.client_address, NULL);
   ck_assert_ptr_eq(req1.auth_basic_user, NULL);
   ck_assert_ptr_eq(req1.auth_basic_password, NULL);
+  ck_assert_ptr_eq(req1.auth_basic_proxy_user, NULL);
+  ck_assert_ptr_eq(req1.auth_basic_proxy_password, NULL);
   ck_assert_int_eq(u_map_count(req1.map_url), 0);
   ck_assert_int_eq(u_map_count(req1.map_header), 0);
   ck_assert_int_eq(u_map_count(req1.map_cookie), 0);
@@ -219,6 +223,8 @@ START_TEST(test_ulfius_request)
   req1.timeout = TIMEOUT;
   req1.auth_basic_user = o_strdup(AUTH_BASIC_USER);
   req1.auth_basic_password = o_strdup(AUTH_BASIC_PASSWORD);
+  req1.auth_basic_proxy_user = o_strdup(AUTH_BASIC_PROXY_USER);
+  req1.auth_basic_proxy_password = o_strdup(AUTH_BASIC_PROXY_PASSWORD);
   u_map_put(req1.map_url, MAP_URL_KEY, MAP_URL_VALUE);
   u_map_put(req1.map_header, MAP_HEADER_KEY, MAP_HEADER_VALUE);
   u_map_put(req1.map_cookie, MAP_COOKIE_KEY, MAP_COOKIE_VALUE);
@@ -253,6 +259,8 @@ START_TEST(test_ulfius_request)
   //ck_assert_ptr_eq(req2.client_address, NULL);
   ck_assert_str_eq(req2.auth_basic_user, AUTH_BASIC_USER);
   ck_assert_str_eq(req2.auth_basic_password, AUTH_BASIC_PASSWORD);
+  ck_assert_str_eq(req2.auth_basic_proxy_user, AUTH_BASIC_PROXY_USER);
+  ck_assert_str_eq(req2.auth_basic_proxy_password, AUTH_BASIC_PROXY_PASSWORD);
   ck_assert_int_eq(u_map_count(req2.map_url), 1);
   ck_assert_str_eq(u_map_get(req2.map_url, MAP_URL_KEY), MAP_URL_VALUE);
   ck_assert_int_eq(u_map_count(req2.map_header), 1);
@@ -292,6 +300,8 @@ START_TEST(test_ulfius_request)
   //ck_assert_ptr_eq(req3->client_address, NULL);
   ck_assert_str_eq(req3->auth_basic_user, AUTH_BASIC_USER);
   ck_assert_str_eq(req3->auth_basic_password, AUTH_BASIC_PASSWORD);
+  ck_assert_str_eq(req3->auth_basic_proxy_user, AUTH_BASIC_PROXY_USER);
+  ck_assert_str_eq(req3->auth_basic_proxy_password, AUTH_BASIC_PROXY_PASSWORD);
   ck_assert_int_eq(u_map_count(req3->map_url), 1);
   ck_assert_str_eq(u_map_get(req3->map_url, MAP_URL_KEY), MAP_URL_VALUE);
   ck_assert_int_eq(u_map_count(req3->map_header), 1);
@@ -521,6 +531,23 @@ START_TEST(test_ulfius_request_export)
   ck_assert_ptr_ne(NULL, o_strstr(export, "\r\nAuthorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==\r\n"));
   u_free(export);
   ulfius_clean_request(&req);
+
+  // Proxy basic auth must never leak into the exported request: it is sent to the proxy, not the target server, and must stay out of the request headers
+  ulfius_init_request(&req);
+  ulfius_set_request_properties(&req, U_OPT_HTTP_URL, "https://localhost/api/read/",
+                                      U_OPT_HTTP_VERB, "GET",
+                                      U_OPT_AUTH_BASIC, "Aladdin", "open sesame",
+                                      U_OPT_AUTH_BASIC_PROXY, AUTH_BASIC_PROXY_USER, AUTH_BASIC_PROXY_PASSWORD,
+                                      U_OPT_NONE);
+  ck_assert_ptr_ne(NULL, export = ulfius_export_request_http(&req));
+  // The target server basic auth header is still present
+  ck_assert_ptr_ne(NULL, o_strstr(export, "\r\nAuthorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==\r\n"));
+  // The proxy credentials appear nowhere in the exported request (ck_assert_ptr_eq reports pointers only, never the secret value)
+  ck_assert_ptr_eq(NULL, o_strstr(export, "Proxy-Authorization"));
+  ck_assert_ptr_eq(NULL, o_strstr(export, AUTH_BASIC_PROXY_USER));
+  ck_assert_ptr_eq(NULL, o_strstr(export, AUTH_BASIC_PROXY_PASSWORD));
+  u_free(export);
+  ulfius_clean_request(&req);
   
   ulfius_init_request(&req);
   j_body = json_pack("{sssi}", "key1", "value1", "key2", 42);
@@ -563,6 +590,8 @@ START_TEST(test_ulfius_set_request_properties)
                                                  U_OPT_TIMEOUT, TIMEOUT,
                                                  U_OPT_AUTH_BASIC_USER, AUTH_BASIC_USER,
                                                  U_OPT_AUTH_BASIC_PASSWORD, AUTH_BASIC_PASSWORD,
+                                                 U_OPT_AUTH_BASIC_PROXY_USER, AUTH_BASIC_PROXY_USER,
+                                                 U_OPT_AUTH_BASIC_PROXY_PASSWORD, AUTH_BASIC_PROXY_PASSWORD,
                                                  U_OPT_URL_PARAMETER, MAP_URL_KEY, MAP_URL_VALUE,
                                                  U_OPT_HEADER_PARAMETER, MAP_HEADER_KEY, MAP_HEADER_VALUE,
                                                  U_OPT_COOKIE_PARAMETER, MAP_COOKIE_KEY, MAP_COOKIE_VALUE,
@@ -590,6 +619,8 @@ START_TEST(test_ulfius_set_request_properties)
   ck_assert_int_eq(req.timeout, TIMEOUT);
   ck_assert_str_eq(req.auth_basic_user, AUTH_BASIC_USER);
   ck_assert_str_eq(req.auth_basic_password, AUTH_BASIC_PASSWORD);
+  ck_assert_str_eq(req.auth_basic_proxy_user, AUTH_BASIC_PROXY_USER);
+  ck_assert_str_eq(req.auth_basic_proxy_password, AUTH_BASIC_PROXY_PASSWORD);
   ck_assert_int_eq(u_map_count(req.map_url), 1);
   ck_assert_str_eq(u_map_get(req.map_url, MAP_URL_KEY), MAP_URL_VALUE);
   ck_assert_int_eq(u_map_count(req.map_header), 1);
@@ -645,6 +676,8 @@ START_TEST(test_ulfius_set_request_properties)
                                                  U_OPT_TIMEOUT, TIMEOUT,
                                                  U_OPT_AUTH_BASIC_USER, AUTH_BASIC_USER,
                                                  U_OPT_AUTH_BASIC_PASSWORD, AUTH_BASIC_PASSWORD,
+                                                 U_OPT_AUTH_BASIC_PROXY_USER, AUTH_BASIC_PROXY_USER,
+                                                 U_OPT_AUTH_BASIC_PROXY_PASSWORD, AUTH_BASIC_PROXY_PASSWORD,
                                                  U_OPT_URL_PARAMETER, MAP_URL_KEY, MAP_URL_VALUE,
                                                  U_OPT_HEADER_PARAMETER, MAP_HEADER_KEY, MAP_HEADER_VALUE,
                                                  U_OPT_COOKIE_PARAMETER, MAP_COOKIE_KEY, MAP_COOKIE_VALUE,
@@ -672,6 +705,8 @@ START_TEST(test_ulfius_set_request_properties)
   ck_assert_int_eq(req.timeout, TIMEOUT);
   ck_assert_str_eq(req.auth_basic_user, AUTH_BASIC_USER);
   ck_assert_str_eq(req.auth_basic_password, AUTH_BASIC_PASSWORD);
+  ck_assert_str_eq(req.auth_basic_proxy_user, AUTH_BASIC_PROXY_USER);
+  ck_assert_str_eq(req.auth_basic_proxy_password, AUTH_BASIC_PROXY_PASSWORD);
   ck_assert_int_eq(u_map_count(req.map_url), 1);
   ck_assert_str_eq(u_map_get(req.map_url, MAP_URL_KEY), MAP_URL_VALUE);
 #ifndef U_DISABLE_JANSSON
@@ -698,6 +733,13 @@ START_TEST(test_ulfius_set_request_properties)
   ck_assert_int_eq(ulfius_set_request_properties(&req, U_OPT_AUTH_BASIC, AUTH_BASIC_USER, AUTH_BASIC_PASSWORD, U_OPT_NONE), U_OK);
   ck_assert_str_eq(req.auth_basic_user, AUTH_BASIC_USER);
   ck_assert_str_eq(req.auth_basic_password, AUTH_BASIC_PASSWORD);
+
+  ck_assert_int_eq(ulfius_set_request_properties(&req, U_OPT_AUTH_BASIC_PROXY, NULL, NULL, U_OPT_NONE), U_OK);
+  ck_assert_ptr_eq(req.auth_basic_proxy_user, NULL);
+  ck_assert_ptr_eq(req.auth_basic_proxy_password, NULL);
+  ck_assert_int_eq(ulfius_set_request_properties(&req, U_OPT_AUTH_BASIC_PROXY, AUTH_BASIC_PROXY_USER, AUTH_BASIC_PROXY_PASSWORD, U_OPT_NONE), U_OK);
+  ck_assert_str_eq(req.auth_basic_proxy_user, AUTH_BASIC_PROXY_USER);
+  ck_assert_str_eq(req.auth_basic_proxy_password, AUTH_BASIC_PROXY_PASSWORD);
 
   ulfius_clean_request(&req);
 

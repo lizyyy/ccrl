@@ -181,7 +181,10 @@ typedef enum {
   U_OPT_STATUS                        = 29, ///< HTTP response status code (200, 404, 500, etc), expected option value type: long
   U_OPT_AUTH_REALM                    = 30, ///< realm to send to the client response on authenticationb failed, expected option value type: const char *
   U_OPT_SHARED_DATA                   = 31, ///< any data shared between callback functions, must be allocated and freed by the callback functions, expected option value type: void *
-  U_OPT_HTTP_URL_APPEND               = 32  ///< append char * value to the current url, expected option value type: const char *
+  U_OPT_HTTP_URL_APPEND               = 32, ///< append char * value to the current url, expected option value type: const char *
+  U_OPT_AUTH_BASIC_PROXY_USER         = 33, ///< proxy basic authentication username, sent to the proxy and kept separate from the target server credentials, used by ulfius_send_http_request, expected option value type: const char *
+  U_OPT_AUTH_BASIC_PROXY_PASSWORD     = 34, ///< proxy basic authentication password, sent to the proxy and kept separate from the target server credentials, used by ulfius_send_http_request, expected option value type: const char *
+  U_OPT_AUTH_BASIC_PROXY              = 35  ///< proxy basic authentication user, then password, sent to the proxy and kept separate from the target server credentials, used by ulfius_send_http_request, expected option value type: const char *, const char *
 } u_option;
 
 /**
@@ -249,6 +252,8 @@ struct _u_request {
   struct sockaddr *    client_address; /* !< IP address of the client */
   char *               auth_basic_user; /* !< basic authentication username */
   char *               auth_basic_password; /* !< basic authentication password */
+  char *               auth_basic_proxy_user; /* !< proxy basic authentication username, sent to the proxy and kept separate from the target server credentials, used by ulfius_send_http_request */
+  char *               auth_basic_proxy_password; /* !< proxy basic authentication password, sent to the proxy and kept separate from the target server credentials, used by ulfius_send_http_request */
   struct _u_map *      map_url; /* !< map containing the url variables, both from the route and the ?key=value variables */
   struct _u_map *      map_header; /* !< map containing the header variables */
   struct _u_map *      map_cookie; /* !< map containing the cookie variables */
