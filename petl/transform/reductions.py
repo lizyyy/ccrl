@@ -700,6 +700,14 @@ def fold(table, key, f, value=None, presorted=False, buffersize=None,
 Table.fold = fold
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'rowreduce', 'aggregate', 'groupcountdistinctvalues', 'groupselectfirst',
+    'groupselectlast', 'groupselectmin', 'groupselectmax', 'mergeduplicates',
+    'merge', 'fold',
+])
+
+
 class FoldView(Table):
 
     def __init__(self, table, key, f, value=None, presorted=False,

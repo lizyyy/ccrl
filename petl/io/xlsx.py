@@ -203,3 +203,8 @@ def appendxlsx(tbl, filename, sheet=None, write_header=False):
 
 
 Table.appendxlsx = appendxlsx
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'toxlsx', 'appendxlsx'
+])

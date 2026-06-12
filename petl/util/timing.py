@@ -237,6 +237,9 @@ def clock(table):
 
 Table.clock = clock
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, ['progress', 'log_progress', 'clock'])
+
 
 class ClockView(Table):
 

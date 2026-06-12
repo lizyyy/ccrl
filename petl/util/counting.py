@@ -467,3 +467,10 @@ def rowlengths(table):
 
 
 Table.rowlengths = rowlengths
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'nrows', 'valuecount', 'valuecounter', 'valuecounts',
+    'parsecounter', 'parsecounts', 'typecounter', 'typecounts',
+    'stringpatterncounter', 'stringpatterns', 'rowlengths',
+])

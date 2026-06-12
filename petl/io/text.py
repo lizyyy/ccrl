@@ -226,6 +226,11 @@ def teetext(table, source=None, encoding=None, errors='strict', template=None,
 
 Table.teetext = teetext
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'totext', 'appendtext', 'teetext'
+])
+
 
 class TeeTextView(Table):
 

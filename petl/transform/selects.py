@@ -563,3 +563,15 @@ def biselect(table, *args, **kwargs):
 
 
 Table.biselect = biselect
+
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'select', 'rowlenselect', 'selectop', 'selecteq', 'eq', 'selectne', 'ne',
+    'selectlt', 'lt', 'selectle', 'le', 'selectgt', 'gt', 'selectge', 'ge',
+    'selectcontains', 'selectin', 'selectnotin', 'selectis', 'selectisnot',
+    'selectisinstance', 'selectrangeopenleft', 'selectrangeopenright',
+    'selectrangeopen', 'selectrangeclosed', 'selecttrue', 'true',
+    'selectfalse', 'false', 'selectnone', 'none', 'selectnotnone', 'notnone',
+    'selectusingcontext', 'facet', 'biselect',
+])

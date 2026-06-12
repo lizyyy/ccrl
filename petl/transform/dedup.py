@@ -495,3 +495,9 @@ def isunique(table, field):
 
 
 Table.isunique = isunique
+
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'duplicates', 'unique', 'conflicts', 'distinct', 'isunique',
+])

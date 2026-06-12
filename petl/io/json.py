@@ -368,6 +368,11 @@ def tojsonarrays(table, source=None, prefix=None, suffix=None,
 
 Table.tojsonarrays = tojsonarrays
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'tojson', 'tojsonarrays'
+])
+
 
 def _writejson(source, obj, prefix, suffix, *args, **kwargs):
     lines = kwargs.pop('lines', False)

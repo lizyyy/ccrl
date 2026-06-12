@@ -576,4 +576,9 @@ def _ordered_dict_iterator(table):
 Table.toavro = toavro
 Table.appendavro = appendavro
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'toavro', 'appendavro'
+])
+
 # endregion

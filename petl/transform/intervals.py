@@ -1001,6 +1001,17 @@ def collapsedintervals(table, start='start', stop='stop', key=None):
 Table.collapsedintervals = collapsedintervals
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'intervallookup', 'intervallookupone', 'intervalrecordlookup',
+    'intervalrecordlookupone', 'facetintervallookup',
+    'facetintervallookupone', 'facetintervalrecordlookup',
+    'facetintervalrecordlookupone', 'intervaljoin', 'intervalleftjoin',
+    'intervalantijoin', 'intervaljoinvalues', 'intervalsubtract',
+    'collapsedintervals',
+])
+
+
 def _collapse(intervals):
     """
     Collapse an iterable of intervals sorted by start coord.

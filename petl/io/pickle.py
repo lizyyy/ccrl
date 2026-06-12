@@ -142,6 +142,11 @@ def teepickle(table, source=None, protocol=-1, write_header=True):
 
 Table.teepickle = teepickle
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'topickle', 'appendpickle', 'teepickle'
+])
+
 
 class TeePickleView(Table):
 

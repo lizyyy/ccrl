@@ -542,3 +542,10 @@ def interpolateall(table, fmt, **kwargs):
 
 
 Table.interpolateall = interpolateall
+
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'convert', 'convertall', 'replace', 'replaceall', 'update',
+    'convertnumbers', 'format', 'formatall', 'interpolate', 'interpolateall',
+])

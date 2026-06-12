@@ -137,6 +137,13 @@ def cache(table, n=None):
 
 Table.cache = cache
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'listoflists', 'lol', 'tupleoftuples', 'tot',
+    'listoftuples', 'lot', 'tupleoflists', 'tol',
+    'columns', 'facetcolumns', 'cache',
+])
+
 
 class CacheView(Table):
 

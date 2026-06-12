@@ -608,3 +608,9 @@ def displayall(table, **kwargs):
 
 
 Table.displayall = displayall
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'look', '__repr__', 'lookstr', '__str__', '__unicode__',
+    'lookallstr', 'lookall', 'see', '_repr_html_', 'display', 'displayall',
+])

@@ -146,6 +146,12 @@ def unpackdict(table, field, keys=None, includeoriginal=False,
 Table.unpackdict = unpackdict
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'unpack', 'unpackdict',
+])
+
+
 class UnpackDictView(Table):
 
     def __init__(self, table, field, keys=None, includeoriginal=False,

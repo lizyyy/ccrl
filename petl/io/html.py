@@ -121,6 +121,11 @@ def teehtml(table, source=None, encoding=None, errors='strict', caption=None,
 
 Table.teehtml = teehtml
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'tohtml', 'teehtml'
+])
+
 
 class TeeHTMLView(Table):
     def __init__(self, table, source=None, encoding=None, errors='strict',

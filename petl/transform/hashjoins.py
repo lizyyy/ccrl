@@ -411,6 +411,13 @@ def hashlookupjoin(left, right, key=None, lkey=None, rkey=None, missing=None,
 Table.hashlookupjoin = hashlookupjoin
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'hashjoin', 'hashleftjoin', 'hashrightjoin', 'hashantijoin',
+    'hashlookupjoin',
+])
+
+
 class HashLookupJoinView(Table):
 
     def __init__(self, left, right, lkey, rkey, missing=None, lprefix=None,

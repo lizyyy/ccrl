@@ -367,6 +367,13 @@ def sortheader(table, reverse=False, missing=None):
 Table.sortheader = sortheader
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'rename', 'setheader', 'extendheader', 'pushheader', 'skip',
+    'prefixheader', 'suffixheader', 'sortheader',
+])
+
+
 class SortHeaderView(Table):
 
     def __init__(self, table, reverse, missing):

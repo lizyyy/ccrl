@@ -497,6 +497,13 @@ def hashintersection(a, b):
 Table.hashintersection = hashintersection
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'complement', 'recordcomplement', 'diff', 'recorddiff', 'intersection',
+    'hashcomplement', 'hashintersection',
+])
+
+
 class HashIntersectionView(Table):
 
     def __init__(self, a, b):

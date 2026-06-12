@@ -704,3 +704,8 @@ def appenddb(table, dbo, tablename, schema=None, commit=True):
 
 
 Table.appenddb = appenddb
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'todb', 'appenddb'
+])

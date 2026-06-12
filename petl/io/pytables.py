@@ -373,6 +373,11 @@ def appendhdf5(table, source, where=None, name=None):
 
 Table.appendhdf5 = appendhdf5
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'tohdf5', 'appendhdf5'
+])
+
 
 def _insert(table, h5table):
     it = data(table)  # don't need header

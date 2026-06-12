@@ -430,6 +430,12 @@ def splitdown(table, field, pattern, maxsplit=0, flags=0):
 Table.splitdown = splitdown
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'capture', 'split', 'sub', 'search', 'searchcomplement', 'splitdown',
+])
+
+
 class SplitDownView(Table):
 
     def __init__(self, table, field, pattern, maxsplit=0, flags=0):

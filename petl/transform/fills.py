@@ -237,6 +237,12 @@ def fillleft(table, missing=None):
 Table.fillleft = fillleft
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'filldown', 'fillright', 'fillleft',
+])
+
+
 class FillLeftView(Table):
 
     def __init__(self, table, missing=None):

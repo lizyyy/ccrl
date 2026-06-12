@@ -354,6 +354,12 @@ def rowgroupmap(table, key, mapper, header=None, presorted=False,
 Table.rowgroupmap = rowgroupmap
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'fieldmap', 'rowmap', 'rowmapmany', 'rowgroupmap',
+])
+
+
 class RowGroupMapView(Table):
 
     def __init__(self, source, key, mapper, header=None,

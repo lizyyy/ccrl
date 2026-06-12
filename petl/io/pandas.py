@@ -43,6 +43,11 @@ def todataframe(table, index=None, exclude=None, columns=None,
 Table.todataframe = todataframe
 Table.todf = todataframe
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'todataframe', 'todf'
+])
+
 
 def fromdataframe(df, include_index=False):
     """

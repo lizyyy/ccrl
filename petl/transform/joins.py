@@ -937,6 +937,13 @@ class ConvertToIncrementingCounterView(Table):
 Table.unjoin = unjoin
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'join', 'leftjoin', 'rightjoin', 'outerjoin', 'crossjoin', 'antijoin',
+    'lookupjoin', 'unjoin',
+])
+
+
 class EnumerateDistinctView(Table):
 
     def __init__(self, tbl, value, autoincrement):

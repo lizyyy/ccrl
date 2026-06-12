@@ -595,3 +595,9 @@ def issorted(table, key=None, reverse=False, strict=False):
 
 
 Table.issorted = issorted
+
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'sort', 'mergesort', 'issorted',
+])

@@ -233,3 +233,8 @@ def appendgsheet(
 
 Table.togsheet = togsheet
 Table.appendgsheet = appendgsheet
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'togsheet', 'appendgsheet'
+])

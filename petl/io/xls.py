@@ -107,3 +107,8 @@ def toxls(tbl, filename, sheet, encoding=None, style_compression=0,
 
 
 Table.toxls = toxls
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'toxls'
+])

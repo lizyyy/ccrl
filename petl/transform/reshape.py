@@ -652,6 +652,12 @@ def unflatten(*args, **kwargs):
 Table.unflatten = unflatten
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'melt', 'recast', 'transpose', 'pivot', 'flatten', 'unflatten',
+])
+
+
 class UnflattenView(Table):
 
     def __init__(self, *args, **kwargs):

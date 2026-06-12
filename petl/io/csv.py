@@ -197,3 +197,8 @@ def teetsv(table, source=None, encoding=None, errors='strict', write_header=True
 
 
 Table.teetsv = teetsv
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'tocsv', 'appendcsv', 'totsv', 'appendtsv', 'teecsv', 'teetsv'
+])

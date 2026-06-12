@@ -88,6 +88,9 @@ def stats(table, field):
 
 Table.stats = stats
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, ['limits', 'stats'])
+
 
 def onlinestats(xi, n, mean=0, variance=0):
     # function to calculate online mean and variance

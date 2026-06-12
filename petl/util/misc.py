@@ -92,6 +92,9 @@ def diffvalues(t1, t2, f):
 
 Table.diffvalues = diffvalues
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, ['typeset', 'diffheaders', 'diffvalues'])
+
 
 def strjoin(s):
     """

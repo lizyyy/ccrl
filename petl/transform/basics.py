@@ -1212,6 +1212,14 @@ def addfieldusingcontext(table, field, query):
 Table.addfieldusingcontext = addfieldusingcontext
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'cut', 'cutout', 'cat', 'stack', 'addfield', 'addfields', 'rowslice',
+    'head', 'tail', 'skipcomments', 'movefield', 'annex', 'addrownumbers',
+    'addcolumn', 'addfieldusingcontext',
+])
+
+
 class AddFieldUsingContextView(Table):
 
     def __init__(self, table, field, query):

@@ -74,6 +74,12 @@ def validate(table, constraints=None, header=None):
 Table.validate = validate
 
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'validate',
+])
+
+
 class ProblemsView(Table):
 
     def __init__(self, table, constraints, header):

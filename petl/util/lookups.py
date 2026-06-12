@@ -394,3 +394,9 @@ def recordlookupone(table, key, dictionary=None, strict=False):
 
 
 Table.recordlookupone = recordlookupone
+
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'lookup', 'lookupone', 'dictlookup', 'dictlookupone',
+    'recordlookup', 'recordlookupone',
+])

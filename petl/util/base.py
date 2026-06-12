@@ -826,6 +826,12 @@ def rowgroupby(table, key, value=None):
 
 Table.rowgroupby = rowgroupby
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'values', 'header', 'fieldnames', 'data', 'dicts',
+    'namedtuples', 'records', 'rowgroupby',
+])
+
 
 def iterpeek(it, n=1):
     it = iter(it)  # make sure it's an iterator

@@ -111,6 +111,11 @@ def torecarray(*args, **kwargs):
 
 Table.torecarray = torecarray
 
+from petl.util.fluent import register_bindings
+register_bindings(__name__, [
+    'toarray', 'torecarray'
+])
+
 
 def fromarray(a):
     """
