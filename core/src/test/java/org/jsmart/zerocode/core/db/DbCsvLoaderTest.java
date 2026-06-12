@@ -106,6 +106,16 @@ public class DbCsvLoaderTest extends DbTestBase{
 	}
 	
 	@Test
+	public void whenHeadersContainSpacesOrReservedWords_thenInsertSucceeds() throws SQLException {
+		execute("DROP TABLE IF EXISTS CSVSPECIAL; "
+				+ "CREATE TABLE CSVSPECIAL (\"FIRST NAME\" VARCHAR(20), \"ORDER\" INTEGER, STATUS BOOLEAN)", null);
+		int count = loadCsv("CSVSPECIAL", new String[] { "FIRST NAME,ORDER,STATUS", "Alice,1,true", "Bob,2,false" }, true, "");
+		List<Map<String, Object>> rows = execute("SELECT \"FIRST NAME\",\"ORDER\",STATUS FROM CSVSPECIAL ORDER BY \"ORDER\"", null);
+		assertThat(count, equalTo(2));
+		assertThat(rows.toString(), equalTo(convertDbCase("[{FIRST NAME=Alice, ORDER=1, STATUS=true}, {FIRST NAME=Bob, ORDER=2, STATUS=false}]")));
+	}
+
+	@Test
 	public void whenInsertFails_thenRaiseExceptionWithMessage() throws SQLException {
 		RuntimeException e = assertThrows(RuntimeException.class, () -> {
 			loadCsv("CSVTABLE", new String[] { "101,me,true,extra1" , "102,you,true,extra2" }, false, "");

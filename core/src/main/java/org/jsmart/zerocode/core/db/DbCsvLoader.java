@@ -1,6 +1,7 @@
 package org.jsmart.zerocode.core.db;
 
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -113,12 +114,25 @@ class DbCsvLoader {
 		return line;
 	}
 
-	private String buildSql(String table, String[] headers, int columnCount) {
+	private String buildSql(String table, String[] headers, int columnCount) throws SQLException {
 		String placeholders = IntStream.range(0, columnCount)
 				.mapToObj(i -> "?").collect(Collectors.joining(","));
-		return "INSERT INTO " + table 
-				+ (headers.length > 0 ? " (" + String.join(",", headers) + ")" : "") 
-				+ " VALUES (" + placeholders + ");";
+		String columnList = "";
+		if (headers.length > 0) {
+			DatabaseMetaData meta = conn.getMetaData();
+			boolean toLower = meta.storesLowerCaseIdentifiers();
+			boolean toUpper = meta.storesUpperCaseIdentifiers();
+			columnList = " (" + Arrays.stream(headers)
+					.map(h -> quoteIdentifier(h, toLower, toUpper))
+					.collect(Collectors.joining(",")) + ")";
+		}
+		return "INSERT INTO " + table + columnList + " VALUES (" + placeholders + ");";
+	}
+
+	private static String quoteIdentifier(String identifier, boolean toLower, boolean toUpper) {
+		if (toLower) identifier = identifier.toLowerCase();
+		else if (toUpper) identifier = identifier.toUpperCase();
+		return "\"" + identifier.replace("\"", "\"\"") + "\"";
 	}
 	
 	private void insertRow(QueryRunner runner, int rowId, String sql, Object[] params) {
