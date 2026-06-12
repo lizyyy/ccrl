@@ -45,6 +45,11 @@ int _config_domain_rule_free(struct dns_domain_rule *domain_rule);
 int _conf_domain_rule_speed_check(char *domain, const char *mode);
 int _conf_domain_rule_response_mode(char *domain, const char *mode);
 
+/* Parse the "qtype=..." token from an ipset/nftset value into a qtype bitmask
+ * (DNS_SET_QTYPE_*). Returns 0 when no qtype filter is present, meaning the set
+ * is written for all query types. */
+unsigned int _config_ipset_nftset_qtype_mask(const char *value);
+
 #ifdef __cplusplus
 }
 #endif /*__cplusplus */

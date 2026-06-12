@@ -223,6 +223,8 @@ struct dns_ipset_name {
 struct dns_ipset_rule {
 	struct dns_rule head;
 	const char *ipsetname;
+	/* qtype filter bitmask (DNS_SET_QTYPE_*); 0 means write for all qtypes */
+	unsigned int qtype_mask;
 };
 
 struct dns_ipset_names {
@@ -260,6 +262,8 @@ struct dns_nftset_rule {
 	const char *familyname;
 	const char *nfttablename;
 	const char *nftsetname;
+	/* qtype filter bitmask (DNS_SET_QTYPE_*); 0 means write for all qtypes */
+	unsigned int qtype_mask;
 };
 
 struct dns_nftset_names {
@@ -272,6 +276,42 @@ struct dns_nftset_names {
 };
 extern struct dns_nftset_names dns_conf_nftset_no_speed;
 extern struct dns_nftset_names dns_conf_nftset;
+
+/*
+ * qtype filter for ipset/nftset writes.
+ *
+ * A rule's qtype_mask restricts which DNS query types cause the resolved
+ * address to be written to the set. A mask of 0 means "write for any qtype"
+ * (the default, which preserves the previous behavior). Only A/AAAA/HTTPS
+ * queries ever produce a set write, so the mask only needs to distinguish
+ * those three query types.
+ */
+#define DNS_SET_QTYPE_A (1u << 0)
+#define DNS_SET_QTYPE_AAAA (1u << 1)
+#define DNS_SET_QTYPE_HTTPS (1u << 2)
+
+static inline unsigned int dns_set_qtype_to_mask(int qtype)
+{
+	switch (qtype) {
+	case DNS_T_A:
+		return DNS_SET_QTYPE_A;
+	case DNS_T_AAAA:
+		return DNS_SET_QTYPE_AAAA;
+	case DNS_T_HTTPS:
+		return DNS_SET_QTYPE_HTTPS;
+	default:
+		return 0;
+	}
+}
+
+static inline int dns_set_qtype_match(unsigned int qtype_mask, int qtype)
+{
+	if (qtype_mask == 0) {
+		return 1;
+	}
+
+	return (qtype_mask & dns_set_qtype_to_mask(qtype)) != 0;
+}
 
 struct dns_domain_rule {
 	unsigned char capacity;   /* Current allocated capacity (max 255) */

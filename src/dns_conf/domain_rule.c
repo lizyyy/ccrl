@@ -32,6 +32,70 @@
 #include "txt_record.h"
 
 #include <getopt.h>
+#include <strings.h>
+
+static unsigned int _config_qtype_token_to_mask(const char *name)
+{
+	if (name == NULL || name[0] == '\0') {
+		return 0;
+	}
+
+	/* numeric qtype id, e.g. "1", "28", "65" */
+	if (name[0] >= '0' && name[0] <= '9') {
+		return dns_set_qtype_to_mask(atoi(name));
+	}
+
+	if (strcasecmp(name, "A") == 0) {
+		return DNS_SET_QTYPE_A;
+	}
+
+	if (strcasecmp(name, "AAAA") == 0) {
+		return DNS_SET_QTYPE_AAAA;
+	}
+
+	if (strcasecmp(name, "HTTPS") == 0) {
+		return DNS_SET_QTYPE_HTTPS;
+	}
+
+	tlog(TLOG_WARN, "unsupported ipset/nftset qtype filter '%s'", name);
+	return 0;
+}
+
+unsigned int _config_ipset_nftset_qtype_mask(const char *value)
+{
+	unsigned int mask = 0;
+	char *copied = NULL;
+	char *tok = NULL;
+
+	if (value == NULL) {
+		return 0;
+	}
+
+	copied = strdup(value);
+	if (copied == NULL) {
+		return 0;
+	}
+
+	/* value is a comma separated list; a "qtype=A/AAAA/..." token restricts
+	 * which query types are written to the set. Multiple qtypes are separated
+	 * by '/' so they survive the outer comma tokenizer. */
+	for (tok = strtok(copied, ","); tok != NULL; tok = strtok(NULL, ",")) {
+		char *saveptr = NULL;
+		char *qtype = NULL;
+
+		if (strncmp(tok, "qtype=", sizeof("qtype=") - 1) != 0) {
+			continue;
+		}
+
+		for (qtype = strtok_r(tok + sizeof("qtype=") - 1, "/", &saveptr); qtype != NULL;
+			 qtype = strtok_r(NULL, "/", &saveptr)) {
+			mask |= _config_qtype_token_to_mask(qtype);
+		}
+	}
+
+	free(copied);
+	return mask;
+}
 
 static inline uint8_t _get_required_capacity(enum domain_rule type, uint8_t current_capacity)
 {
