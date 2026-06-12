@@ -282,3 +282,26 @@ def test_httpx_client_base_url_isolation() -> None:
     assert str(postgrest.base_url).rstrip("/").endswith("/rest/v1"), (
         "PostgREST base_url was mutated after accessing functions"
     )
+
+
+def test_bucket_proxy_updates_headers_on_token_refresh() -> None:
+    url = os.environ["SUPABASE_TEST_URL"]
+    key = os.environ["SUPABASE_TEST_KEY"]
+
+    client = create_client(url, key)
+
+    old_proxy = client.storage.from_("test-bucket")
+    assert old_proxy._headers["Authorization"] == f"Bearer {key}"
+
+    mock_session = MagicMock(access_token="refreshed-token")
+    realtime_mock = Mock()
+    client.realtime = realtime_mock
+
+    client._listen_to_auth_events("TOKEN_REFRESHED", mock_session)
+
+    refreshed_auth = f"Bearer {mock_session.access_token}"
+
+    assert old_proxy._headers["Authorization"] == refreshed_auth
+
+    new_proxy = client.storage.from_("test-bucket")
+    assert new_proxy._headers["Authorization"] == refreshed_auth
