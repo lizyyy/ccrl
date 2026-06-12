@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -56,15 +56,49 @@ const REAPER_INTERVAL: Duration = Duration::from_secs(10);
 struct UdpSession {
     /// Sender to forward datagrams into the session's proxy task.
     tx: mpsc::Sender<Bytes>,
-    last_activity: Arc<std::sync::atomic::AtomicU64>,
+    /// Milliseconds (since the listener epoch) of the last datagram received
+    /// *from the remote peer*.  Drives idle reclamation: a session whose remote
+    /// address has been silent for `SESSION_IDLE_TIMEOUT` is reaped even if the
+    /// local side is still sending data.
+    last_activity: AtomicU64,
 }
 
 impl UdpSession {
-    fn touch(&self) {
-        let now = Instant::now().elapsed().as_secs(); // monotonic
-                                                      // We store a relative "seconds since some epoch" — only ordering matters.
-        self.last_activity.store(now, Ordering::Relaxed);
+    /// Record remote-peer activity at `now_ms` (millis since the listener epoch).
+    fn touch(&self, now_ms: u64) {
+        self.last_activity.store(now_ms, Ordering::Relaxed);
     }
+}
+
+/// Milliseconds elapsed since the per-listener `epoch`.
+#[inline]
+fn elapsed_ms(epoch: Instant) -> u64 {
+    epoch.elapsed().as_millis() as u64
+}
+
+/// Reclaim sessions whose remote peer has been idle for at least `idle_timeout`,
+/// plus any whose proxy task has already exited (closed datagram channel).
+///
+/// Dropping a [`UdpSession`] drops its datagram sender; because that is the only
+/// remaining sender once a session is established, the matching proxy task then
+/// observes the closed channel, shuts down, and releases its connection permit.
+///
+/// Returns the number of sessions reclaimed.
+fn reap_idle_sessions(
+    sessions: &DashMap<SocketAddr, UdpSession>,
+    now_ms: u64,
+    idle_timeout: Duration,
+) -> usize {
+    let idle_limit = idle_timeout.as_millis() as u64;
+    let before = sessions.len();
+    sessions.retain(|_peer, session| {
+        if session.tx.is_closed() {
+            return false;
+        }
+        let last = session.last_activity.load(Ordering::Relaxed);
+        now_ms.saturating_sub(last) < idle_limit
+    });
+    before - sessions.len()
 }
 
 // ── public entry point ───────────────────────────────────────────────────────
@@ -136,30 +170,38 @@ async fn port_listener(port: u16, core: Arc<TunnelCore>) -> crate::error::Result
     );
     info!(port, %addr, "UDP port listener bound");
 
-    // Active sessions keyed by remote address.
-    let sessions: Arc<DashMap<SocketAddr, UdpSession>> = Arc::new(DashMap::new());
+    // Active sessions keyed by remote address.  Owned solely by this task and
+    // shared by reference between the receive loop and the inline idle reaper
+    // (both run in the `select!` below), so the two never touch the map
+    // concurrently — DashMap's internal sharding is the only synchronization.
+    let sessions: DashMap<SocketAddr, UdpSession> = DashMap::new();
 
-    // Spawn a background reaper for idle sessions.
-    let sessions_reaper = sessions.clone();
-    let _reaper = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(REAPER_INTERVAL);
-        loop {
-            interval.tick().await;
-            sessions_reaper.retain(|_addr, session| {
-                // Check if the sender is closed (proxy task exited).
-                !session.tx.is_closed()
-            });
-        }
-    });
+    // Monotonic epoch for this listener; session activity is recorded as
+    // milliseconds elapsed since this instant.
+    let epoch = Instant::now();
+
+    // Idle-session reaper. Running it on the same task as the receive loop means
+    // it is torn down automatically when this listener is aborted on tunnel
+    // unregistration — no orphaned background task is left behind.
+    let mut reaper = tokio::time::interval(REAPER_INTERVAL);
 
     let mut buf = vec![0u8; MAX_DATAGRAM_SIZE];
     loop {
-        let (len, peer) = match socket.recv_from(&mut buf).await {
-            Ok(pair) => pair,
-            Err(e) => {
-                warn!(port, "UDP recv error: {e}");
+        let (len, peer) = tokio::select! {
+            _ = reaper.tick() => {
+                let reaped = reap_idle_sessions(&sessions, elapsed_ms(epoch), SESSION_IDLE_TIMEOUT);
+                if reaped > 0 {
+                    debug!(port, reaped, "reaped idle UDP sessions");
+                }
                 continue;
             }
+            recv = socket.recv_from(&mut buf) => match recv {
+                Ok(pair) => pair,
+                Err(e) => {
+                    warn!(port, "UDP recv error: {e}");
+                    continue;
+                }
+            },
         };
 
         // IP rate limit.
@@ -170,12 +212,18 @@ async fn port_listener(port: u16, core: Arc<TunnelCore>) -> crate::error::Result
 
         let data = Bytes::copy_from_slice(&buf[..len]);
 
-        // Existing session? Forward the datagram.
+        // Existing, live session? Forward the datagram and refresh activity.
         if let Some(session) = sessions.get(&peer) {
-            session.touch();
-            // Non-blocking send — drop if the proxy task is behind.
-            let _ = session.tx.try_send(data);
-            continue;
+            if !session.tx.is_closed() {
+                session.touch(elapsed_ms(epoch));
+                // Non-blocking send — drop if the proxy task is behind.
+                let _ = session.tx.try_send(data);
+                continue;
+            }
+            // Stale entry: the proxy task has exited but the reaper has not yet
+            // removed it. Fall through to recreate the session — the `insert`
+            // below overwrites the stale entry. (The DashMap read guard is
+            // released when this `if let` scope ends, before that insert.)
         }
 
         // New session — resolve tunnel, create session, spawn proxy task.
@@ -206,20 +254,20 @@ async fn port_listener(port: u16, core: Arc<TunnelCore>) -> crate::error::Result
         // Create a channel for forwarding datagrams to the proxy task.
         let (tx, rx) = mpsc::channel::<Bytes>(MAX_BUFFERED_PACKETS);
 
-        let last_activity = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let session = UdpSession {
             tx: tx.clone(),
-            last_activity: last_activity.clone(),
+            last_activity: AtomicU64::new(elapsed_ms(epoch)),
         };
         sessions.insert(peer, session);
 
         // Send the first datagram into the session channel.
         let _ = tx.try_send(data);
 
-        // Spawn the proxy task.
+        // Spawn the proxy task. It does not touch `sessions`: the inline reaper
+        // is the sole remover of session entries. This removes the create/remove
+        // race that previously existed between the proxy task and the reaper.
         let core_clone = core.clone();
         let socket_clone = socket.clone();
-        let sessions_clone = sessions.clone();
         tokio::spawn(async move {
             let _permit = permit; // held until this task exits
             proxy_udp_session(
@@ -233,9 +281,7 @@ async fn port_listener(port: u16, core: Arc<TunnelCore>) -> crate::error::Result
                 core_clone,
             )
             .await;
-            // Clean up session entry.
-            sessions_clone.remove(&peer);
-            debug!(%conn_id, %peer, "UDP session ended");
+            debug!(%conn_id, %peer, "UDP session proxy task exited");
         });
     }
 }
@@ -383,5 +429,116 @@ fn resync_listeners(
             let handle = spawn_port_listener(*port, core.clone(), join_set);
             handles.insert(*port, handle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addr(port: u16) -> SocketAddr {
+        format!("127.0.0.1:{port}").parse().unwrap()
+    }
+
+    /// Idle timeout expressed in the millisecond units the reaper compares.
+    fn timeout_ms() -> u64 {
+        SESSION_IDLE_TIMEOUT.as_millis() as u64
+    }
+
+    /// Build a session whose recorded last activity is `last_ms`.
+    ///
+    /// The returned receiver must be kept alive by the caller so the datagram
+    /// channel stays open — a *closed* channel marks the session as dead, which
+    /// is a separate reclamation path we don't always want to trigger.
+    fn session(last_ms: u64) -> (UdpSession, mpsc::Receiver<Bytes>) {
+        let (tx, rx) = mpsc::channel::<Bytes>(MAX_BUFFERED_PACKETS);
+        (
+            UdpSession {
+                tx,
+                last_activity: AtomicU64::new(last_ms),
+            },
+            rx,
+        )
+    }
+
+    /// Reproduces the bug: a session whose remote peer has gone silent must be
+    /// reclaimed once it has been idle for `SESSION_IDLE_TIMEOUT`, *even though*
+    /// its datagram channel is still open. The previous reaper only checked
+    /// `tx.is_closed()`, so it kept such sessions forever (the reported leak).
+    #[test]
+    fn idle_session_past_timeout_is_reaped() {
+        let sessions: DashMap<SocketAddr, UdpSession> = DashMap::new();
+        let (s, _rx) = session(0); // last activity at t=0; hold _rx to keep tx open
+        sessions.insert(addr(40000), s);
+
+        // Just under the timeout: still alive.
+        assert_eq!(
+            reap_idle_sessions(&sessions, timeout_ms() - 1, SESSION_IDLE_TIMEOUT),
+            0
+        );
+        assert_eq!(sessions.len(), 1);
+
+        // Past the timeout: reclaimed despite the channel being open.
+        assert_eq!(
+            reap_idle_sessions(&sessions, timeout_ms() + 1, SESSION_IDLE_TIMEOUT),
+            1
+        );
+        assert!(sessions.is_empty());
+    }
+
+    /// Inbound traffic (a `touch`) resets the idle clock, so the session is
+    /// only reclaimed once it has *again* been silent for the full timeout.
+    #[test]
+    fn touch_resets_idle_and_prevents_reaping() {
+        let sessions: DashMap<SocketAddr, UdpSession> = DashMap::new();
+        let key = addr(40001);
+        let (s, _rx) = session(0);
+        sessions.insert(key, s);
+
+        // Remote sends a datagram near the original deadline → activity refreshed.
+        let touched_at = timeout_ms() - 1;
+        sessions.get(&key).unwrap().touch(touched_at);
+
+        // Almost a full timeout after the touch: still within the window → kept.
+        let now = touched_at + (timeout_ms() - 1);
+        assert_eq!(reap_idle_sessions(&sessions, now, SESSION_IDLE_TIMEOUT), 0);
+        assert_eq!(sessions.len(), 1);
+
+        // A full timeout after the last touch with no new traffic → reclaimed.
+        let now = touched_at + timeout_ms();
+        assert_eq!(reap_idle_sessions(&sessions, now, SESSION_IDLE_TIMEOUT), 1);
+        assert!(sessions.is_empty());
+    }
+
+    /// A proxy task that has exited drops its receiver, closing the channel.
+    /// Such dead sessions are reclaimed regardless of how recently they were active.
+    #[test]
+    fn closed_channel_session_is_reaped_regardless_of_idle() {
+        let sessions: DashMap<SocketAddr, UdpSession> = DashMap::new();
+        let (s, rx) = session(0);
+        sessions.insert(addr(40002), s);
+        drop(rx); // proxy task "ended"
+
+        // now == last activity (not idle at all), yet it is still reclaimed.
+        assert_eq!(reap_idle_sessions(&sessions, 0, SESSION_IDLE_TIMEOUT), 1);
+        assert!(sessions.is_empty());
+    }
+
+    /// A session well within the idle window is never reclaimed.
+    #[test]
+    fn active_session_is_kept() {
+        let sessions: DashMap<SocketAddr, UdpSession> = DashMap::new();
+        let (s, _rx) = session(1_000);
+        sessions.insert(addr(40003), s);
+
+        assert_eq!(
+            reap_idle_sessions(&sessions, 1_000, SESSION_IDLE_TIMEOUT),
+            0
+        );
+        assert_eq!(
+            reap_idle_sessions(&sessions, 5_000, SESSION_IDLE_TIMEOUT),
+            0
+        );
+        assert_eq!(sessions.len(), 1);
     }
 }
