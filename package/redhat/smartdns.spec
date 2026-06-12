@@ -29,31 +29,21 @@ rm -rf $RPM_BUILD_ROOT
 
 %{__install} -D -m 755 src/smartdns $RPM_BUILD_ROOT%{_sbindir}/smartdns
 %{__install} -D -m 644 etc/smartdns/smartdns.conf $RPM_BUILD_ROOT%{_sysconfdir}/smartdns/smartdns.conf
+%{__install} -D -m 640 etc/default/smartdns $RPM_BUILD_ROOT%{_sysconfdir}/default/smartdns
 %{__install} -D -m 644 systemd/smartdns.service.in $RPM_BUILD_ROOT%{_unitdir}/smartdns.service
 
-
-cat > $RPM_BUILD_ROOT%{_unitdir}/smartdns.service <<EOF
-[Unit]
-Description=smartdns
-ConditionFileIsExecutable=/usr/sbin/smartdns
-After=syslog.target network-online.target
-
-[Service]
-Type=simple
-ExecStart=/usr/sbin/smartdns -c /etc/smartdns/smartdns.conf -f
-PIDFile=/run/smartdns.pid
-Restart=on-failure
-KillMode=process
-
-[Install]
-WantedBy=multi-user.target
-EOF
+sed -i \
+    -e 's|@SBINDIR@|%{_sbindir}|g' \
+    -e 's|@RUNSTATEDIR@|/run|g' \
+    -e 's|@ENVFILE@|%{_sysconfdir}/default/smartdns|g' \
+    $RPM_BUILD_ROOT%{_unitdir}/smartdns.service
 
 
 %files
 %defattr(-,root,root,-)
 %{_sbindir}/smartdns
 %config(noreplace) %{_sysconfdir}/smartdns/smartdns.conf
+%config(noreplace) %{_sysconfdir}/default/smartdns
 %{_unitdir}/smartdns.service
 
 %post

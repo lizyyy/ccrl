@@ -10,7 +10,7 @@ StartLimitIntervalSec=60
 [Service]
 Type=forking
 PIDFile=@RUNSTATEDIR@/smartdns.pid
-EnvironmentFile=@SYSCONFDIR@/default/smartdns
+EnvironmentFile=@ENVFILE@
 ExecStart=@SBINDIR@/smartdns -p @RUNSTATEDIR@/smartdns.pid $SMART_DNS_OPTS
 Restart=always
 RestartSec=2
