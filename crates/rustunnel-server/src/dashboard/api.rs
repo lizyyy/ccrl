@@ -1689,7 +1689,14 @@ async fn admin_list_user_tokens(
 /// Returned without authentication so that AI agents and developer tooling can
 /// discover available endpoints before obtaining a token.
 async fn openapi_spec() -> impl IntoResponse {
-    Json(serde_json::json!({
+    Json(openapi_document())
+}
+
+/// The OpenAPI 3.0 document describing every `/api/…` route, returned by
+/// [`openapi_spec`]. Split out from the handler so a unit test can assert it
+/// stays in sync with `router()` (see the `openapi_tests` module).
+fn openapi_document() -> serde_json::Value {
+    serde_json::json!({
         "openapi": "3.0.3",
         "info": {
             "title": "rustunnel REST API",
@@ -1817,6 +1824,224 @@ async fn openapi_spec() -> impl IntoResponse {
                     ],
                     "responses": { "200": { "description": "{ total, entries[] }" } }
                 }
+            },
+            "/api/tunnels/{id}/replay/{request_id}": {
+                "post": {
+                    "summary": "Replay a captured request for a tunnel",
+                    "operationId": "replayRequest",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [
+                        { "name": "id",         "in": "path", "required": true, "schema": { "type": "string" } },
+                        { "name": "request_id", "in": "path", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": {
+                        "200": { "description": "The replayed request payload" },
+                        "404": { "description": "Tunnel or request not found" }
+                    }
+                }
+            },
+            "/api/tunnels/{id}/health-events": {
+                "get": {
+                    "summary": "Recent health-state transitions for a tunnel",
+                    "operationId": "tunnelHealthEvents",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                    "responses": {
+                        "200": { "description": "Array of health-event objects (oldest → newest)" },
+                        "404": { "description": "Tunnel not found, or tunnel is P2P (no probe state)" }
+                    }
+                }
+            },
+            "/api/tunnels/{id}/udp-sessions": {
+                "get": {
+                    "summary": "UDP session info for a tunnel",
+                    "operationId": "tunnelUdpSessions",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                    "responses": {
+                        "200": { "description": "UDP session object" },
+                        "404": { "description": "UDP tunnel not found" }
+                    }
+                }
+            },
+            "/api/tunnels/{id}/p2p-peers": {
+                "get": {
+                    "summary": "P2P peer info for a tunnel",
+                    "operationId": "tunnelP2pPeers",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                    "responses": {
+                        "200": { "description": "P2P peer object" },
+                        "404": { "description": "P2P tunnel not found" }
+                    }
+                }
+            },
+            "/api/groups": {
+                "get": {
+                    "summary": "List active load-balancing groups",
+                    "operationId": "listGroups",
+                    "security": [{ "bearerAuth": [] }],
+                    "responses": {
+                        "200": { "description": "Array of group summary objects" },
+                        "401": { "description": "Unauthorized" }
+                    }
+                }
+            },
+            "/api/groups/{protocol}/{label}/events": {
+                "get": {
+                    "summary": "Server-sent event stream for a load-balancing group",
+                    "operationId": "groupEvents",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [
+                        { "name": "protocol", "in": "path", "required": true, "schema": { "type": "string", "enum": ["http","tcp"] } },
+                        { "name": "label",    "in": "path", "required": true, "schema": { "type": "string" } }
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "SSE stream of group events",
+                            "content": { "text/event-stream": { "schema": { "type": "string" } } }
+                        },
+                        "404": { "description": "Group not found" }
+                    }
+                }
+            },
+            "/api/regions": {
+                "get": {
+                    "summary": "List active edge regions",
+                    "operationId": "listRegions",
+                    "security": [],
+                    "responses": { "200": { "description": "Array of region objects" } }
+                }
+            },
+            "/api/openapi.json": {
+                "get": {
+                    "summary": "This OpenAPI document",
+                    "operationId": "getOpenApiSpec",
+                    "security": [],
+                    "responses": { "200": { "description": "OpenAPI 3.0 document" } }
+                }
+            },
+            "/api/admin/tokens/{id}": {
+                "patch": {
+                    "summary": "Toggle the unlimited flag on a token (admin)",
+                    "operationId": "adminPatchToken",
+                    "description": "Requires the admin token.",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                    "requestBody": {
+                        "required": true,
+                        "content": { "application/json": { "schema": {
+                            "type": "object",
+                            "properties": { "unlimited": { "type": "boolean" } },
+                            "required": ["unlimited"]
+                        }}}
+                    },
+                    "responses": {
+                        "204": { "description": "Token updated" },
+                        "404": { "description": "Token not found" }
+                    }
+                }
+            },
+            "/api/admin/users": {
+                "get": {
+                    "summary": "Paginated user list (admin)",
+                    "operationId": "adminListUsers",
+                    "description": "Requires the admin token.",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [
+                        { "name": "limit",  "in": "query", "schema": { "type": "integer", "default": 50 } },
+                        { "name": "offset", "in": "query", "schema": { "type": "integer", "default": 0 } },
+                        { "name": "search", "in": "query", "schema": { "type": "string" } }
+                    ],
+                    "responses": { "200": { "description": "{ users[], total }" } }
+                }
+            },
+            "/api/admin/users/{id}": {
+                "get": {
+                    "summary": "Single user detail (admin)",
+                    "operationId": "adminGetUser",
+                    "description": "Requires the admin token.",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                    "responses": {
+                        "200": { "description": "User object" },
+                        "404": { "description": "User not found" }
+                    }
+                },
+                "put": {
+                    "summary": "Update user status (admin)",
+                    "operationId": "adminUpdateUser",
+                    "description": "Requires the admin token. Status must be one of: active, banned, suspended.",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                    "requestBody": {
+                        "required": true,
+                        "content": { "application/json": { "schema": {
+                            "type": "object",
+                            "properties": { "status": { "type": "string", "enum": ["active","banned","suspended"] } },
+                            "required": ["status"]
+                        }}}
+                    },
+                    "responses": {
+                        "204": { "description": "User updated" },
+                        "400": { "description": "Invalid status value" },
+                        "404": { "description": "User not found" }
+                    }
+                }
+            },
+            "/api/admin/plans": {
+                "get": {
+                    "summary": "List plans with subscriber counts (admin)",
+                    "operationId": "adminListPlans",
+                    "description": "Requires the admin token.",
+                    "security": [{ "bearerAuth": [] }],
+                    "responses": { "200": { "description": "Array of plan objects" } }
+                }
+            },
+            "/api/admin/usage/platform": {
+                "get": {
+                    "summary": "Platform-wide aggregate usage metrics (admin)",
+                    "operationId": "adminPlatformUsage",
+                    "description": "Requires the admin token.",
+                    "security": [{ "bearerAuth": [] }],
+                    "responses": { "200": { "description": "Platform usage object" } }
+                }
+            },
+            "/api/admin/metrics/users-over-time": {
+                "get": {
+                    "summary": "Daily user-registration counts (admin)",
+                    "operationId": "adminUsersOverTime",
+                    "description": "Requires the admin token.",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [
+                        { "name": "days", "in": "query", "schema": { "type": "integer", "default": 30, "minimum": 1, "maximum": 365 } }
+                    ],
+                    "responses": { "200": { "description": "Array of daily data points (oldest → newest)" } }
+                }
+            },
+            "/api/admin/users/{id}/tunnels": {
+                "get": {
+                    "summary": "Paginated tunnel history for one user (admin)",
+                    "operationId": "adminListUserTunnels",
+                    "description": "Requires the admin token.",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [
+                        { "name": "id",     "in": "path",  "required": true, "schema": { "type": "string" } },
+                        { "name": "limit",  "in": "query", "schema": { "type": "integer", "default": 50 } },
+                        { "name": "offset", "in": "query", "schema": { "type": "integer", "default": 0 } }
+                    ],
+                    "responses": { "200": { "description": "{ entries[], total }" } }
+                }
+            },
+            "/api/admin/users/{id}/tokens": {
+                "get": {
+                    "summary": "All tokens belonging to one user (admin)",
+                    "operationId": "adminListUserTokens",
+                    "description": "Requires the admin token.",
+                    "security": [{ "bearerAuth": [] }],
+                    "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+                    "responses": { "200": { "description": "Array of token objects" } }
+                }
             }
         },
         "components": {
@@ -1828,7 +2053,7 @@ async fn openapi_spec() -> impl IntoResponse {
                 }
             }
         }
-    }))
+    })
 }
 
 // ── tunnel history ────────────────────────────────────────────────────────────
@@ -2007,4 +2232,128 @@ async fn tunnel_p2p_peers(
     }
 
     not_found("P2P tunnel not found").into_response()
+}
+
+// ── tests ───────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod openapi_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// HTTP method constructors recognised in both `router()` and the spec.
+    const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
+
+    /// `:id` → `{id}` so axum route paths line up with OpenAPI path keys.
+    fn normalize_path(p: &str) -> String {
+        p.split('/')
+            .map(|seg| match seg.strip_prefix(':') {
+                Some(name) => format!("{{{name}}}"),
+                None => seg.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    /// True if `region` contains the method constructor `name(` as a real
+    /// token — i.e. preceded by a non-identifier char (`.`, `:`, space, `(`)
+    /// or the start of the slice. Stops us matching a method name embedded in
+    /// a handler identifier (e.g. `get_tunnel`).
+    fn region_has_method(region: &str, name: &str) -> bool {
+        let needle = format!("{name}(");
+        let bytes = region.as_bytes();
+        let mut from = 0;
+        while let Some(pos) = region[from..].find(needle.as_str()) {
+            let abs = from + pos;
+            let boundary = abs == 0 || {
+                let prev = bytes[abs - 1] as char;
+                !(prev.is_ascii_alphanumeric() || prev == '_')
+            };
+            if boundary {
+                return true;
+            }
+            from = abs + 1;
+        }
+        false
+    }
+
+    /// Parse the `(METHOD, path)` pairs registered by `router()` straight from
+    /// this file's source. This is the source of truth the spec must match.
+    fn routes_from_router() -> BTreeSet<(String, String)> {
+        let src = include_str!("api.rs");
+        let start = src.find("pub fn router(").expect("router() must exist");
+        // The builder chain terminates at `.with_state(`; bound the scan there
+        // so the test module's own `.route(` string literals are never seen.
+        let end = src[start..]
+            .find(".with_state(")
+            .expect("router() must end with .with_state(");
+        let body = &src[start..start + end];
+
+        let mut routes = BTreeSet::new();
+        let mut rest = body;
+        while let Some(idx) = rest.find(".route(") {
+            let after = &rest[idx + ".route(".len()..];
+            let q1 = after.find('"').expect("route path opening quote");
+            let tail = &after[q1 + 1..];
+            let q2 = tail.find('"').expect("route path closing quote");
+            let path = normalize_path(&tail[..q2]);
+
+            // Method handlers sit between this path literal and the next
+            // `.route(` (or the end of the builder body).
+            let region_all = &tail[q2 + 1..];
+            let region_end = region_all.find(".route(").unwrap_or(region_all.len());
+            let region = &region_all[..region_end];
+
+            for method in METHODS {
+                if region_has_method(region, method) {
+                    routes.insert((method.to_uppercase(), path.clone()));
+                }
+            }
+            rest = &region_all[region_end..];
+        }
+        routes
+    }
+
+    /// The `(METHOD, path)` pairs declared in the OpenAPI document.
+    fn routes_from_spec() -> BTreeSet<(String, String)> {
+        let doc = openapi_document();
+        let paths = doc["paths"].as_object().expect("paths object");
+        let mut routes = BTreeSet::new();
+        for (path, ops) in paths {
+            for method in METHODS {
+                if ops.get(method).is_some() {
+                    routes.insert((method.to_uppercase(), path.clone()));
+                }
+            }
+        }
+        routes
+    }
+
+    /// Tripwire: every dashboard route must be documented in
+    /// `/api/openapi.json`, and the spec must not document routes that no
+    /// longer exist. Add or remove a route in `router()` and this fails until
+    /// `openapi_document()` is updated to match.
+    #[test]
+    fn openapi_matches_router() {
+        let router = routes_from_router();
+        let spec = routes_from_spec();
+
+        // Sanity-check the parser actually found the routes (guards against a
+        // future refactor that breaks `routes_from_router` and silently makes
+        // the assertion trivially pass).
+        assert!(
+            router.len() >= 20,
+            "router parser found only {} routes — parser likely broken",
+            router.len()
+        );
+
+        let missing: Vec<_> = router.difference(&spec).collect();
+        let stale: Vec<_> = spec.difference(&router).collect();
+        assert!(
+            missing.is_empty() && stale.is_empty(),
+            "openapi.json is out of sync with router():\n  \
+             registered but undocumented: {missing:?}\n  \
+             documented but not a route:  {stale:?}"
+        );
+    }
 }
