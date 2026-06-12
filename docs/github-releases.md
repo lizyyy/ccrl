@@ -24,6 +24,7 @@ To add [GitHub releases][3] in your release-it flow, there are two options:
 | `github.autoGenerate`    | Let GitHub generate release notes (overrides other notes!)                      |
 | `github.preRelease`      | Set the release to a pre-release status                                         |
 | `github.draft`           | Set the release to a draft status                                               |
+| `github.update`          | Update the latest existing release instead of creating a new one                |
 | `github.tokenRef`        | GitHub token environment variable name (default: `GITHUB_TOKEN`)                |
 | `github.assets`          | Glob pattern path to assets to add to the GitHub release                        |
 | `github.host`            | Use a different host from what would be derived from the Git URL                |
@@ -194,12 +195,21 @@ download from the GitHub release page. Example:
 }
 ```
 
+The `assets` option accepts a single glob pattern or an array of patterns. Assets are only uploaded for automated
+(token-based) releases. [Web-based releases][9] do not include assets: when `github.assets` is set but release-it uses
+(or falls back to) the web interface, it skips the upload and prints a warning.
+
 ## Immutable releases
 
 GitHub repositories and organizations can enable [release immutability][12], which locks a release's Git tag and assets
 once it's published. Because assets can't be added after a release is locked, release-it publishes a release with assets
 in two steps: it creates a draft, uploads the assets, then publishes it. Releases without assets are published in a
 single step.
+
+When `github.draft` is `true`, release-it still creates the draft and uploads the assets, but it stops there — the
+release is left as a draft and is not published. When updating an existing release (`github.update`), assets are
+uploaded directly to that release without the draft/publish round-trip, since a published release can't be reverted to a
+draft.
 
 ## Pre-release
 

@@ -50,6 +50,11 @@
       "type": "boolean",
       "default": false
     },
+    "update": {
+      "$comment": "Update the latest existing GitHub Release instead of creating a new one",
+      "type": "boolean",
+      "default": false
+    },
     "discussionCategoryName": {
       "$comment": "Create discussion of the specified category and link to the GitHub Release",
       "type": "string"
@@ -59,6 +64,8 @@
       "default": "GITHUB_TOKEN"
     },
     "assets": {
+      "$comment": "Glob pattern (or array of patterns) for binary assets to upload to the GitHub Release",
+      "anyOf": [{ "type": ["string", "null"] }, { "type": "array", "items": { "type": "string" } }],
       "default": null
     },
     "host": {

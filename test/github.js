@@ -702,4 +702,85 @@ describe('github', () => {
     assert.equal(releaseUrl, 'https://github.com/user/repo/releases/tag/2.0.2');
     assert.equal(discussionUrl, 'https://github.com/user/repo/discussions/1');
   });
+
+  test('should warn and skip assets for web release', async t => {
+    const options = {
+      git,
+      github: {
+        pushRepo,
+        release: true,
+        web: true,
+        releaseName: 'Release ${tagName}',
+        releaseNotes: 'echo Custom notes',
+        assets: 'test/resources/file1'
+      }
+    };
+    const github = await factory(GitHub, { options });
+
+    const original = github.shell.exec.bind(github.shell);
+    t.mock.method(github.shell, 'exec', (...args) => {
+      if (args[0] === 'git log --pretty=format:"* %s (%h)" ${from}...${to}') return Promise.resolve('');
+      if (args[0] === 'git describe --tags --match=* --abbrev=0') return Promise.resolve('2.0.1');
+      return original(...args);
+    });
+
+    await runTasks(github);
+
+    const warnings = github.log.warn.mock.calls.map(c => c.arguments[0]);
+    assert(warnings.includes('Assets are not included in web-based releases.'));
+
+    const execLabels = github.log.exec.mock.calls.map(c => c.arguments[0]);
+    assert(!execLabels.some(label => /uploadReleaseAssets/.test(label)));
+
+    const { isReleased, releaseUrl } = github.getContext();
+    assert(isReleased);
+    assert.equal(
+      releaseUrl,
+      'https://github.com/user/repo/releases/new?tag=2.0.2&title=Release+2.0.2&body=Custom+notes&prerelease=false'
+    );
+  });
+
+  test('should update release with assets without the draft/publish two-step', async t => {
+    const asset = 'file1';
+    const options = {
+      increment: false,
+      git,
+      github: {
+        update: true,
+        pushRepo,
+        tokenRef,
+        release: true,
+        releaseName: 'Release ${tagName}',
+        releaseNotes: 'echo Custom notes',
+        assets: `test/resources/${asset}`
+      }
+    };
+    const github = await factory(GitHub, { options });
+
+    const original = github.shell.exec.bind(github.shell);
+    t.mock.method(github.shell, 'exec', (...args) => {
+      if (args[0] === 'git log --pretty=format:"* %s (%h)" ${from}...${to}') return Promise.resolve('');
+      if (args[0] === 'git describe --tags --match=* --abbrev=0') return Promise.resolve('2.0.1');
+      if (args[0] === 'git rev-list 2.0.1 --tags --max-count=1') return Promise.resolve('a123456');
+      return original(...args);
+    });
+
+    interceptAuthentication(api);
+    interceptCollaborator(api);
+    interceptListReleases(api, { tag_name: '2.0.1' });
+    interceptUpdate(api, { body: { tag_name: '2.0.1', name: 'Release 2.0.1', body: 'Custom notes' } });
+    interceptAsset(assets, { body: asset });
+
+    await runTasks(github);
+
+    const execLabels = github.log.exec.mock.calls.map(c => c.arguments[0]);
+    assert(execLabels.some(label => /repos\.updateRelease \(2\.0\.1\)/.test(label)));
+    assert(execLabels.some(label => /repos\.uploadReleaseAssets/.test(label)));
+    assert(!execLabels.some(label => /repos\.createRelease/.test(label)));
+    assert(!execLabels.some(label => /updateRelease \(publish/.test(label)));
+
+    const { isReleased, releaseUrl } = github.getContext();
+    assert(isReleased);
+    assert.equal(releaseUrl, 'https://github.com/user/repo/releases/tag/2.0.1');
+  });
 });
