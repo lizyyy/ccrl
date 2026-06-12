@@ -3,6 +3,7 @@
 package systemd_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -109,5 +110,89 @@ func TestServiceUpdateCPUPercent(t *testing.T) {
 		service.PrevReadTime = time.Now().Add(-time.Second)
 		service.UpdateCPUPercent(500) // Less than previous, should reset
 		assert.Equal(t, 0.0, service.Cpu)
+	})
+}
+
+func TestValidateServiceName(t *testing.T) {
+	validNames := []string{
+		"nginx",
+		"nginx.service",
+		"sshd",
+		"dbus-org.freedesktop.timedate1",
+		"dbus-org.freedesktop.timedate1.service",
+		"systemd-journald",
+		"systemd-journald.service",
+		"my-app_v2.1",
+		"docker",
+		"containerd",
+		"getty@tty1",
+		"template@.service",
+		"my.service.name",
+		"a",
+		"UPPERCASE",
+		"Mixed-Case_123",
+	}
+
+	for _, name := range validNames {
+		t.Run("valid/"+name, func(t *testing.T) {
+			assert.NoError(t, systemd.ValidateServiceName(name))
+		})
+	}
+
+	invalidCases := []struct {
+		name   string
+		reason string
+	}{
+		{"", "empty"},
+		{"/etc/passwd", "path separator"},
+		{"../escape", "path traversal"},
+		{"foo/bar", "path separator"},
+		{"foo\\bar", "backslash"},
+		{"foo bar", "whitespace"},
+		{"foo\tbar", "tab"},
+		{"foo\nbar", "newline"},
+		{"*", "wildcard"},
+		{"foo*", "wildcard"},
+		{"foo?", "wildcard"},
+		{"[abc]", "glob"},
+		{"foo%I", "specifier"},
+		{"foo%n", "specifier"},
+		{"foo%i", "specifier"},
+		{"foo.bar.timer", "non-service unit type"},
+		{"foo.bar.socket", "non-service unit type"},
+		{"foo.mount", "non-service unit type"},
+		{"foo.target", "non-service unit type"},
+		{"foo.swap", "non-service unit type"},
+		{"foo.path", "non-service unit type"},
+		{"foo.slice", "non-service unit type"},
+		{"foo.scope", "non-service unit type"},
+		{"foo.device", "non-service unit type"},
+		{"foo.network", "non-service unit type"},
+		{"foo.netdev", "non-service unit type"},
+		{"foo.link", "non-service unit type"},
+		{"foo.automount", "non-service unit type"},
+		{"foo`cmd`", "shell meta"},
+		{"foo$HOME", "shell meta"},
+		{"foo|bar", "shell meta"},
+		{"foo<bar", "shell meta"},
+		{"foo>bar", "shell meta"},
+		{"foo\x00bar", "null byte"},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run("invalid/"+tc.reason+"/"+tc.name, func(t *testing.T) {
+			err := systemd.ValidateServiceName(tc.name)
+			assert.Error(t, err, "expected rejection: %s", tc.reason)
+		})
+	}
+
+	t.Run("rejects very long names", func(t *testing.T) {
+		longName := "a" + strings.Repeat("b", 256)
+		assert.Error(t, systemd.ValidateServiceName(longName))
+	})
+
+	t.Run("accepts max length name", func(t *testing.T) {
+		maxName := strings.Repeat("a", 256)
+		assert.NoError(t, systemd.ValidateServiceName(maxName))
 	})
 }

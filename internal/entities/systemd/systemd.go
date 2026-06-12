@@ -1,8 +1,10 @@
 package systemd
 
 import (
+	"fmt"
 	"math"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -125,3 +127,59 @@ type ServiceDependency struct {
 
 // ServiceDetails contains extended information about a systemd service.
 type ServiceDetails map[string]any
+
+// nonServiceUnitTypes lists systemd unit type suffixes that are not service units.
+var nonServiceUnitTypes = []string{
+	".socket", ".timer", ".target", ".mount", ".automount",
+	".swap", ".path", ".slice", ".scope", ".device",
+	".network", ".netdev", ".link",
+}
+
+// ValidateServiceName checks whether name is a valid systemd service unit name.
+// It rejects paths, whitespace, glob characters, systemd specifiers, and
+// non-service unit types. The name may omit the ".service" suffix.
+func ValidateServiceName(name string) error {
+	if name == "" {
+		return fmt.Errorf("empty service name")
+	}
+	if len(name) > 256 {
+		return fmt.Errorf("service name exceeds maximum length of 256")
+	}
+
+	// Reject path separators.
+	if strings.ContainsAny(name, "/\\") {
+		return fmt.Errorf("service name must not contain path separators")
+	}
+
+	// Reject glob / wildcard characters.
+	if strings.ContainsAny(name, "*?[") {
+		return fmt.Errorf("service name must not contain wildcards")
+	}
+
+	// Reject systemd specifiers.
+	if strings.ContainsRune(name, '%') {
+		return fmt.Errorf("service name must not contain specifiers")
+	}
+
+	// Validate each character: only printable ASCII, no whitespace or shell meta.
+	for _, r := range name {
+		if r < 0x21 || r > 0x7E {
+			return fmt.Errorf("service name contains invalid character")
+		}
+		if r == '`' || r == '$' || r == '<' || r == '>' || r == '|' {
+			return fmt.Errorf("service name contains invalid character %q", r)
+		}
+	}
+
+	// If the name contains a dot, verify the suffix is not a non-service unit type.
+	if dotIdx := strings.LastIndex(name, "."); dotIdx >= 0 {
+		suffix := name[dotIdx:]
+		for _, t := range nonServiceUnitTypes {
+			if suffix == t {
+				return fmt.Errorf("only .service units are allowed, got %s", suffix)
+			}
+		}
+	}
+
+	return nil
+}

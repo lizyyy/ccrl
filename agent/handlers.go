@@ -8,6 +8,7 @@ import (
 	"github.com/fxamacker/cbor/v2"
 	"github.com/henrygd/beszel/internal/common"
 	"github.com/henrygd/beszel/internal/entities/smart"
+	"github.com/henrygd/beszel/internal/entities/systemd"
 
 	"log/slog"
 )
@@ -194,6 +195,9 @@ func (h *GetSystemdInfoHandler) Handle(hctx *HandlerContext) error {
 	}
 	if req.ServiceName == "" {
 		return errors.New("service name is required")
+	}
+	if err := systemd.ValidateServiceName(req.ServiceName); err != nil {
+		return err
 	}
 
 	details, err := hctx.Agent.systemdManager.getServiceDetails(req.ServiceName)
