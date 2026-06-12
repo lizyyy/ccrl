@@ -18,6 +18,7 @@
 //! drains. Probe tasks die naturally when the channel closes (i.e. when
 //! the session ends).
 
+use std::borrow::Cow;
 use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
@@ -89,6 +90,22 @@ pub async fn probe_tcp(addr: &str, probe_timeout: Duration) -> bool {
     )
 }
 
+/// Ensure an HTTP probe path is in origin-form (has a leading `/`).
+///
+/// A request line must use an absolute path: `GET /health HTTP/1.0`. Users
+/// routinely write `path: health` in their config, which would yield the
+/// malformed `GET health HTTP/1.0` and a `400` from most servers — making a
+/// healthy upstream look unhealthy. We treat `health` and `/health`
+/// identically and degrade an empty path to `/`. Already-absolute paths are
+/// returned untouched (no allocation).
+fn normalize_probe_path(path: &str) -> Cow<'_, str> {
+    if path.starts_with('/') {
+        Cow::Borrowed(path)
+    } else {
+        Cow::Owned(format!("/{path}"))
+    }
+}
+
 /// Run one HTTP probe: `GET <path>` over plain HTTP/1.0 against `addr`.
 ///
 /// We hand-roll a minimal request rather than pulling reqwest into the
@@ -96,6 +113,9 @@ pub async fn probe_tcp(addr: &str, probe_timeout: Duration) -> bool {
 /// or connection pooling. `expect_2xx` controls whether 3xx/4xx/5xx counts
 /// as a failure.
 pub async fn probe_http(addr: &str, path: &str, probe_timeout: Duration, expect_2xx: bool) -> bool {
+    // Origin-form request target: users often omit the leading slash in
+    // config (`health`), which would emit the malformed `GET health HTTP/1.0`.
+    let path = normalize_probe_path(path);
     let request = format!(
         "GET {} HTTP/1.0\r\nHost: {}\r\nConnection: close\r\nUser-Agent: rustunnel-healthcheck\r\n\r\n",
         path, addr
@@ -295,6 +315,65 @@ mod tests {
         // 500 → unhealthy when expect_2xx; healthy when we don't require 2xx.
         assert!(!probe_http(&addr_500, "/", timeout_dur, true).await);
         assert!(probe_http(&addr_500, "/", timeout_dur, false).await);
+    }
+
+    /// `normalize_probe_path` adds a leading slash when missing, leaves
+    /// already-absolute paths untouched, and maps the empty path to `/`.
+    #[test]
+    fn normalize_probe_path_forces_origin_form() {
+        // The reported foot-gun: `health` → `/health`.
+        assert_eq!(normalize_probe_path("health").as_ref(), "/health");
+        // Canonical form is preserved exactly.
+        assert_eq!(normalize_probe_path("/health").as_ref(), "/health");
+        assert_eq!(
+            normalize_probe_path("/health/live?ready=1").as_ref(),
+            "/health/live?ready=1"
+        );
+        // Empty path degrades to root rather than an empty request target.
+        assert_eq!(normalize_probe_path("").as_ref(), "/");
+    }
+
+    /// A `path` written without a leading slash (`health`) must probe
+    /// identically to `/health`. The responder returns `200` only when the
+    /// request target is exactly `/health`, so these assertions prove the
+    /// client puts a well-formed, origin-form request line on the wire — and
+    /// that the canonical `/health` form keeps working unchanged.
+    #[tokio::test]
+    async fn http_probe_tolerates_pathless_config() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else {
+                    break;
+                };
+                // Inspect the request line: 200 iff it begins with
+                // `GET /health `, otherwise 400.
+                let mut buf = [0u8; 256];
+                let n = tokio::io::AsyncReadExt::read(&mut s, &mut buf)
+                    .await
+                    .unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let status = if req.starts_with("GET /health ") {
+                    "200 OK"
+                } else {
+                    "400 Bad Request"
+                };
+                let body = format!(
+                    "HTTP/1.0 {}\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                    status
+                );
+                let _ = s.write_all(body.as_bytes()).await;
+                let _ = s.shutdown().await;
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        let timeout_dur = Duration::from_millis(500);
+        // Without the leading slash — the reported bug. Must be healthy.
+        assert!(probe_http(&addr, "health", timeout_dur, true).await);
+        // Canonical form — unchanged behaviour.
+        assert!(probe_http(&addr, "/health", timeout_dur, true).await);
     }
 
     /// The probe loop emits `TunnelHealthy` on the first success and
