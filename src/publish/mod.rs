@@ -206,21 +206,48 @@ fn parse_url(url: &str) -> Result<ParsedUrl, io::Error> {
     let host = &s[..pos];
     let path = &s[pos..];
 
-    let (connect_host, connect_port) = match host.find(':') {
-        Some(pos) => {
-            let port = &host[(pos + 1)..];
+    let default_port = if scheme == "https" { 443 } else { 80 };
 
-            let port = match port.parse() {
-                Ok(x) => x,
-                Err(_) => return Err(io::Error::from(io::ErrorKind::InvalidData)),
-            };
+    // The authority may be an IPv6 literal wrapped in brackets (e.g.
+    // "[::1]:5561"), in which case the port separator is the colon that
+    // follows the closing bracket, not the colons within the address. For any
+    // other host the optional port is separated by the sole colon present.
+    let (connect_host, connect_port) = if let Some(after_bracket) = host.strip_prefix('[') {
+        let end = match after_bracket.find(']') {
+            Some(end) => end,
+            None => return Err(io::Error::from(io::ErrorKind::InvalidData)),
+        };
 
-            (&host[..pos], port)
-        }
-        None => {
-            let port = if scheme == "https" { 443 } else { 80 };
+        // The bracket-less address is what TcpStream::connect expects.
+        let addr = &after_bracket[..end];
 
-            (host, port)
+        let port = match &after_bracket[(end + 1)..] {
+            "" => default_port,
+            rest => {
+                let port = match rest.strip_prefix(':') {
+                    Some(port) => port,
+                    None => return Err(io::Error::from(io::ErrorKind::InvalidData)),
+                };
+
+                match port.parse() {
+                    Ok(x) => x,
+                    Err(_) => return Err(io::Error::from(io::ErrorKind::InvalidData)),
+                }
+            }
+        };
+
+        (addr, port)
+    } else {
+        match host.find(':') {
+            Some(pos) => {
+                let port = match host[(pos + 1)..].parse() {
+                    Ok(x) => x,
+                    Err(_) => return Err(io::Error::from(io::ErrorKind::InvalidData)),
+                };
+
+                (&host[..pos], port)
+            }
+            None => (host, default_port),
         }
     };
 
@@ -630,4 +657,113 @@ pub fn run(config: &Config) -> Result<(), Box<dyn Error>> {
     println!("Published");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_url;
+
+    fn check(
+        url: &str,
+        scheme: &str,
+        host: &str,
+        path: &str,
+        connect_host: &str,
+        connect_port: u16,
+    ) {
+        let p = parse_url(url).unwrap();
+        assert_eq!(p.scheme, scheme, "scheme mismatch for {url}");
+        assert_eq!(p.host, host, "host mismatch for {url}");
+        assert_eq!(p.path, path, "path mismatch for {url}");
+        assert_eq!(p.connect_host, connect_host, "connect_host mismatch for {url}");
+        assert_eq!(p.connect_port, connect_port, "connect_port mismatch for {url}");
+    }
+
+    #[test]
+    fn ipv6_with_port() {
+        // connect_host must drop the brackets so TcpStream::connect can resolve
+        // it, while the Host header keeps the bracketed authority.
+        check("http://[::1]:5561", "http", "[::1]:5561", "", "::1", 5561);
+        check(
+            "http://[2001:db8::1]:5561",
+            "http",
+            "[2001:db8::1]:5561",
+            "",
+            "2001:db8::1",
+            5561,
+        );
+    }
+
+    #[test]
+    fn ipv6_default_port() {
+        check("http://[::1]", "http", "[::1]", "", "::1", 80);
+        check(
+            "https://[2001:db8::1]",
+            "https",
+            "[2001:db8::1]",
+            "",
+            "2001:db8::1",
+            443,
+        );
+    }
+
+    #[test]
+    fn ipv6_with_base_path() {
+        check(
+            "http://[::1]:5561/base/path",
+            "http",
+            "[::1]:5561",
+            "/base/path",
+            "::1",
+            5561,
+        );
+    }
+
+    #[test]
+    fn hostname_with_port() {
+        check(
+            "http://localhost:5561",
+            "http",
+            "localhost:5561",
+            "",
+            "localhost",
+            5561,
+        );
+    }
+
+    #[test]
+    fn hostname_default_port() {
+        check("http://localhost", "http", "localhost", "", "localhost", 80);
+        check(
+            "https://example.com",
+            "https",
+            "example.com",
+            "",
+            "example.com",
+            443,
+        );
+    }
+
+    #[test]
+    fn base_path_is_preserved_and_publish_appended() {
+        // publish_http builds the request target as `path + "/publish/"`.
+        let p = parse_url("http://localhost:5561/base").unwrap();
+        assert_eq!(p.path, "/base");
+        assert_eq!(p.connect_host, "localhost");
+        assert_eq!(p.connect_port, 5561);
+        assert_eq!(format!("{}/publish/", p.path), "/base/publish/");
+
+        let p = parse_url("http://localhost:5561").unwrap();
+        assert_eq!(p.path, "");
+        assert_eq!(format!("{}/publish/", p.path), "/publish/");
+    }
+
+    #[test]
+    fn rejects_invalid_urls() {
+        assert!(parse_url("http:/localhost").is_err()); // missing "//"
+        assert!(parse_url("localhost:5561").is_err()); // no scheme
+        assert!(parse_url("http://localhost:notaport").is_err()); // non-numeric port
+        assert!(parse_url("http://[::1:5561").is_err()); // unterminated bracket
+        assert!(parse_url("http://[::1]:notaport").is_err()); // non-numeric ipv6 port
+    }
 }
