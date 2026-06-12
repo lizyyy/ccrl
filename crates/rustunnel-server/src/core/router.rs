@@ -469,9 +469,13 @@ impl TunnelCore {
                         // already up from the first member).
                         let port = *idx_occ.get();
                         let info = build_info(port);
-                        // Sanity: the route must exist while the index says
-                        // it does. If it doesn't, the index is stale — bail.
-                        let Some(existing) = self.tcp_routes.get(&port) else {
+                        // Use get_mut (write lock) so the route cannot be
+                        // removed by a concurrent remove_tunnel while we
+                        // insert our member. The tcp_group_index entry
+                        // guard (idx_occ) already holds the index shard
+                        // write lock, preventing other registrations from
+                        // racing; get_mut additionally blocks removals.
+                        let Some(existing) = self.tcp_routes.get_mut(&port) else {
                             return Err(Error::Tunnel(format!(
                                 "TCP group index points to missing port {port}; please retry"
                             )));
@@ -613,27 +617,37 @@ impl TunnelCore {
         };
         match key {
             TunnelKey::Http(subdomain) => {
+                // Remove the member under a write lock, capturing the
+                // emptiness verdict.  `remove_if` then re-acquires the
+                // same shard write lock and re-checks the predicate
+                // atomically: if a concurrent grouped registration
+                // sneaked a new member in between our get_mut and this
+                // remove_if, the predicate returns false and the route
+                // is preserved — no orphaned members.
                 let group_empty = self
                     .http_routes
-                    .get(&subdomain)
+                    .get_mut(&subdomain)
                     .map(|g| {
                         g.members.remove(tunnel_id);
                         g.members.is_empty()
                     })
                     .unwrap_or(true);
                 if group_empty {
-                    self.http_routes.remove(&subdomain);
+                    self.http_routes
+                        .remove_if(&subdomain, |_, g| g.members.is_empty());
                 }
             }
             TunnelKey::Tcp(port) => {
-                // Snapshot the group's identity *before* mutating its members
-                // — we need (name, key_hash) to find the index entry to evict
-                // when the last member leaves. We always remove the member;
-                // tcp_group_index cleanup only happens for grouped (key_hash
-                // is Some) and only when the group is now empty.
+                // Write lock across member removal + emptiness snapshot
+                // (same TOCTOU-closing pattern as the HTTP path).
+                // `remove_if` then atomically re-checks emptiness under
+                // the shard lock: if a concurrent grouped join inserted
+                // a new member between our get_mut and this remove_if,
+                // the predicate returns false and the route survives —
+                // no orphaned members, no double port push.
                 let (group_empty, idx_key) = self
                     .tcp_routes
-                    .get(&port)
+                    .get_mut(&port)
                     .map(|g| {
                         let idx = g.key_hash.as_ref().map(|kh| (g.name.clone(), kh.clone()));
                         g.members.remove(tunnel_id);
@@ -641,27 +655,39 @@ impl TunnelCore {
                     })
                     .unwrap_or((true, None));
                 if group_empty {
-                    self.tcp_routes.remove(&port);
-                    if let Some(k) = idx_key {
-                        self.tcp_group_index.remove(&k);
+                    let removed = self
+                        .tcp_routes
+                        .remove_if(&port, |_, g| g.members.is_empty())
+                        .is_some();
+                    if removed {
+                        if let Some(k) = idx_key {
+                            self.tcp_group_index.remove(&k);
+                        }
+                        self.available_tcp_ports.lock().push(port);
+                        let _ = self.tcp_events.send(TcpTunnelEvent::Unregistered { port });
                     }
-                    self.available_tcp_ports.lock().push(port);
-                    let _ = self.tcp_events.send(TcpTunnelEvent::Unregistered { port });
                 }
             }
             TunnelKey::Udp(port) => {
+                // Same TOCTOU-closing write lock + atomic remove_if as
+                // the HTTP and TCP paths.
                 let group_empty = self
                     .udp_routes
-                    .get(&port)
+                    .get_mut(&port)
                     .map(|g| {
                         g.members.remove(tunnel_id);
                         g.members.is_empty()
                     })
                     .unwrap_or(true);
                 if group_empty {
-                    self.udp_routes.remove(&port);
-                    self.available_udp_ports.lock().push(port);
-                    let _ = self.udp_events.send(UdpTunnelEvent::Unregistered { port });
+                    let removed = self
+                        .udp_routes
+                        .remove_if(&port, |_, g| g.members.is_empty())
+                        .is_some();
+                    if removed {
+                        self.available_udp_ports.lock().push(port);
+                        let _ = self.udp_events.send(UdpTunnelEvent::Unregistered { port });
+                    }
                 }
             }
             TunnelKey::P2p(name) => {
@@ -2153,5 +2179,130 @@ mod tests {
         drop(member);
         drop(group);
         assert!(core.resolve_http("await").is_none());
+    }
+
+    // ── concurrent stress ─────────────────────────────────────────────────────
+
+    /// Concurrent last-member removal vs. group-join stress test.
+    ///
+    /// Exercises the TOCTOU window between `get_mut` (member removal) and
+    /// the route eviction in `remove_tunnel`, racing against a concurrent
+    /// `register_tcp_tunnel` that joins the same group via the
+    /// `tcp_group_index` Occupied arm.
+    ///
+    /// Invariants checked after every round:
+    /// 1. Every `tunnel_index` entry → `Tcp(port)` has a matching member
+    ///    in `tcp_routes[port]`.
+    /// 2. Every `tcp_group_index` entry → `port` has a matching
+    ///    `tcp_routes[port]` entry (and vice versa for grouped routes).
+    /// 3. `available_tcp_ports.len() + tcp_routes.len()` == total pool
+    ///    size (no double-push or lost port).
+    #[test]
+    fn tcp_group_concurrent_remove_and_join_consistency() {
+        use std::sync::{Arc, Barrier};
+
+        let core = Arc::new(make_core());
+        let total_ports: usize = 10; // make_core() → [20000, 20009]
+        let rounds = 500;
+
+        for round in 0..rounds {
+            // ── setup: register first member in the group ──
+            let (sid_a, _rx_a) = dummy_session(&core);
+            let spec = solo_group_spec("tcp-stress", "key-stress");
+            let (tid_a, _port) = core
+                .register_tcp_tunnel(&sid_a, Some(spec.clone()))
+                .unwrap();
+
+            // Pre-register a second session for the joiner
+            let addr_j: SocketAddr = "127.0.0.1:9999".parse().unwrap();
+            let (tx_j, _rx_j) = mpsc::channel(1);
+            let sid_j = core.register_session(
+                addr_j,
+                format!("token-j-{round}"),
+                None,
+                None,
+                tx_j,
+            );
+
+            // ── race: remover vs joiner ──
+            let barrier = Arc::new(Barrier::new(2));
+
+            let core_r = Arc::clone(&core);
+            let barrier_r = Arc::clone(&barrier);
+            let remover = std::thread::spawn(move || {
+                barrier_r.wait();
+                core_r.remove_tunnel(&tid_a);
+            });
+
+            let core_j = Arc::clone(&core);
+            let barrier_j = Arc::clone(&barrier);
+            let joiner = std::thread::spawn(move || {
+                barrier_j.wait();
+                core_j.register_tcp_tunnel(&sid_j, Some(solo_group_spec("tcp-stress", "key-stress")))
+            });
+
+            remover.join().unwrap();
+            let join_result = joiner.join().unwrap();
+
+            // ── invariant 1: tunnel_index → tcp_routes consistency ──
+            for entry in core.tunnel_index.iter() {
+                let (tunnel_id, key) = entry.pair();
+                if let TunnelKey::Tcp(p) = key {
+                    let route = core.tcp_routes.get(p);
+                    match route {
+                        Some(group) => {
+                            assert!(
+                                group.members.contains_key(tunnel_id),
+                                "round {round}: tunnel_index has {tunnel_id} → Tcp({p}) \
+                                 but tcp_routes[{p}] lacks that member"
+                            );
+                        }
+                        None => {
+                            panic!(
+                                "round {round}: tunnel_index has {tunnel_id} → Tcp({p}) \
+                                 but tcp_routes has no entry for port {p} — orphaned tunnel!"
+                            );
+                        }
+                    }
+                }
+            }
+
+            // ── invariant 2: tcp_group_index ↔ tcp_routes consistency ──
+            for entry in core.tcp_group_index.iter() {
+                let ((_name, _hash), indexed_port) = entry.pair();
+                assert!(
+                    core.tcp_routes.contains_key(indexed_port),
+                    "round {round}: tcp_group_index points to port {indexed_port} \
+                     but tcp_routes has no such entry — stale index!"
+                );
+            }
+            for entry in core.tcp_routes.iter() {
+                let (route_port, group) = entry.pair();
+                if group.key_hash.is_some() {
+                    let idx_key = (group.name.clone(), group.key_hash.clone().unwrap());
+                    assert!(
+                        core.tcp_group_index.contains_key(&idx_key),
+                        "round {round}: tcp_routes[{route_port}] is grouped \
+                         but tcp_group_index has no entry for {:?}",
+                        idx_key
+                    );
+                }
+            }
+
+            // ── invariant 3: port pool integrity ──
+            let pool_len = core.available_tcp_ports.lock().len();
+            let route_count = core.tcp_routes.len();
+            assert_eq!(
+                pool_len + route_count,
+                total_ports,
+                "round {round}: pool({pool_len}) + routes({route_count}) != {total_ports} \
+                 — port double-push or loss!"
+            );
+
+            // ── cleanup for next round ──
+            if let Ok((tid_b, _)) = join_result {
+                core.remove_tunnel(&tid_b);
+            }
+        }
     }
 }
