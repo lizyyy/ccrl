@@ -565,6 +565,7 @@ static int ulfius_webservice_dispatcher (void * cls,
     if (((struct _u_instance *)cls)->max_post_body_size > 0 && con_info->request->binary_body_length + *upload_data_size > ((struct _u_instance *)cls)->max_post_body_size) {
       body_len = ((struct _u_instance *)cls)->max_post_body_size;
       upload_data_size_current = ((struct _u_instance *)cls)->max_post_body_size - con_info->request->binary_body_length;
+      con_info->request->body_truncated = 1;
     }
 
     if (body_len >= con_info->request->binary_body_length) {
@@ -585,6 +586,7 @@ static int ulfius_webservice_dispatcher (void * cls,
         return MHD_YES;
       }
     } else {
+      con_info->request->body_truncated = 1;
       return MHD_YES;
     }
   } else {

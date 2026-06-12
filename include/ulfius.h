@@ -181,7 +181,8 @@ typedef enum {
   U_OPT_STATUS                        = 29, ///< HTTP response status code (200, 404, 500, etc), expected option value type: long
   U_OPT_AUTH_REALM                    = 30, ///< realm to send to the client response on authenticationb failed, expected option value type: const char *
   U_OPT_SHARED_DATA                   = 31, ///< any data shared between callback functions, must be allocated and freed by the callback functions, expected option value type: void *
-  U_OPT_HTTP_URL_APPEND               = 32  ///< append char * value to the current url, expected option value type: const char *
+  U_OPT_HTTP_URL_APPEND               = 32, ///< append char * value to the current url, expected option value type: const char *
+  U_OPT_BODY_TRUNCATED                = 33  ///< set or reset the body_truncated flag on a request, expected option value type: int
 } u_option;
 
 /**
@@ -256,6 +257,7 @@ struct _u_request {
   unsigned char *      binary_body; /* !< raw body */
   size_t               binary_body_length; /* !< length of raw body */
   unsigned int         callback_position; /* !< position of the current callback function in the callback list, starts at 0 */
+  int                  body_truncated; /* !< set to 1 by the framework if the request body has been truncated due to max_post_body_size, 0 otherwise (read-only for server callbacks) */
 #ifndef U_DISABLE_GNUTLS
   gnutls_x509_crt_t    client_cert; /* !< x509 certificate of the client if the instance uses client certificate authentication and the client is authenticated, available only if GnuTLS support is enabled */
   char *               client_cert_file; /* !< path to client certificate file for sending http requests with certificate authentication, available only if GnuTLS support is enabled */

@@ -5304,6 +5304,26 @@ int callback_function_post_params_not_processed(const struct _u_request * reques
   return U_CALLBACK_CONTINUE;
 }
 
+int callback_function_body_truncated(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(user_data);
+  if (request->body_truncated == 1) {
+    response->status = 200;
+  } else {
+    response->status = 400;
+  }
+  return U_CALLBACK_CONTINUE;
+}
+
+int callback_function_body_not_truncated(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(user_data);
+  if (request->body_truncated == 0) {
+    response->status = 200;
+  } else {
+    response->status = 400;
+  }
+  return U_CALLBACK_CONTINUE;
+}
+
 int callback_send_request_with_limit(const struct _u_request * request, struct _u_response * response, void * user_data) {
   char body[65535] = {0};
   UNUSED(request);
@@ -7104,6 +7124,80 @@ START_TEST(test_ulfius_client_certificate)
 END_TEST
 #endif
 
+START_TEST(test_ulfius_max_post_body_size_truncated)
+{
+  struct _u_instance u_instance;
+  struct _u_request request;
+  struct _u_response response;
+  char large_body[256];
+
+  memset(large_body, 'A', sizeof(large_body));
+
+  /* Test 1: body truncated because it exceeds max_post_body_size */
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  u_instance.max_post_body_size = 64;
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "POST", "/trunc", NULL, 0, &callback_function_body_truncated, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  ulfius_init_request(&request);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_set_request_properties(&request,
+    U_OPT_HTTP_VERB, "POST",
+    U_OPT_HTTP_URL, "http://localhost:8080/trunc",
+    U_OPT_BINARY_BODY, large_body, (size_t)sizeof(large_body),
+    U_OPT_NONE), U_OK);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+
+  /* Test 2: body NOT truncated because it fits within max_post_body_size */
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  u_instance.max_post_body_size = 512;
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "POST", "/trunc", NULL, 0, &callback_function_body_not_truncated, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  ulfius_init_request(&request);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_set_request_properties(&request,
+    U_OPT_HTTP_VERB, "POST",
+    U_OPT_HTTP_URL, "http://localhost:8080/trunc",
+    U_OPT_BINARY_BODY, large_body, (size_t)sizeof(large_body),
+    U_OPT_NONE), U_OK);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+
+  /* Test 3: body NOT truncated when max_post_body_size is 0 (unlimited) */
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  u_instance.max_post_body_size = 0;
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "POST", "/trunc", NULL, 0, &callback_function_body_not_truncated, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  ulfius_init_request(&request);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_set_request_properties(&request,
+    U_OPT_HTTP_VERB, "POST",
+    U_OPT_HTTP_URL, "http://localhost:8080/trunc",
+    U_OPT_BINARY_BODY, large_body, (size_t)sizeof(large_body),
+    U_OPT_NONE), U_OK);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
 static Suite *ulfius_suite(void)
 {
   Suite *s;
@@ -7141,6 +7235,7 @@ static Suite *ulfius_suite(void)
   tcase_add_test(tc_core, test_ulfius_post_processor_flag);
   tcase_add_test(tc_core, test_ulfius_send_http_request);
   tcase_add_test(tc_core, test_ulfius_send_http_request_with_limit);
+  tcase_add_test(tc_core, test_ulfius_max_post_body_size_truncated);
 #ifndef U_DISABLE_GNUTLS
   tcase_add_test(tc_core, test_ulfius_server_ca_trust);
   tcase_add_test(tc_core, test_ulfius_client_certificate);
