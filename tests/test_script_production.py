@@ -317,6 +317,36 @@ class ScriptNamingTest(TestBase):
             datetime.datetime(2012, 7, 25, 15, 8, 5),
         )
 
+    def test_tz_keyerror(self):
+        script = ScriptDirectory(
+            _get_staging_directory(),
+            timezone="bad_tz",
+        )
+        with patch(
+            "alembic.script.base.ZoneInfo",
+            side_effect=KeyError("bad_tz"),
+        ):
+            with expect_raises_message(
+                CommandError,
+                "Can't locate timezone: bad_tz",
+            ):
+                script._generate_create_date()
+
+    def test_tz_valueerror(self):
+        script = ScriptDirectory(
+            _get_staging_directory(),
+            timezone="invalid!tz",
+        )
+        with patch(
+            "alembic.script.base.ZoneInfo",
+            side_effect=ValueError("invalid"),
+        ):
+            with expect_raises_message(
+                CommandError,
+                "Can't locate timezone: invalid!tz",
+            ):
+                script._generate_create_date()
+
     def test_no_zoneinfo_module(self):
         with patch("alembic.script.base.ZoneInfo", new=None):
             with expect_raises_message(

@@ -39,7 +39,6 @@ if TYPE_CHECKING:
 
 try:
     from zoneinfo import ZoneInfo
-    from zoneinfo import ZoneInfoNotFoundError
 except ImportError:
     ZoneInfo = None  # type: ignore[assignment, misc]
 
@@ -602,12 +601,12 @@ class ScriptDirectory:
             # First, assume correct capitalization
             try:
                 tzinfo = ZoneInfo(self.timezone)
-            except ZoneInfoNotFoundError:
+            except (KeyError, ValueError):
                 tzinfo = None
             if tzinfo is None:
                 try:
                     tzinfo = ZoneInfo(self.timezone.upper())
-                except ZoneInfoNotFoundError:
+                except (KeyError, ValueError):
                     raise util.CommandError(
                         "Can't locate timezone: %s" % self.timezone
                     ) from None
