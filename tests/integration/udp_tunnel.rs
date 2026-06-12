@@ -132,3 +132,166 @@ async fn two_udp_tunnels_get_distinct_ports() {
 
     assert_ne!(port1, port2, "each UDP tunnel must get a unique port");
 }
+
+/// Verify that a UDP session created by an inbound datagram is eventually
+/// reclaimed after the proxy task exits (stream timeout) and the reaper
+/// sweeps the stale entry.
+///
+/// Without the reaper fix (checking `last_activity` in addition to
+/// `tx.is_closed()`), sessions where the proxy task is alive but idle
+/// would linger indefinitely.
+#[tokio::test]
+async fn udp_session_idle_cleanup() {
+    init_tracing();
+
+    // Use short timeouts so the test finishes in ~10 s instead of 60 s.
+    let stream_timeout = std::time::Duration::from_secs(2);
+    let idle_timeout = std::time::Duration::from_secs(2);
+    let reaper_interval = std::time::Duration::from_secs(1);
+
+    let server =
+        TestServer::start_with_short_udp_timeouts(stream_timeout, idle_timeout, reaper_interval)
+            .await;
+
+    let mut client = TestClient::connect(&server).await.expect("auth");
+    let (_tunnel_id, assigned_port) = client.register_udp_tunnel().await.expect("register");
+
+    // Wait for the dynamic per-port UDP listener to bind by polling.
+    let tunnel_addr: SocketAddr = format!("127.0.0.1:{assigned_port}").parse().unwrap();
+    let probe = UdpSocket::bind("127.0.0.1:0").await.expect("bind probe");
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        // send_to succeeds even if no listener; recv_from with a short
+        // timeout lets us detect whether the port is alive (no ICMP
+        // port-unreachable) — but the simplest reliable signal is that
+        // the route is in the core *and* enough time has passed for the
+        // spawned listener task to bind.
+        if server.core.udp_routes.contains_key(&assigned_port) {
+            // Give the spawned listener task one extra tick to bind.
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "UDP route never registered"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    // Send a datagram to create a session.
+    probe
+        .send_to(b"hello", tunnel_addr)
+        .await
+        .expect("send datagram");
+
+    // Expect NewConnection from the control plane.
+    let conn_id = client
+        .wait_new_connection()
+        .await
+        .expect("NewConnection for session 1");
+    assert!(!conn_id.is_nil());
+
+    // Wait long enough for:
+    //   1. The proxy task's stream timeout (2 s) to expire → proxy exits.
+    //   2. The reaper to sweep the stale session (≤ 1 s).
+    //   3. A generous margin for scheduling jitter.
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+
+    // Now send another datagram from the SAME source address.
+    // If the old session was properly cleaned up, a new session is created
+    // and a second NewConnection arrives.  If the session lingered, the
+    // datagram would be forwarded to the stale session (no NewConnection).
+    probe
+        .send_to(b"hello-again", tunnel_addr)
+        .await
+        .expect("send second datagram");
+
+    let conn_id_2 = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        client.wait_new_connection(),
+    )
+    .await
+    .expect("timed out waiting for second NewConnection — session was NOT cleaned up")
+    .expect("second NewConnection");
+
+    assert!(
+        !conn_id_2.is_nil(),
+        "second session should produce a valid conn_id"
+    );
+    assert_ne!(
+        conn_id, conn_id_2,
+        "new session should have a different conn_id"
+    );
+}
+
+/// Verify that an active session (one that receives traffic regularly)
+/// is NOT reaped by the idle cleanup.  This is the complementary test
+/// to `udp_session_idle_cleanup` — together they confirm the reaper
+/// discriminates between idle and active sessions.
+#[tokio::test]
+async fn udp_active_session_not_reaped() {
+    init_tracing();
+
+    // Short idle timeout so the test is fast.
+    let stream_timeout = std::time::Duration::from_secs(2);
+    let idle_timeout = std::time::Duration::from_secs(3);
+    let reaper_interval = std::time::Duration::from_secs(1);
+
+    let server =
+        TestServer::start_with_short_udp_timeouts(stream_timeout, idle_timeout, reaper_interval)
+            .await;
+
+    let mut client = TestClient::connect(&server).await.expect("auth");
+    let (_tunnel_id, assigned_port) = client.register_udp_tunnel().await.expect("register");
+
+    let tunnel_addr: SocketAddr = format!("127.0.0.1:{assigned_port}").parse().unwrap();
+    let probe = UdpSocket::bind("127.0.0.1:0").await.expect("bind probe");
+
+    // Wait for listener.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if server.core.udp_routes.contains_key(&assigned_port) {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "UDP route never registered"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    // Create the session.
+    probe
+        .send_to(b"ping-1", tunnel_addr)
+        .await
+        .expect("send datagram");
+    let _conn_id = client
+        .wait_new_connection()
+        .await
+        .expect("NewConnection for session");
+
+    // Send traffic more frequently than the idle timeout to keep the
+    // session alive.  We send 4 datagrams at 1-second intervals
+    // (total 3 s), which is within the 3 s idle timeout.
+    for i in 2..=4 {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        probe
+            .send_to(format!("ping-{i}").as_bytes(), tunnel_addr)
+            .await
+            .expect("send keepalive");
+    }
+
+    // If the session had been incorrectly reaped, a new NewConnection
+    // would appear.  Verify that no new NewConnection was emitted.
+    let unexpected = tokio::time::timeout(
+        std::time::Duration::from_millis(200),
+        client.wait_new_connection(),
+    )
+    .await;
+
+    assert!(
+        unexpected.is_err(),
+        "active session should NOT have been reaped — got unexpected NewConnection"
+    );
+}

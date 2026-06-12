@@ -35,12 +35,6 @@ use crate::core::{ControlMessage, TunnelCore, UdpTunnelEvent};
 
 // ── constants ────────────────────────────────────────────────────────────────
 
-/// Maximum time to wait for the remote client to open the yamux data stream.
-const STREAM_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// UDP session idle timeout — sessions with no traffic are cleaned up.
-const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
-
 /// Maximum number of datagrams buffered while waiting for the client
 /// to open the yamux stream for a new session.
 const MAX_BUFFERED_PACKETS: usize = 64;
@@ -48,8 +42,11 @@ const MAX_BUFFERED_PACKETS: usize = 64;
 /// Maximum UDP datagram size we accept.
 const MAX_DATAGRAM_SIZE: usize = 65535;
 
-/// How often the session reaper runs.
-const REAPER_INTERVAL: Duration = Duration::from_secs(10);
+// Production defaults for the timing knobs (now configurable via TunnelCore).
+// Kept as comments for documentation:
+//   stream_timeout:      30 s  — max wait for yamux data stream
+//   session_idle_timeout: 60 s  — no-traffic reclamation threshold
+//   reaper_interval:     10 s  — how often the reaper sweeps stale sessions
 
 // ── per-session state ────────────────────────────────────────────────────────
 
@@ -136,18 +133,42 @@ async fn port_listener(port: u16, core: Arc<TunnelCore>) -> crate::error::Result
     );
     info!(port, %addr, "UDP port listener bound");
 
+    // Read configurable timeouts from core (production defaults or test overrides).
+    let reaper_interval = core.udp_reaper_interval;
+    let idle_timeout = core.udp_session_idle_timeout;
+    let stream_timeout = core.udp_stream_timeout;
+
     // Active sessions keyed by remote address.
     let sessions: Arc<DashMap<SocketAddr, UdpSession>> = Arc::new(DashMap::new());
 
     // Spawn a background reaper for idle sessions.
     let sessions_reaper = sessions.clone();
     let _reaper = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(REAPER_INTERVAL);
+        let mut interval = tokio::time::interval(reaper_interval);
         loop {
             interval.tick().await;
-            sessions_reaper.retain(|_addr, session| {
-                // Check if the sender is closed (proxy task exited).
-                !session.tx.is_closed()
+            let now = Instant::now().elapsed().as_secs();
+            let idle_secs = idle_timeout.as_secs();
+            sessions_reaper.retain(|addr, session| {
+                // Remove if the proxy task has exited (sender closed).
+                if session.tx.is_closed() {
+                    debug!(%addr, "reaper: proxy task exited — removing session");
+                    return false;
+                }
+                // Remove if the session has been idle longer than the timeout.
+                let last = session.last_activity.load(Ordering::Relaxed);
+                if now.saturating_sub(last) > idle_secs {
+                    debug!(%addr, idle_secs = now.saturating_sub(last),
+                           "reaper: idle timeout — removing session");
+                    // Swap out the sender and drop the original so the
+                    // proxy task's `datagram_rx.recv()` returns None and
+                    // it exits promptly — even if it was stuck in a
+                    // pending write.
+                    let (dummy_tx, _dummy_rx) = mpsc::channel::<Bytes>(1);
+                    drop(std::mem::replace(&mut session.tx, dummy_tx));
+                    return false;
+                }
+                true
             });
         }
     });
@@ -206,7 +227,11 @@ async fn port_listener(port: u16, core: Arc<TunnelCore>) -> crate::error::Result
         // Create a channel for forwarding datagrams to the proxy task.
         let (tx, rx) = mpsc::channel::<Bytes>(MAX_BUFFERED_PACKETS);
 
-        let last_activity = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        // Initialize last_activity to the current monotonic time so the
+        // reaper doesn't treat a brand-new session as infinitely old.
+        let last_activity = Arc::new(std::sync::atomic::AtomicU64::new(
+            Instant::now().elapsed().as_secs(),
+        ));
         let session = UdpSession {
             tx: tx.clone(),
             last_activity: last_activity.clone(),
@@ -231,6 +256,8 @@ async fn port_listener(port: u16, core: Arc<TunnelCore>) -> crate::error::Result
                 tunnel_info,
                 control_tx,
                 core_clone,
+                stream_timeout,
+                idle_timeout,
             )
             .await;
             // Clean up session entry.
@@ -252,6 +279,8 @@ async fn proxy_udp_session(
     tunnel_info: crate::core::TunnelInfo,
     control_tx: mpsc::Sender<ControlMessage>,
     core: Arc<TunnelCore>,
+    stream_timeout: Duration,
+    idle_timeout: Duration,
 ) {
     // Register pending stream & notify client.
     let stream_rx = core.register_pending_conn(conn_id);
@@ -270,7 +299,7 @@ async fn proxy_udp_session(
     }
 
     // Wait for the client to open the yamux stream.
-    let yamux_stream = match timeout(STREAM_TIMEOUT, stream_rx).await {
+    let yamux_stream = match timeout(stream_timeout, stream_rx).await {
         Ok(Ok(s)) => s,
         Ok(Err(_)) => {
             warn!(%conn_id, port, "pending-conn sender dropped for UDP");
@@ -324,7 +353,7 @@ async fn proxy_udp_session(
             }
 
             // Session idle timeout.
-            _ = tokio::time::sleep(SESSION_IDLE_TIMEOUT) => {
+            _ = tokio::time::sleep(idle_timeout) => {
                 debug!(%conn_id, %peer, "UDP session idle timeout");
                 break;
             }

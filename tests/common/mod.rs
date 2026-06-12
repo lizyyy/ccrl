@@ -178,6 +178,11 @@ pub struct TestServerOpts {
     /// the client's version-gate falls through to solo registration
     /// without spamming `decode_frame` warnings.
     pub server_version_override: Option<String>,
+    /// Override UDP edge timing knobs for fast tests. When `None`,
+    /// production defaults are used (30 s stream / 60 s idle / 10 s reaper).
+    pub udp_stream_timeout: Option<Duration>,
+    pub udp_session_idle_timeout: Option<Duration>,
+    pub udp_reaper_interval: Option<Duration>,
 }
 
 /// A running server instance with all components live on random ports.
@@ -252,6 +257,40 @@ impl TestServer {
         .await
     }
 
+    /// Start a server with short UDP timeouts for testing idle-session
+    /// reclamation without waiting the production defaults (30 s / 60 s).
+    pub async fn start_with_short_udp_timeouts(
+        stream_timeout: Duration,
+        session_idle_timeout: Duration,
+        reaper_interval: Duration,
+    ) -> Self {
+        let control_port = free_port();
+        let http_port = free_port();
+        let https_port = free_port();
+        let dashboard_port = free_port();
+        let tcp_low = alloc_tcp_port_range(10);
+        let tcp_high = tcp_low + 9;
+        let udp_low = alloc_tcp_port_range(10);
+        let udp_high = udp_low + 9;
+        Self::start_with_opts(TestServerOpts {
+            control_port,
+            http_port,
+            https_port,
+            dashboard_port,
+            tcp_port_range: [tcp_low, tcp_high],
+            udp_port_range: [udp_low, udp_high],
+            require_auth: true,
+            admin_token: "integration-test-token".to_string(),
+            load_balancing_enabled: false,
+            alert_webhook_url: None,
+            server_version_override: None,
+            udp_stream_timeout: Some(stream_timeout),
+            udp_session_idle_timeout: Some(session_idle_timeout),
+            udp_reaper_interval: Some(reaper_interval),
+        })
+        .await
+    }
+
     /// Start a server on specific pre-allocated ports.
     /// Used by reconnect tests to restart on the same port set.
     #[allow(clippy::too_many_arguments)]
@@ -307,6 +346,9 @@ impl TestServer {
             load_balancing_enabled,
             alert_webhook_url: None,
             server_version_override: None,
+            udp_stream_timeout: None,
+            udp_session_idle_timeout: None,
+            udp_reaper_interval: None,
         })
         .await
     }
@@ -327,6 +369,9 @@ impl TestServer {
             load_balancing_enabled,
             alert_webhook_url,
             server_version_override,
+            udp_stream_timeout,
+            udp_session_idle_timeout,
+            udp_reaper_interval,
         } = opts;
         let admin_token = admin_token.as_str();
         let [tcp_low, tcp_high] = tcp_port_range;
@@ -409,13 +454,25 @@ impl TestServer {
         let tls_snapshot = tls_handle.load_full();
 
         // Shared tunnel core.
-        let core = Arc::new(TunnelCore::new(
+        let mut core_inner = TunnelCore::new(
             config.limits.tcp_port_range,
             config.limits.udp_port_range,
             config.limits.max_tunnels_per_session,
             config.limits.max_connections_per_tunnel,
             config.limits.ip_rate_limit_rps,
-        ));
+        );
+        // Apply UDP timing overrides if provided.
+        if udp_stream_timeout.is_some()
+            || udp_session_idle_timeout.is_some()
+            || udp_reaper_interval.is_some()
+        {
+            core_inner.set_udp_timeouts(
+                udp_stream_timeout.unwrap_or(core_inner.udp_stream_timeout),
+                udp_session_idle_timeout.unwrap_or(core_inner.udp_session_idle_timeout),
+                udp_reaper_interval.unwrap_or(core_inner.udp_reaper_interval),
+            );
+        }
+        let core = Arc::new(core_inner);
 
         let (capture_tx, capture_rx) = mpsc::channel(256);
         let mut task_handles = Vec::new();
@@ -471,6 +528,15 @@ impl TestServer {
             let core = Arc::clone(&core);
             async move {
                 rustunnel_server::edge::run_tcp_edge(core).await;
+            }
+        });
+        task_handles.push(h.abort_handle());
+
+        // c2) UDP edge — spawns per-port listeners on demand.
+        let h = tokio::spawn({
+            let core = Arc::clone(&core);
+            async move {
+                rustunnel_server::edge::run_udp_edge(core).await;
             }
         });
         task_handles.push(h.abort_handle());

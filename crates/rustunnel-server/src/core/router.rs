@@ -91,6 +91,15 @@ pub struct TunnelCore {
     /// Capacity 256 keeps memory bounded under flapping while still
     /// absorbing reasonable bursts.
     group_events: broadcast::Sender<crate::core::tunnel::GroupEvent>,
+    // ── UDP edge timing knobs (defaults match production constants) ──
+    /// How long a UDP proxy task tolerates waiting for the client to open
+    /// the yamux data stream before giving up.
+    pub udp_stream_timeout: std::time::Duration,
+    /// How long a UDP session may sit with no traffic before the proxy
+    /// task and the reaper consider it idle.
+    pub udp_session_idle_timeout: std::time::Duration,
+    /// How often the UDP session reaper sweeps stale entries.
+    pub udp_reaper_interval: std::time::Duration,
 }
 
 /// A registered P2P publisher — subscribers connect to this by name.
@@ -170,7 +179,25 @@ impl TunnelCore {
             rate_limiter: Arc::new(RateLimiter::new()),
             ip_limiter: Arc::new(IpRateLimiter::new(ip_rate_limit_rps)),
             group_events,
+            // UDP edge timing — production defaults; tests can override
+            // via the public fields or `set_udp_timeouts()`.
+            udp_stream_timeout: std::time::Duration::from_secs(30),
+            udp_session_idle_timeout: std::time::Duration::from_secs(60),
+            udp_reaper_interval: std::time::Duration::from_secs(10),
         }
+    }
+
+    /// Override the UDP edge timing knobs. Intended for tests that need
+    /// shorter timeouts to keep wall-clock time reasonable.
+    pub fn set_udp_timeouts(
+        &mut self,
+        stream_timeout: std::time::Duration,
+        session_idle_timeout: std::time::Duration,
+        reaper_interval: std::time::Duration,
+    ) {
+        self.udp_stream_timeout = stream_timeout;
+        self.udp_session_idle_timeout = session_idle_timeout;
+        self.udp_reaper_interval = reaper_interval;
     }
 
     /// Subscribe to the live load-balancing group event stream.

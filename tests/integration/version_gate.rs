@@ -46,6 +46,9 @@ async fn start_with_pretend_version(pretend_version: &str) -> TestServer {
         load_balancing_enabled: true,
         alert_webhook_url: None,
         server_version_override: Some(pretend_version.to_string()),
+        udp_stream_timeout: None,
+        udp_session_idle_timeout: None,
+        udp_reaper_interval: None,
     })
     .await
 }
