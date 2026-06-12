@@ -3,6 +3,7 @@
  */
 
 //System Includes
+#include <set>
 #include <regex>
 #include <format>
 #include <utility>
@@ -61,6 +62,56 @@ namespace restbed
 {
     namespace detail
     {
+        // Headers that may legitimately appear multiple times in a response
+        // (RFC 7230 §3.2.2 – a sender MUST NOT generate multiple header fields
+        // with the same name unless the field value is a comma-separated list;
+        // Set-Cookie is the well-known exception, RFC 6265).
+        static const std::set< string > REPEATABLE_HEADERS =
+        {
+            "set-cookie",
+            "set-cookie2"
+        };
+
+        static bool is_repeatable_header( const string& name )
+        {
+            return REPEATABLE_HEADERS.count( String::lowercase( name ) ) > 0;
+        }
+
+        // Merge `source` into `target` with proper override semantics:
+        //   - Single-value headers in source replace any existing entry in target
+        //     with the same name (case-insensitive comparison).
+        //   - Repeatable headers (e.g. Set-Cookie) accumulate.
+        static void merge_headers( multimap< string, string >& target,
+                                   const multimap< string, string >& source )
+        {
+            // Collect the lowercased keys that should override existing entries.
+            std::set< string > keys_to_erase;
+
+            for ( const auto& [ key, value ] : source )
+            {
+                if ( not is_repeatable_header( key ) )
+                {
+                    keys_to_erase.insert( String::lowercase( key ) );
+                }
+            }
+
+            // Remove overridden entries from target in a single pass.
+            for ( auto it = target.begin( ); it not_eq target.end( ); )
+            {
+                if ( keys_to_erase.count( String::lowercase( it->first ) ) )
+                {
+                    it = target.erase( it );
+                }
+                else
+                {
+                    ++it;
+                }
+            }
+
+            // Insert all source entries (repeatable headers accumulate naturally).
+            target.insert( source.begin( ), source.end( ) );
+        }
+
         SessionImpl::SessionImpl( void ) : m_id( "" ),
             m_request( nullptr ),
             m_resource( nullptr ),
@@ -152,17 +203,17 @@ namespace restbed
         void SessionImpl::transmit( const Response& response, const function< void ( const error_code&, size_t ) >& callback ) const
         {
             auto hdrs = m_settings->get_default_headers( );
-            
+
             if ( m_resource not_eq nullptr )
             {
                 const auto m_resource_headers = m_resource->m_pimpl->m_default_headers;
-                hdrs.insert( m_resource_headers.begin( ), m_resource_headers.end( ) );
+                merge_headers( hdrs, m_resource_headers );
             }
-            
-            hdrs.insert( m_headers.begin( ), m_headers.end( ) );
-            
+
+            merge_headers( hdrs, m_headers );
+
             auto response_headers = response.get_headers( );
-            hdrs.insert( response_headers.begin( ), response_headers.end( ) );
+            merge_headers( hdrs, response_headers );
             
             auto payload = make_shared< Response >( );
             payload->set_headers( hdrs );
