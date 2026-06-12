@@ -80,7 +80,7 @@ namespace restbed
             }
             else if ( length == 127 )
             {
-                length = 4;
+                length = 8;
             }
             else
             {
