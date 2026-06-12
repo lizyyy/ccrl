@@ -559,6 +559,7 @@ START_TEST(test_ulfius_set_request_properties)
                                                  U_OPT_CHECK_PROXY_CERTIFICATE, 0,
                                                  U_OPT_CHECK_PROXY_CERTIFICATE_FLAG, U_SSL_VERIFY_HOSTNAME,
                                                  U_OPT_FOLLOW_REDIRECT, 1,
+                                                 U_OPT_MAX_REDIRECT, 5,
                                                  U_OPT_CA_PATH, CA_PATH,
                                                  U_OPT_TIMEOUT, TIMEOUT,
                                                  U_OPT_AUTH_BASIC_USER, AUTH_BASIC_USER,
@@ -586,6 +587,7 @@ START_TEST(test_ulfius_set_request_properties)
   ck_assert_int_eq(req.check_proxy_certificate, 0);
   ck_assert_int_eq(req.check_proxy_certificate_flag, U_SSL_VERIFY_HOSTNAME);
   ck_assert_int_eq(req.follow_redirect, 1);
+  ck_assert_int_eq(req.max_redirect, 5);
   ck_assert_str_eq(req.ca_path, CA_PATH);
   ck_assert_int_eq(req.timeout, TIMEOUT);
   ck_assert_str_eq(req.auth_basic_user, AUTH_BASIC_USER);
@@ -641,6 +643,7 @@ START_TEST(test_ulfius_set_request_properties)
                                                  U_OPT_CHECK_PROXY_CERTIFICATE, 0,
                                                  U_OPT_CHECK_PROXY_CERTIFICATE_FLAG, U_SSL_VERIFY_HOSTNAME,
                                                  U_OPT_FOLLOW_REDIRECT, 1,
+                                                 U_OPT_MAX_REDIRECT, 5,
                                                  U_OPT_CA_PATH, CA_PATH,
                                                  U_OPT_TIMEOUT, TIMEOUT,
                                                  U_OPT_AUTH_BASIC_USER, AUTH_BASIC_USER,
@@ -668,6 +671,7 @@ START_TEST(test_ulfius_set_request_properties)
   ck_assert_int_eq(req.check_proxy_certificate, 0);
   ck_assert_int_eq(req.check_proxy_certificate_flag, U_SSL_VERIFY_HOSTNAME);
   ck_assert_int_eq(req.follow_redirect, 1);
+  ck_assert_int_eq(req.max_redirect, 5);
   ck_assert_str_eq(req.ca_path, CA_PATH);
   ck_assert_int_eq(req.timeout, TIMEOUT);
   ck_assert_str_eq(req.auth_basic_user, AUTH_BASIC_USER);
