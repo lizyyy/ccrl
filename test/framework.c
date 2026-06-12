@@ -6679,6 +6679,152 @@ START_TEST(test_ulfius_large_posts_check_utf8_yes)
 }
 END_TEST
 
+int callback_function_multipart_file_metadata(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(response);
+  UNUSED(user_data);
+
+  // Single file field: data, filename and content-type are all exposed in map_post_body
+  ck_assert_int_eq(u_map_has_key(request->map_post_body, "single_file"), 1);
+  ck_assert_str_eq(u_map_get(request->map_post_body, "single_file"), "file content one");
+  ck_assert_str_eq(u_map_get(request->map_post_body, "single_file_filename"), "test.txt");
+  ck_assert_str_eq(u_map_get(request->map_post_body, "single_file_content_type"), "text/plain");
+
+  // Duplicate file field: data is comma-concatenated while metadata keeps the first occurrence
+  ck_assert_int_eq(u_map_get_length(request->map_post_body, "dup_file"), 17);
+  ck_assert_int_eq(0, memcmp(u_map_get(request->map_post_body, "dup_file"), "DATA_ONE,DATA_TWO", 17));
+  ck_assert_str_eq(u_map_get(request->map_post_body, "dup_file_filename"), "first.bin");
+  ck_assert_str_eq(u_map_get(request->map_post_body, "dup_file_content_type"), "application/octet-stream");
+
+  // Non-file field: value present but no metadata keys generated
+  ck_assert_str_eq(u_map_get(request->map_post_body, "plain_field"), "justavalue");
+  ck_assert_int_eq(u_map_has_key(request->map_post_body, "plain_field_filename"), 0);
+  ck_assert_int_eq(u_map_has_key(request->map_post_body, "plain_field_content_type"), 0);
+
+  return U_CALLBACK_CONTINUE;
+}
+
+int callback_function_multipart_file_metadata_utf8(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(response);
+  UNUSED(user_data);
+
+  // Valid UTF-8 metadata (including non-ASCII characters) is accepted and exposed
+  ck_assert_int_eq(u_map_has_key(request->map_post_body, "good_file"), 1);
+  ck_assert_str_eq(u_map_get(request->map_post_body, "good_file"), "hello");
+  ck_assert_str_eq(u_map_get(request->map_post_body, "good_file_filename"), "fichier_éà.txt");
+  ck_assert_str_eq(u_map_get(request->map_post_body, "good_file_content_type"), "text/plain");
+
+  // Invalid UTF-8 in the content-type makes the whole file part be skipped when check_utf8 is enabled
+  ck_assert_int_eq(u_map_has_key(request->map_post_body, "bad_ct_file"), 0);
+  ck_assert_int_eq(u_map_has_key(request->map_post_body, "bad_ct_file_filename"), 0);
+  ck_assert_int_eq(u_map_has_key(request->map_post_body, "bad_ct_file_content_type"), 0);
+
+  return U_CALLBACK_CONTINUE;
+}
+
+START_TEST(test_ulfius_multipart_file_metadata)
+{
+  struct _u_instance u_instance;
+  CURL *curl;
+  curl_mime *form = NULL;
+  curl_mimepart *field = NULL;
+  struct curl_slist *headerlist = NULL;
+  static const char buf[] = "Expect:";
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "POST", "/multipart_meta", NULL, 0, &callback_function_multipart_file_metadata, NULL), U_OK);
+  // Disable utf8 check so this test focuses on metadata exposure for arbitrary file fields
+  u_instance.check_utf8 = 0;
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  curl = curl_easy_init();
+  if (curl) {
+    form = curl_mime_init(curl);
+
+    field = curl_mime_addpart(form);
+    curl_mime_name(field, "single_file");
+    curl_mime_filename(field, "test.txt");
+    curl_mime_type(field, "text/plain");
+    curl_mime_data(field, "file content one", CURL_ZERO_TERMINATED);
+
+    // Two parts sharing the same field name to cover duplicate file fields
+    field = curl_mime_addpart(form);
+    curl_mime_name(field, "dup_file");
+    curl_mime_filename(field, "first.bin");
+    curl_mime_type(field, "application/octet-stream");
+    curl_mime_data(field, "DATA_ONE", CURL_ZERO_TERMINATED);
+
+    field = curl_mime_addpart(form);
+    curl_mime_name(field, "dup_file");
+    curl_mime_filename(field, "second.bin");
+    curl_mime_type(field, "image/png");
+    curl_mime_data(field, "DATA_TWO", CURL_ZERO_TERMINATED);
+
+    field = curl_mime_addpart(form);
+    curl_mime_name(field, "plain_field");
+    curl_mime_data(field, "justavalue", CURL_ZERO_TERMINATED);
+
+    headerlist = curl_slist_append(headerlist, buf);
+    curl_easy_setopt(curl, CURLOPT_URL, "http://localhost:8080/multipart_meta");
+    curl_easy_setopt(curl, CURLOPT_MIMEPOST, form);
+    ck_assert_int_eq(curl_easy_perform(curl), CURLE_OK);
+
+    curl_easy_cleanup(curl);
+    curl_mime_free(form);
+    curl_slist_free_all(headerlist);
+  }
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
+START_TEST(test_ulfius_multipart_file_metadata_check_utf8)
+{
+  struct _u_instance u_instance;
+  CURL *curl;
+  curl_mime *form = NULL;
+  curl_mimepart *field = NULL;
+  struct curl_slist *headerlist = NULL;
+  static const char buf[] = "Expect:";
+  // "txt" followed by an invalid UTF-8 sequence (0xC3 not followed by a continuation byte)
+  const char invalid_content_type[] = {0x74, 0x78, 0x74, (char)0xC3, 0x28, 0x00};
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "POST", "/multipart_meta_utf8", NULL, 0, &callback_function_multipart_file_metadata_utf8, NULL), U_OK);
+  // check_utf8 is enabled by default
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  curl = curl_easy_init();
+  if (curl) {
+    form = curl_mime_init(curl);
+
+    field = curl_mime_addpart(form);
+    curl_mime_name(field, "good_file");
+    curl_mime_filename(field, "fichier_éà.txt");
+    curl_mime_type(field, "text/plain");
+    curl_mime_data(field, "hello", CURL_ZERO_TERMINATED);
+
+    field = curl_mime_addpart(form);
+    curl_mime_name(field, "bad_ct_file");
+    curl_mime_filename(field, "valid.txt");
+    curl_mime_type(field, invalid_content_type);
+    curl_mime_data(field, "validdata", CURL_ZERO_TERMINATED);
+
+    headerlist = curl_slist_append(headerlist, buf);
+    curl_easy_setopt(curl, CURLOPT_URL, "http://localhost:8080/multipart_meta_utf8");
+    curl_easy_setopt(curl, CURLOPT_MIMEPOST, form);
+    ck_assert_int_eq(curl_easy_perform(curl), CURLE_OK);
+
+    curl_easy_cleanup(curl);
+    curl_mime_free(form);
+    curl_slist_free_all(headerlist);
+  }
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
 START_TEST(test_ulfius_post_processor_flag)
 {
   struct _u_instance u_instance;
@@ -7138,6 +7284,8 @@ static Suite *ulfius_suite(void)
 #endif
   tcase_add_test(tc_core, test_ulfius_large_posts_check_utf8_no);
   tcase_add_test(tc_core, test_ulfius_large_posts_check_utf8_yes);
+  tcase_add_test(tc_core, test_ulfius_multipart_file_metadata);
+  tcase_add_test(tc_core, test_ulfius_multipart_file_metadata_check_utf8);
   tcase_add_test(tc_core, test_ulfius_post_processor_flag);
   tcase_add_test(tc_core, test_ulfius_send_http_request);
   tcase_add_test(tc_core, test_ulfius_send_http_request_with_limit);

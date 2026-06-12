@@ -347,7 +347,7 @@ static int mhd_iterate_post_data (void * coninfo_cls, enum MHD_ValueKind kind, c
   struct connection_info_struct * con_info = coninfo_cls;
   size_t data_size = size;
   ssize_t cur_size;
-  char * filename_param = NULL, * data_concat = NULL;
+  char * filename_param = NULL, * content_type_param = NULL, * transfer_encoding_param = NULL, * data_concat = NULL;
   const char * cur_data;
 #if MHD_VERSION >= 0x00097002
   enum MHD_Result ret = MHD_YES;
@@ -366,7 +366,10 @@ static int mhd_iterate_post_data (void * coninfo_cls, enum MHD_ValueKind kind, c
 
     do {
       if (con_info->u_instance->check_utf8) {
-        if (utf8_check(key, o_strlen(key)) != NULL || data == NULL || utf8_check(data, size) != NULL || (filename != NULL && utf8_check(filename, o_strlen(filename)) != NULL)) {
+        if (utf8_check(key, o_strlen(key)) != NULL || data == NULL || utf8_check(data, size) != NULL ||
+            (filename != NULL && utf8_check(filename, o_strlen(filename)) != NULL) ||
+            (content_type != NULL && utf8_check(content_type, o_strlen(content_type)) != NULL) ||
+            (transfer_encoding != NULL && utf8_check(transfer_encoding, o_strlen(transfer_encoding)) != NULL)) {
           break;
         }
       }
@@ -388,6 +391,20 @@ static int mhd_iterate_post_data (void * coninfo_cls, enum MHD_ValueKind kind, c
         filename_param = msprintf("%s_filename", key);
         if (!u_map_has_key((struct _u_map *)con_info->request->map_post_body, filename_param) && u_map_put((struct _u_map *)con_info->request->map_post_body, filename_param, filename) != U_OK) {
           y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error u_map_put filename value");
+        }
+        // Expose the file field content-type to the callback in a backward-compatible way, alongside <key>_filename
+        if (content_type != NULL) {
+          content_type_param = msprintf("%s_content_type", key);
+          if (!u_map_has_key((struct _u_map *)con_info->request->map_post_body, content_type_param) && u_map_put((struct _u_map *)con_info->request->map_post_body, content_type_param, content_type) != U_OK) {
+            y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error u_map_put content-type value");
+          }
+        }
+        // Expose the file field transfer-encoding to the callback in a backward-compatible way, alongside <key>_filename
+        if (transfer_encoding != NULL) {
+          transfer_encoding_param = msprintf("%s_transfer_encoding", key);
+          if (!u_map_has_key((struct _u_map *)con_info->request->map_post_body, transfer_encoding_param) && u_map_put((struct _u_map *)con_info->request->map_post_body, transfer_encoding_param, transfer_encoding) != U_OK) {
+            y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error u_map_put transfer-encoding value");
+          }
         }
       }
       cur_data = u_map_get((struct _u_map *)con_info->request->map_post_body, key);
@@ -419,6 +436,8 @@ static int mhd_iterate_post_data (void * coninfo_cls, enum MHD_ValueKind kind, c
     } while (0);
     o_free(data_concat);
     o_free(filename_param);
+    o_free(content_type_param);
+    o_free(transfer_encoding_param);
   }
   return ret;
 }

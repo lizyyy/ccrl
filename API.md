@@ -1257,6 +1257,17 @@ int main() {
 }
 ```
 
+When you don't use `ulfius_set_upload_file_callback_function`, every uploaded file is stored in `request->map_post_body` under its field name, and the file metadata is exposed in a backward-compatible way through additional entries built from the field name:
+
+| `map_post_body` key | content |
+|----------------------------|---------------------------------------------------------------|
+| `<field>`                  | the raw file content                                          |
+| `<field>_filename`         | the original file name                                        |
+| `<field>_content_type`     | the part `Content-Type`, if sent by the client               |
+| `<field>_transfer_encoding`| the part `Content-Transfer-Encoding`, if sent by the client  |
+
+The `_content_type` and `_transfer_encoding` entries are only present when the client provides the corresponding header. If the same file field name is sent more than once, the file contents are concatenated (comma-separated) while each metadata entry keeps the value of the **first** occurrence. When `check_utf8` is enabled, a file field whose name, content, file name, content-type or transfer-encoding is not valid UTF-8 is skipped.
+
 ## Streaming data <a name="streaming-data"></a>
 
 If you need to stream data, i.e. send a variable and potentially large amount of data, or if you need to send a chunked response, you can define and use `stream_callback_function` in the `struct _u_response`.

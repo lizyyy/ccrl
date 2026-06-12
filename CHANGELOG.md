@@ -2,6 +2,7 @@
 
 ## 2.7.16
 
+- Expose multipart file field `Content-Type` and `Content-Transfer-Encoding` in `request->map_post_body` (as `<field>_content_type` and `<field>_transfer_encoding`) when no file upload callback is set
 - Add function `u_map_count_keys_case`
 - Breaking: Change `binary_body` type to `uchar *` in `struct _u_request` and `struct _u_response`
 - Minor bugfixes
