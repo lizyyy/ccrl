@@ -386,6 +386,34 @@ with space and all time based elemnts are in local time zone.
  logformat "-\'+_Linsert into log (l_date, l_user, l_service, l_in, l_out, l_descr) values (\'%d-%m-%Y %H:%M:%S\', \'%U\', \'%N\', %I, %O, \'%T\')"
 
 .br
+.BR logsanitize
+\fI<options>\fR
+.br
+ Controls which sensitive fields are redacted in access logs.
+This applies uniformly to all log targets (file, stdout, syslog).
+Default is \fInone\fR (no sanitization, backward-compatible with older versions).
+.br
+ Options can be specified as keywords or as a bitmask integer:
+.br
+  \fBnone\fR or \fB0\fR - no sanitization (default)
+.br
+  \fBuser\fR (or \fBusername\fR) - replace the username (\fB%U\fR) with "***" in log output
+.br
+  \fBquery\fR (or \fBurl\fR) - strip URL query string (everything after '?') from the request text (\fB%T\fR and \fB%N1-N2T\fR)
+.br
+  \fBall\fR - enable all sanitization (equivalent to "user query", bitmask 3)
+.br
+ Multiple keywords can be combined on one line, e.g.:
+.br
+  logsanitize user query
+.br
+ Example to hide both username and query parameters:
+.br
+  logsanitize all
+.br
+  logformat "G%y%m%d%H%M%S.%. %p %E %U %C:%c %R:%r %O %I %h %T"
+
+.br
 .BR logdump
 \fI<in_traffic_limit>\fR \fI<out_traffic_limit>\fR
 .br

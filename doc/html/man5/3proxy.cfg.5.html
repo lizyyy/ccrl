@@ -355,6 +355,23 @@ l_service, l_in, l_out, l_descr) values (&acute;%d-%m-%Y
 %H:%M:%S&acute;, &acute;%U&acute;, &acute;%N&acute;, %I, %O,
 &acute;%T&acute;)&quot;</p>
 
+<p style="margin-left:6%; margin-top: 1em"><b>logsanitize</b>
+<i>&lt;options&gt;</i> <br>
+Controls which sensitive fields are redacted in access logs.
+This applies uniformly to all log targets (file, stdout, syslog).
+Default is <i>none</i> (no sanitization, backward-compatible).<br>
+Options (keywords or bitmask integer):<br>
+<b>none</b> or <b>0</b> &mdash; no sanitization (default)<br>
+<b>user</b> (or <b>username</b>) &mdash; replace the username (<b>%U</b>) with &quot;***&quot;<br>
+<b>query</b> (or <b>url</b>) &mdash; strip URL query string (after &quot;?&quot;) from request text (<b>%T</b> and <b>%N1-N2T</b>)<br>
+<b>all</b> &mdash; enable all sanitization (equivalent to &quot;user query&quot;, bitmask 3)<br>
+Multiple keywords may be combined: <b>logsanitize user query</b><br>
+Example:</p>
+<pre>
+  logsanitize all
+  logformat "G%y%m%d%H%M%S.%. %p %E %U %C:%c %R:%r %O %I %h %T"
+</pre>
+
 <p style="margin-left:6%; margin-top: 1em"><b>logdump</b>
 <i>&lt;in_traffic_limit&gt; &lt;out_traffic_limit&gt;</i>
 <br>

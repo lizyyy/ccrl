@@ -155,7 +155,16 @@ int dobuf2(struct clientparam * param, unsigned char * buf, const unsigned char 
 				 i+=5;
 				 break;
 				case 'U':
-				 if(param->username && *param->username){
+				 if((param->srv->logsanitize & LOGSANITIZE_USER)){
+					if(param->username && *param->username){
+						memcpy(buf+i, "***", 3);
+						i += 3;
+					}
+					else {
+						buf[i++] = '-';
+					}
+				 }
+				 else if(param->username && *param->username){
 					for(len = 0; i< 4000 && param->username[len]; len++){
 					 buf[i] = param->username[len];
 					 if(param->srv->nonprintable && (buf[i] < 0x20 || strchr((char *)param->srv->nonprintable, buf[i]))) buf[i] = param->srv->replace;
@@ -201,7 +210,12 @@ int dobuf2(struct clientparam * param, unsigned char * buf, const unsigned char 
 				 break;
 				case 'T':
 				 if(s){
+					int sanitize_query = (param->srv->logsanitize & LOGSANITIZE_QUERY);
 					for(len = 0; i<4000 && s[len]; len++){
+					 if(sanitize_query && s[len] == '?'){
+						while(s[len] && s[len] != ' ' && s[len] != '\t') len++;
+						if(!s[len]) break;
+					 }
 					 buf[i] = s[len];
 					 if(param->srv->nonprintable && (buf[i] < 0x20 || strchr((char *)param->srv->nonprintable, buf[i]))) buf[i] = param->srv->replace;
 					 if(doublec && strchr((char *)doublec, buf[i])) {
@@ -279,20 +293,27 @@ int dobuf2(struct clientparam * param, unsigned char * buf, const unsigned char 
 							j = k;
 						}
 						if(!s || format[k]!='T') break;
-						for(k = 0, len = 0; s[len] && i < 4000; len++){
-							if(isspace(s[len])){
-								k++;
-								while(isspace(s[len+1]))len++;
-								if(k == pmin) continue;
-							}
-							if(k>=pmin && k<=pmax) {
-								buf[i] = s[len];
-								if(param->srv->nonprintable && (buf[i] < 0x20 || strchr((char *)param->srv->nonprintable, buf[i]))) buf[i] = param->srv->replace;
-								if(doublec && strchr((char *)doublec, buf[i])) {
-									buf[i+1] = buf[i];
+						{
+							int sanitize_query = (param->srv->logsanitize & LOGSANITIZE_QUERY);
+							for(k = 0, len = 0; s[len] && i < 4000; len++){
+								if(sanitize_query && s[len] == '?'){
+									while(s[len] && s[len] != ' ' && s[len] != '\t') len++;
+									if(!s[len]) break;
+								}
+								if(isspace(s[len])){
+									k++;
+									while(isspace(s[len+1]))len++;
+									if(k == pmin) continue;
+								}
+								if(k>=pmin && k<=pmax) {
+									buf[i] = s[len];
+									if(param->srv->nonprintable && (buf[i] < 0x20 || strchr((char *)param->srv->nonprintable, buf[i]))) buf[i] = param->srv->replace;
+									if(doublec && strchr((char *)doublec, buf[i])) {
+										buf[i+1] = buf[i];
+										i++;
+				 					}
 									i++;
-				 				}
-								i++;
+								}
 							}
 						}
 						break;

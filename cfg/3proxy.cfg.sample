@@ -71,6 +71,11 @@ log c:\3proxy\logs\3proxy.log D
 # in log file we want to have underscores instead of spaces
 logformat "- +_L%t.%.  %N.%p %E %U %C:%c %R:%r %O %I %h %T"
 
+# logsanitize controls which sensitive fields are redacted in access logs.
+# Applies to all log targets (file, stdout, syslog). Default: none (no redaction).
+# Keywords: user (hide %U), query (strip ?... from %T), all (both), none (default)
+# Uncomment the following line for production deployments:
+#logsanitize all
 
 #archiver gz /bin/gzip %F
 #archiver zip zip -m -qq %A %F

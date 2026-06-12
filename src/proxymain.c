@@ -1157,6 +1157,7 @@ void srvinit(struct srvparam * srv, struct clientparam *param){
  srv->logfunc = havelog?conf.logfunc:lognone;
  srv->noforce = conf.noforce;
  srv->logformat = conf.logformat? (unsigned char *)strdup((char *)conf.logformat) : NULL;
+ srv->logsanitize = conf.logsanitize;
  srv->authfunc = conf.authfunc;
  srv->maxchild = conf.maxchild;
  srv->backlog = conf.backlog;

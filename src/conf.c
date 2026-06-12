@@ -459,6 +459,30 @@ static int h_logformat(int argc, unsigned char **argv){
 	return 0;
 }
 
+static int h_logsanitize(int argc, unsigned char **argv){
+	int val = 0;
+	int i;
+	for(i = 1; i < argc; i++){
+		if(!strcmp((char *)argv[i], "user") || !strcmp((char *)argv[i], "username"))
+			val |= LOGSANITIZE_USER;
+		else if(!strcmp((char *)argv[i], "query") || !strcmp((char *)argv[i], "url"))
+			val |= LOGSANITIZE_QUERY;
+		else if(!strcmp((char *)argv[i], "all"))
+			val |= (LOGSANITIZE_USER | LOGSANITIZE_QUERY);
+		else if(!strcmp((char *)argv[i], "none") || !strcmp((char *)argv[i], "0"))
+			val = 0;
+		else {
+			val = atoi((char *)argv[i]);
+			if(val < 0 || val > 3){
+				fprintf(stderr, "Invalid logsanitize value: %s, line %d\n", argv[i], linenum);
+				return 1;
+			}
+		}
+	}
+	conf.logsanitize = val;
+	return 0;
+}
+
 static int h_timeouts(int argc, unsigned char **argv){
 	int j;
 
@@ -1679,6 +1703,7 @@ struct commands commandhandlers[]={
 #ifndef NORADIUS
 	{commandhandlers+68, "radius", h_radius, 3, 0},
 #endif
+	{commandhandlers+69, "logsanitize", h_logsanitize, 2, 3},
 	{specificcommands, 	 "", h_noop, 1, 0}
 };
 
@@ -1894,6 +1919,7 @@ void freeconf(struct extparam *confp){
  confp->logfunc = lognone;
  logformat = confp->logformat;
  confp->logformat = NULL;
+ confp->logsanitize = 0;
  confp->rotate = 0;
  confp->logtype = NONE;
  confp->logtime = confp->time = 0;

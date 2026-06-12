@@ -1,5 +1,6 @@
 3proxy-0.9.6 Released April, 11 2026
 
++ logsanitize configuration directive added to redact sensitive fields in access logs. Use "logsanitize user" to hide usernames (%U), "logsanitize query" to strip URL query strings (%T), or "logsanitize all" for both. Default is no sanitization (backward compatible).
 + ssl_client and multiple configuration options added to SSLPlugin, SSLPlugin code significantly improved and bugfixed. See https://github.com/3proxy/3proxy/wiki/SSLPlugin. 3proxy can now be used as stunnel replacement for many scenarios.
 + HAProxy proxy protocol v1 support as client and server, add -H option for service to expect HA proxy v1 protocol header, use ha parent type: parent 1000 ha 0.0.0.0 0 to send v1 header.
 + tlspr is supported in auto

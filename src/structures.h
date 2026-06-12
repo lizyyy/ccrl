@@ -569,6 +569,7 @@ struct srvparam {
 	unsigned char * logformat;
 	unsigned char * logtarget;
 	unsigned char * nonprintable;
+	int logsanitize;
 	uint16_t targetport;
 	unsigned char replace;
 	time_t time_start;
@@ -708,6 +709,7 @@ struct extparam {
 	BANDLIMFUNC bandlimfunc;
 	TRAFCOUNTFUNC trafcountfunc;
 	unsigned char *logtarget, *logformat;
+	int logsanitize;
 	struct filemon * fmon;
 	struct filter * filters;
 	struct auth *authfuncs;

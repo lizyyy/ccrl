@@ -152,6 +152,10 @@ void daemonize(void);
 
 #define DEFLOGFORMAT "G%y%m%d%H%M%S.%. %p %E %U %C:%c %R:%r %O %I %h %T"
 
+/* logsanitize bitmask: controls which fields are redacted in access logs */
+#define LOGSANITIZE_USER  1  /* replace %U (username) with "***" */
+#define LOGSANITIZE_QUERY 2  /* strip query string from %T (request URL) after '?' */
+
 
 #ifdef _TIME64_T_DEFINED
 #ifdef _MAX__TIME64_T
