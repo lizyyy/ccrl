@@ -64,7 +64,6 @@ public class SQLite3ExpressionGenerator implements ExpressionGenerator<SQLite3Ex
     private boolean allowMatchClause;
     private boolean allowAggregateFunctions;
     private boolean allowSubqueries;
-    private boolean allowAggreates;
 
     public SQLite3ExpressionGenerator(SQLite3ExpressionGenerator other) {
         this.rw = other.rw;
@@ -77,7 +76,6 @@ public class SQLite3ExpressionGenerator implements ExpressionGenerator<SQLite3Ex
         this.allowMatchClause = other.allowMatchClause;
         this.allowAggregateFunctions = other.allowAggregateFunctions;
         this.allowSubqueries = other.allowSubqueries;
-        this.allowAggreates = other.allowAggreates;
     }
 
     private enum LiteralValueType {
@@ -245,7 +243,7 @@ public class SQLite3ExpressionGenerator implements ExpressionGenerator<SQLite3Ex
     }
 
     public SQLite3Expression getRandomExpression(int depth) {
-        if (allowAggreates && Randomly.getBoolean()) {
+        if (allowAggregateFunctions && Randomly.getBoolean()) {
             return getAggregateFunction(depth + 1);
         }
         if (depth >= globalState.getOptions().getMaxExpressionDepth()) {
@@ -685,8 +683,10 @@ public class SQLite3ExpressionGenerator implements ExpressionGenerator<SQLite3Ex
     }
 
     public SQLite3Expression getHavingClause() {
-        allowAggreates = true;
-        return generateExpression();
+        allowAggregateFunctions = true;
+        SQLite3Expression expr = generateExpression();
+        allowAggregateFunctions = false;
+        return expr;
     }
 
     @Override
