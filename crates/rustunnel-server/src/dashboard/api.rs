@@ -1238,6 +1238,10 @@ struct CreateTokenBody {
     /// Optional scope: comma-separated subdomain patterns.
     /// Omit or set to null for an unrestricted token.
     scope: Option<String>,
+    /// When `true`, creates a system token (non-billable, excluded from usage
+    /// stats). Only admin callers may set this field.
+    #[serde(default)]
+    system: bool,
 }
 
 #[derive(Serialize)]
@@ -1280,7 +1284,24 @@ async fn create_token(
         .map(|t| t == state.admin_token)
         .unwrap_or(false);
 
-    match db::create_token(&state.db.pg, &body.label, body.scope.as_deref()).await {
+    // Only admin callers may create system tokens.
+    if body.system && !is_admin {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(ErrBody {
+                error: "only admin can create system tokens".into(),
+            }),
+        )
+            .into_response();
+    }
+
+    let result = if body.system {
+        db::create_system_token(&state.db.pg, &body.label, body.scope.as_deref()).await
+    } else {
+        db::create_token(&state.db.pg, &body.label, body.scope.as_deref()).await
+    };
+
+    match result {
         Ok((token_record, raw)) => {
             let _ = state.audit_tx.try_send(AuditEvent::TokenCreated {
                 token_id: token_record.id.clone(),
@@ -1851,6 +1872,10 @@ struct HistoryQuery {
     /// Sort direction: "desc" (default) or "asc".
     #[serde(default = "default_sort_dir")]
     sort_dir: String,
+    /// When `true`, include tunnels opened by system tokens in the results.
+    /// Defaults to `false` — system (synthetic monitoring) tunnels are hidden.
+    #[serde(default)]
+    include_system: bool,
 }
 
 fn default_history_limit() -> i64 {
@@ -1893,8 +1918,9 @@ async fn tunnel_history(
             q.active,
             &q.sort_by,
             &q.sort_dir,
+            q.include_system,
         ),
-        db::count_tunnel_history(&state.db.pg, proto, token_id, q.active),
+        db::count_tunnel_history(&state.db.pg, proto, token_id, q.active, q.include_system),
     );
 
     match (entries, total) {

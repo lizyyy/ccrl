@@ -254,7 +254,9 @@ where
     let token_id = token.clone();
     let db_token_id = db_token.as_ref().map(|t| t.id.clone());
     let user_id = db_token.as_ref().and_then(|t| t.user_id);
-    let session_id = core.register_session(peer_addr, token, db_token_id, user_id, ctrl_tx);
+    let is_system = db_token.as_ref().map(|t| t.system).unwrap_or(false);
+    let session_id =
+        core.register_session(peer_addr, token, db_token_id, user_id, is_system, ctrl_tx);
 
     let _ = audit_tx.try_send(AuditEvent::AuthAttempt {
         peer: peer_addr.to_string(),
@@ -542,9 +544,10 @@ where
 
             // ── Token limit enforcement ────────────────────────────────────
             // status is always checked; limit/expiry checks are skipped for
-            // unlimited tokens and for tokens with no user_id (direct/admin/legacy tokens).
-            // Tunnel limit is enforced at the user level from the plan, not per-token,
-            // so creating multiple tokens cannot be used to bypass the plan limit.
+            // unlimited tokens, system tokens, and tokens with no user_id
+            // (direct/admin/legacy tokens). Tunnel limit is enforced at the
+            // user level from the plan, not per-token, so creating multiple
+            // tokens cannot be used to bypass the plan limit.
             if let Some(token) = db_token {
                 if token.status != "active" {
                     send_frame(
@@ -557,7 +560,10 @@ where
                     .await?;
                     return Ok(());
                 }
-                if !token.unlimited {
+                // System tokens (synthetic monitoring) bypass all limit checks,
+                // as do tokens marked `unlimited`. This is independent of the
+                // `unlimited` flag so direct-SQL system tokens are still safe.
+                if !token.unlimited && !token.system {
                     if let Some(exp) = token.expires_at {
                         if Utc::now() > exp {
                             send_frame(

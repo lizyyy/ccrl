@@ -34,6 +34,10 @@ pub struct Token {
     /// When `true`: bypasses `expires_at` and `tunnel_limit` checks entirely.
     /// `status` is still enforced. Used for admin/testing/early-adopter tokens.
     pub unlimited: bool,
+    /// When `true`: this is a platform-internal system token (e.g. synthetic
+    /// monitoring). System tokens bypass all tunnel limits and their usage is
+    /// excluded from billing, history, and admin dashboards by default.
+    pub system: bool,
 }
 
 /// One lifecycle record per tunnel registration.
@@ -69,6 +73,7 @@ pub struct TokenWithCount {
     pub tunnel_limit: Option<i32>,
     pub status: String,
     pub unlimited: bool,
+    pub system: bool,
 }
 
 /// A tunnel_log row joined with the owning token's label.
@@ -90,6 +95,9 @@ pub struct TunnelLogEntry {
     pub unregistered_at: Option<DateTime<Utc>>,
     /// Region that hosted this tunnel (e.g. "eu", "us"). `None` for pre-Phase-3 rows.
     pub region_id: Option<String>,
+    /// Whether the owning token is a system token. `None` when the token row
+    /// is missing (admin-token sessions or orphaned rows).
+    pub is_system: Option<bool>,
 }
 
 /// A plan row with its live subscriber count.
@@ -128,6 +136,8 @@ pub struct AdminTunnelEntry {
     pub bytes_proxied: i64,
     pub request_count: i64,
     pub user_id: Option<Uuid>,
+    /// Whether the owning token is a system token.
+    pub is_system: Option<bool>,
 }
 
 /// A row from the `regions` table.

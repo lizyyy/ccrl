@@ -351,6 +351,9 @@ pub struct SessionInfo {
     /// API can scope `/api/tunnels` and `/api/groups` to a single tenant
     /// without a per-request DB lookup.
     pub user_id: Option<Uuid>,
+    /// `true` when the session was authenticated with a system token.
+    /// System sessions bypass per-session tunnel limits.
+    pub is_system: bool,
     /// Channel for sending control messages to the session handler task.
     pub control_tx: mpsc::Sender<ControlMessage>,
     /// Tunnel IDs owned by this session.
@@ -369,6 +372,7 @@ impl SessionInfo {
         auth_token_id: String,
         db_token_id: Option<String>,
         user_id: Option<Uuid>,
+        is_system: bool,
         control_tx: mpsc::Sender<ControlMessage>,
     ) -> Self {
         let now = Instant::now();
@@ -377,6 +381,7 @@ impl SessionInfo {
             auth_token_id,
             db_token_id,
             user_id,
+            is_system,
             control_tx,
             tunnels: Vec::new(),
             connected_at: now,

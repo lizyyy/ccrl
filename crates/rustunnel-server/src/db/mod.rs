@@ -107,6 +107,49 @@ pub async fn create_token(
         tunnel_limit: None,
         status: "active".to_string(),
         unlimited: false,
+        system: false,
+    };
+    Ok((token, raw))
+}
+
+/// Create a system token (non-billable, excluded from usage stats).
+/// System tokens are always `unlimited` and have no owning user.
+pub async fn create_system_token(
+    pool: &PgPool,
+    label: &str,
+    scope: Option<&str>,
+) -> Result<(Token, String)> {
+    let raw = format!("rt_sys_{}", Uuid::new_v4());
+    let hash = hash_token(&raw);
+    let id = Uuid::new_v4().to_string();
+    let now = Utc::now();
+
+    sqlx::query(
+        "INSERT INTO tokens (id, token_hash, label, created_at, scope, system, unlimited, status) \
+         VALUES ($1, $2, $3, $4, $5, true, true, 'active')",
+    )
+    .bind(&id)
+    .bind(&hash)
+    .bind(label)
+    .bind(now)
+    .bind(scope)
+    .execute(pool)
+    .await?;
+
+    let token = Token {
+        id,
+        token_hash: hash,
+        label: label.to_string(),
+        created_at: now,
+        last_used_at: None,
+        scope: scope.map(str::to_string),
+        user_id: None,
+        expires_at: None,
+        tier: None,
+        tunnel_limit: None,
+        status: "active".to_string(),
+        unlimited: true,
+        system: true,
     };
     Ok((token, raw))
 }
@@ -116,7 +159,7 @@ pub async fn verify_token(pool: &PgPool, raw: &str) -> Result<Option<Token>> {
     let hash = hash_token(raw);
     let token: Option<Token> = sqlx::query_as(
         "SELECT id, token_hash, label, created_at, last_used_at, scope, \
-                user_id, expires_at, tier, tunnel_limit, status, unlimited \
+                user_id, expires_at, tier, tunnel_limit, status, unlimited, system \
          FROM tokens WHERE token_hash = $1",
     )
     .bind(&hash)
@@ -148,7 +191,7 @@ pub async fn delete_token(pool: &PgPool, id: &str) -> Result<bool> {
 pub async fn list_tokens_with_counts(pool: &PgPool) -> Result<Vec<TokenWithCount>> {
     let rows: Vec<TokenWithCount> = sqlx::query_as(
         "SELECT t.id, t.token_hash, t.label, t.created_at, t.last_used_at, t.scope, \
-                t.user_id, t.expires_at, t.tier, t.tunnel_limit, t.status, t.unlimited, \
+                t.user_id, t.expires_at, t.tier, t.tunnel_limit, t.status, t.unlimited, t.system, \
                 COALESCE(COUNT(tl.id), 0) AS tunnel_count \
          FROM tokens t \
          LEFT JOIN tunnel_log tl ON tl.token_id = t.id \
@@ -260,6 +303,7 @@ pub async fn list_tunnel_history(
     active: Option<bool>,
     sort_by: &str,
     sort_dir: &str,
+    include_system: bool,
 ) -> Result<Vec<TunnelLogEntry>> {
     let order_col = match sort_by {
         "duration" => "COALESCE(tl.unregistered_at, now()) - tl.registered_at",
@@ -271,7 +315,8 @@ pub async fn list_tunnel_history(
     let sql = format!(
         "SELECT tl.id, tl.tunnel_id, tl.protocol, tl.label, tl.session_id, \
                 tl.token_id, t.label AS token_label, \
-                tl.registered_at, tl.unregistered_at, tl.region_id \
+                tl.registered_at, tl.unregistered_at, tl.region_id, \
+                t.system AS is_system \
          FROM tunnel_log tl \
          LEFT JOIN tokens t ON t.id = tl.token_id \
          WHERE ($1::text IS NULL OR tl.protocol = $1) \
@@ -279,6 +324,7 @@ pub async fn list_tunnel_history(
            AND ($3::boolean IS NULL \
                 OR ($3 = true  AND tl.unregistered_at IS NULL) \
                 OR ($3 = false AND tl.unregistered_at IS NOT NULL)) \
+           AND ($6::boolean = true OR t.system IS NULL OR t.system = false) \
          ORDER BY {order_col} {order_dir} \
          LIMIT $4 OFFSET $5"
     );
@@ -289,6 +335,7 @@ pub async fn list_tunnel_history(
         .bind(active)
         .bind(limit)
         .bind(offset)
+        .bind(include_system)
         .fetch_all(pool)
         .await?;
     Ok(rows)
@@ -315,18 +362,22 @@ pub async fn count_tunnel_history(
     protocol: Option<&str>,
     token_id: Option<&str>,
     active: Option<bool>,
+    include_system: bool,
 ) -> Result<i64> {
     let count: (i64,) = sqlx::query_as(
         "SELECT COUNT(*) FROM tunnel_log tl \
+         LEFT JOIN tokens t ON t.id = tl.token_id \
          WHERE ($1::text IS NULL OR tl.protocol = $1) \
            AND ($2::text IS NULL OR tl.token_id = $2) \
            AND ($3::boolean IS NULL \
                 OR ($3 = true  AND tl.unregistered_at IS NULL) \
-                OR ($3 = false AND tl.unregistered_at IS NOT NULL))",
+                OR ($3 = false AND tl.unregistered_at IS NOT NULL)) \
+           AND ($4::boolean = true OR t.system IS NULL OR t.system = false)",
     )
     .bind(protocol)
     .bind(token_id)
     .bind(active)
+    .bind(include_system)
     .fetch_one(pool)
     .await?;
     Ok(count.0)
@@ -505,21 +556,31 @@ pub struct PlatformUsage {
 pub async fn get_platform_usage(pool: &PgPool) -> Result<PlatformUsage> {
     let (active_tunnels, tunnels_today, active_users, bandwidth_today, total_users) = tokio::join!(
         sqlx::query_as::<_, (i64,)>(
-            "SELECT COUNT(*)::bigint FROM tunnel_log WHERE unregistered_at IS NULL"
+            "SELECT COUNT(*)::bigint FROM tunnel_log tl \
+             LEFT JOIN tokens t ON t.id = tl.token_id \
+             WHERE tl.unregistered_at IS NULL \
+               AND (t.system IS NULL OR t.system = false)"
         )
         .fetch_one(pool),
         sqlx::query_as::<_, (i64,)>(
-            "SELECT COUNT(*)::bigint FROM tunnel_log WHERE registered_at >= CURRENT_DATE"
+            "SELECT COUNT(*)::bigint FROM tunnel_log tl \
+             LEFT JOIN tokens t ON t.id = tl.token_id \
+             WHERE tl.registered_at >= CURRENT_DATE \
+               AND (t.system IS NULL OR t.system = false)"
         )
         .fetch_one(pool),
         sqlx::query_as::<_, (i64,)>(
-            "SELECT COUNT(DISTINCT user_id)::bigint FROM tunnel_log \
-             WHERE unregistered_at IS NULL AND user_id IS NOT NULL"
+            "SELECT COUNT(DISTINCT tl.user_id)::bigint FROM tunnel_log tl \
+             LEFT JOIN tokens t ON t.id = tl.token_id \
+             WHERE tl.unregistered_at IS NULL AND tl.user_id IS NOT NULL \
+               AND (t.system IS NULL OR t.system = false)"
         )
         .fetch_one(pool),
         sqlx::query_as::<_, (i64,)>(
-            "SELECT COALESCE(SUM(bytes_proxied), 0)::bigint FROM tunnel_log \
-             WHERE registered_at >= CURRENT_DATE"
+            "SELECT COALESCE(SUM(tl.bytes_proxied), 0)::bigint FROM tunnel_log tl \
+             LEFT JOIN tokens t ON t.id = tl.token_id \
+             WHERE tl.registered_at >= CURRENT_DATE \
+               AND (t.system IS NULL OR t.system = false)"
         )
         .fetch_one(pool),
         sqlx::query_as::<_, (i64,)>("SELECT COUNT(*)::bigint FROM users").fetch_one(pool),
@@ -546,10 +607,12 @@ pub async fn list_user_tunnels(
         "SELECT tl.id, tl.tunnel_id, tl.protocol, tl.label, tl.session_id,
                 tl.token_id, t.label AS token_label,
                 tl.registered_at, tl.unregistered_at, tl.region_id,
-                tl.bytes_proxied, tl.request_count, tl.user_id
+                tl.bytes_proxied, tl.request_count, tl.user_id,
+                t.system AS is_system
          FROM tunnel_log tl
          LEFT JOIN tokens t ON t.id::text = tl.token_id
          WHERE tl.user_id = $1
+           AND (t.system IS NULL OR t.system = false)
          ORDER BY tl.registered_at DESC
          LIMIT $2 OFFSET $3",
     )
@@ -563,11 +626,14 @@ pub async fn list_user_tunnels(
 
 /// Total tunnel_log rows for a given user (for pagination).
 pub async fn count_user_tunnels(pool: &PgPool, user_id: &uuid::Uuid) -> Result<i64> {
-    let (count,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*)::bigint FROM tunnel_log WHERE user_id = $1")
-            .bind(user_id)
-            .fetch_one(pool)
-            .await?;
+    let (count,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*)::bigint FROM tunnel_log tl \
+         LEFT JOIN tokens t ON t.id::text = tl.token_id \
+         WHERE tl.user_id = $1 AND (t.system IS NULL OR t.system = false)",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?;
     Ok(count)
 }
 
@@ -575,7 +641,7 @@ pub async fn count_user_tunnels(pool: &PgPool, user_id: &uuid::Uuid) -> Result<i
 pub async fn list_user_tokens(pool: &PgPool, user_id: &uuid::Uuid) -> Result<Vec<TokenWithCount>> {
     let rows: Vec<TokenWithCount> = sqlx::query_as(
         "SELECT t.id, t.token_hash, t.label, t.created_at, t.last_used_at, t.scope,
-                t.user_id, t.expires_at, t.tier, t.tunnel_limit, t.status, t.unlimited,
+                t.user_id, t.expires_at, t.tier, t.tunnel_limit, t.status, t.unlimited, t.system,
                 COALESCE(COUNT(tl.id), 0)::bigint AS tunnel_count
          FROM tokens t
          LEFT JOIN tunnel_log tl ON tl.token_id = t.id::text

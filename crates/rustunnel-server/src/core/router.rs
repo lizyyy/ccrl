@@ -248,12 +248,13 @@ impl TunnelCore {
         token_id: String,
         db_token_id: Option<String>,
         user_id: Option<Uuid>,
+        is_system: bool,
         control_tx: mpsc::Sender<ControlMessage>,
     ) -> Uuid {
         let session_id = Uuid::new_v4();
         self.sessions.insert(
             session_id,
-            SessionInfo::new(addr, token_id, db_token_id, user_id, control_tx),
+            SessionInfo::new(addr, token_id, db_token_id, user_id, is_system, control_tx),
         );
         session_id
     }
@@ -1026,6 +1027,11 @@ impl TunnelCore {
             .get(session_id)
             .ok_or_else(|| Error::SessionNotFound(session_id.to_string()))?;
 
+        // System tokens (synthetic monitoring) bypass the per-session limit.
+        if session.is_system {
+            return Ok(());
+        }
+
         if session.tunnels.len() >= self.max_tunnels_per_session {
             return Err(Error::LimitExceeded(format!(
                 "session {} already has {} tunnels (max {})",
@@ -1095,7 +1101,7 @@ mod tests {
     fn dummy_session(core: &TunnelCore) -> (Uuid, mpsc::Receiver<ControlMessage>) {
         let addr: SocketAddr = "127.0.0.1:12345".parse().unwrap();
         let (tx, rx) = mpsc::channel(16);
-        let session_id = core.register_session(addr, "token-1".to_string(), None, None, tx);
+        let session_id = core.register_session(addr, "token-1".to_string(), None, None, false, tx);
         (session_id, rx)
     }
 
