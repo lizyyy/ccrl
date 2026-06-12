@@ -15,9 +15,9 @@
     },
     "hooks": {
       "type": "object",
-      "additionalProperties": true,
+      "additionalProperties": false,
       "patternProperties": {
-        "^(before|after):((version|git|npm|github|gitlab):)?(init|bump|release)$": {
+        "^(before|after):((version|git|npm|github|gitlab):)?(init|beforeBump|bump|beforeRelease|release|afterRelease)$": {
           "if": {
             "type": "array"
           },

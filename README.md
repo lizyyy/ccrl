@@ -271,8 +271,10 @@ available in the `init` hook.
 
 Use `--verbose` to log the output of the commands.
 
-For the sake of verbosity, the full list of hooks is actually: `init`, `beforeBump`, `bump`, `beforeRelease`, `release`
-or `afterRelease`. However, hooks like `before:beforeRelease` look weird and are usually not useful in practice.
+The hooks above are the ones used most often. The full set of valid hook names is `init`, `beforeBump`, `bump`,
+`beforeRelease`, `release` and `afterRelease`, each usable with a `before:` or `after:` prefix and an optional plugin
+namespace. Hook names are validated against the JSON schema, so an unknown or misspelled name (e.g. `before:publish`) is
+reported rather than silently ignored. Hooks like `before:beforeRelease` are valid but rarely useful in practice.
 
 Note that arguments need to be quoted properly when used from the command line:
 
