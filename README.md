@@ -329,9 +329,33 @@ In brief:
 
 ## How It Works
 
-`n` downloads a prebuilt Node.js package and installs to a single prefix (e.g. `/usr/local`). This overwrites the previous version. The `bin` folder in this location should be in your `PATH` (e.g. `/usr/local/bin`).
+`n` works in two stages: it **downloads** a prebuilt Node.js into a cache, then **installs** (activates) a cached version by copying it into a single install prefix. Keeping these separate is what lets `n` switch between versions quickly and reuse downloads.
 
-The downloads are kept in a cache folder to be used for reinstalls. The downloads are also available for limited use using `n which` and `n run` and `n exec`.
+**The download cache.** When you run `n <version>`, `n` first resolves the version (e.g. `lts` becomes a number) and then looks in its cache. The cache lives in `n/versions` under the prefix — by default `/usr/local/n/versions`, or under `N_CACHE_PREFIX` if you set it. Each version is stored in its own folder, named for the remote download folder and the version, for example:
 
-The global `npm` packages are not changed by the install, with the
-exception of `npm` itself which is part of the Node.js install.
+    /usr/local/n/versions/node/20.12.2
+
+If that folder already exists, `n` skips the download and installs straight from the cache. Otherwise `n` downloads the tarball matching your platform from the mirror (`N_NODE_MIRROR`, default <https://nodejs.org/dist>), for example `node-v20.12.2-linux-x64.tar.xz`. The download is streamed directly into `tar`, which extracts it into the cache folder while stripping the tarball's top-level directory, so the folder ends up containing `bin`, `lib`, `include`, and `share` directly. During a download an `n.lock` file marks the folder as incomplete, so a half-downloaded version is never used.
+
+You can work with the cache directly: `n ls` lists cached versions, `n download <version>` fills the cache without installing, and `n rm` / `n prune` remove cached versions.
+
+**Installing (activating) a version.** To make a cached version the active one, `n` copies it from the cache into the install prefix — by default `/usr/local`, or `N_PREFIX` if you set it. The files are copied into the prefix's `bin`, `lib`, `include`, and `share` folders (so `node` ends up at `/usr/local/bin/node`), overwriting the previously installed version. This is why there is only ever one _installed_ version, even though the cache can hold many.
+
+Your existing global npm packages are left in place: only `node`, and (unless you pass `--preserve`) the bundled `npm`, `npx`, and `corepack`, are copied over the top. Other modules under `lib/node_modules` are not touched, so packages you installed with `npm install -g` survive switching versions.
+
+If you only want to _use_ a cached version without installing it, `n run`, `n exec`, and `n which` operate on the cache directly and leave the installed version unchanged.
+
+**The active version and your `PATH`.** Installing copies `node` into `<prefix>/bin` (e.g. `/usr/local/bin`), but the version you actually get when you type `node` is whichever one your shell finds _first_ in `PATH`. Your shell searches the directories in `PATH` from left to right and runs the first `node` it finds. So for the version `n` installs to be the active one, its `bin` directory must come before any other directory that contains a `node` — such as a Homebrew `node` in `/opt/homebrew/bin`, or a system `node` in `/usr/bin`.
+
+When the installed and active versions differ, `n` reports both so you can spot the problem:
+
+```console
+% n lts
+     copying : node/20.12.2
+   installed : v20.12.2 to /usr/local/bin/node
+      active : v21.7.3 at /opt/homebrew/bin/node
+```
+
+Here the install succeeded, but another `node` earlier in `PATH` is shadowing it. Fix this by making sure `<prefix>/bin` comes first in `PATH` (see [Replacing a previous node install](#replacing-a-previous-node-install)), or by removing the competing install. `n doctor` checks whether the install directory is in `PATH` and whether anything else has higher priority.
+
+One more `PATH`-related gotcha: shells remember (cache) the location of commands, so if an install changes _where_ `node` lives, your current shell may keep using the old path. `n` prints a reminder when this happens; refresh it with `hash -r` (bash, zsh, ash, dash, ksh) or `rehash` (csh, tcsh), or just open a new shell.
