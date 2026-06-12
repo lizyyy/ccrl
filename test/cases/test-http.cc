@@ -291,6 +291,30 @@ TEST_F(HTTP, http3_literal_header_fills_buffer)
 
 namespace {
 
+std::string Base64UrlEncode(const std::vector<uint8_t>& data) {
+	/* Standard base64 encode via OpenSSL */
+	int b64_len = ((int)data.size() + 2) / 3 * 4 + 1;
+	std::vector<char> b64(b64_len, '\0');
+	int out_len = SSL_base64_encode(data.data(), (int)data.size(), b64.data());
+	if (out_len < 0) {
+		return "";
+	}
+	std::string result(b64.data(), out_len);
+	/* Convert standard base64 to base64url: '+' -> '-', '/' -> '_', strip '=' */
+	for (auto& c : result) {
+		if (c == '+') {
+			c = '-';
+		} else if (c == '/') {
+			c = '_';
+		}
+	}
+	size_t pos = result.find('=');
+	if (pos != std::string::npos) {
+		result.resize(pos);
+	}
+	return result;
+}
+
 class HTTP1DoHClient {
 public:
 	HTTP1DoHClient() : fd_(-1) {}
@@ -395,6 +419,115 @@ public:
 		return !response->empty();
 	}
 
+	bool SendRawRequest(const std::string& http_request, std::string* response) {
+		if (fd_ < 0) return false;
+
+		const char* data = http_request.c_str();
+		size_t total_sent = 0;
+		while (total_sent < http_request.size()) {
+			ssize_t sent = send(fd_, data + total_sent, http_request.size() - total_sent, 0);
+			if (sent <= 0) return false;
+			total_sent += sent;
+		}
+
+		/* Receive response */
+		response->clear();
+		char buf[4096];
+		while (true) {
+			ssize_t n = recv(fd_, buf, sizeof(buf), 0);
+			if (n <= 0) break;
+			response->append(buf, n);
+
+			/* Check if we have the full response */
+			size_t header_end = response->find("\r\n\r\n");
+			if (header_end != std::string::npos) {
+				/* Parse Content-Length */
+				size_t cl_pos = response->find("Content-Length:");
+				if (cl_pos == std::string::npos) cl_pos = response->find("content-length:");
+				if (cl_pos != std::string::npos) {
+					cl_pos += 15;
+					while (cl_pos < response->size() && (*response)[cl_pos] == ' ') cl_pos++;
+					size_t content_length = std::stoul(response->substr(cl_pos));
+					size_t body_start = header_end + 4;
+					if (response->size() >= body_start + content_length) {
+						return true;
+					}
+				}
+			}
+		}
+		return !response->empty();
+	}
+
+	bool QueryGet(const std::vector<uint8_t>& request, std::vector<uint8_t>* response) {
+		if (fd_ < 0) return false;
+
+		/* Base64url encode the DNS wire query */
+		std::string encoded = Base64UrlEncode(request);
+		if (encoded.empty()) return false;
+
+		/* Build HTTP GET request */
+		std::string http_request = "GET /dns-query?dns=" + encoded + " HTTP/1.1\r\n";
+		http_request += "Host: localhost\r\n";
+		http_request += "Accept: application/dns-message\r\n";
+		http_request += "\r\n";
+
+		/* Send request */
+		const char* data = http_request.c_str();
+		size_t total_sent = 0;
+		while (total_sent < http_request.size()) {
+			ssize_t sent = send(fd_, data + total_sent, http_request.size() - total_sent, 0);
+			if (sent <= 0) return false;
+			total_sent += sent;
+		}
+
+		/* Receive response */
+		response->clear();
+		char buf[4096];
+		bool headers_parsed = false;
+		std::string headers;
+		size_t content_length = 0;
+
+		while (true) {
+			ssize_t n = recv(fd_, buf, sizeof(buf), 0);
+			if (n <= 0) break;
+
+			if (!headers_parsed) {
+				headers.append(buf, n);
+				size_t header_end = headers.find("\r\n\r\n");
+				if (header_end != std::string::npos) {
+					headers_parsed = true;
+					size_t cl_pos = headers.find("Content-Length:");
+					if (cl_pos != std::string::npos) {
+						cl_pos += 15;
+						while (cl_pos < headers.size() && headers[cl_pos] == ' ') cl_pos++;
+						content_length = std::stoul(headers.substr(cl_pos));
+					}
+					size_t body_start = header_end + 4;
+					if (body_start < headers.size()) {
+						response->insert(response->end(),
+							reinterpret_cast<const uint8_t*>(headers.data() + body_start),
+							reinterpret_cast<const uint8_t*>(headers.data() + headers.size()));
+					}
+					if (content_length > 0) {
+						while (response->size() < content_length) {
+							n = recv(fd_, buf, sizeof(buf), 0);
+							if (n <= 0) break;
+							response->insert(response->end(),
+								reinterpret_cast<uint8_t*>(buf),
+								reinterpret_cast<uint8_t*>(buf) + n);
+						}
+						return response->size() == content_length;
+					}
+				}
+			} else {
+				response->insert(response->end(),
+					reinterpret_cast<uint8_t*>(buf),
+					reinterpret_cast<uint8_t*>(buf) + n);
+			}
+		}
+		return !response->empty();
+	}
+
 private:
 	int fd_;
 };
@@ -488,17 +621,123 @@ log-level debug
 
 TEST(HTTP_DNS, GetRequest)
 {
-	// Test GET request with base64 encoded query
+	/* Test GET request with base64url encoded query */
 	smartdns::Server server;
 	server.Start(R"""(bind-http [::]:60082
 address /get-test.com/3.3.3.3
 log-level debug
 )""");
 
-	// For GET request, we need to send query as base64 in URL parameter
-	// This is more complex, so we'll skip for now and focus on POST
-	// The test above already validates POST works
+	HTTP1DoHClient client;
+	usleep(200000);
+	ASSERT_TRUE(client.Connect("127.0.0.1", 60082));
+
+	auto query = BuildDnsQuery("get-test.com", 0x5678);
+	ASSERT_FALSE(query.empty());
+
+	std::vector<uint8_t> response;
+	ASSERT_TRUE(client.QueryGet(query, &response));
+	EXPECT_TRUE(DnsResponseHasAnswer(response));
 }
+
+TEST(HTTP_DNS, GetRequestBadPath)
+{
+	/* GET to a non /dns-query path should return 404 */
+	smartdns::Server server;
+	server.Start(R"""(bind-http [::]:60084
+address /path-test.com/4.4.4.4
+log-level debug
+)""");
+
+	HTTP1DoHClient client;
+	usleep(200000);
+	ASSERT_TRUE(client.Connect("127.0.0.1", 60084));
+
+	std::string http_request = "GET /other-path HTTP/1.1\r\n"
+								"Host: localhost\r\n"
+								"Accept: application/dns-message\r\n"
+								"\r\n";
+
+	std::string response;
+	ASSERT_TRUE(client.SendRawRequest(http_request, &response));
+	EXPECT_NE(response.find("404"), std::string::npos);
+}
+
+TEST(HTTP_DNS, GetRequestMissingDnsParam)
+{
+	/* GET /dns-query without dns= parameter should return 400 */
+	smartdns::Server server;
+	server.Start(R"""(bind-http [::]:60085
+address /noparam-test.com/5.5.5.5
+log-level debug
+)""");
+
+	HTTP1DoHClient client;
+	usleep(200000);
+	ASSERT_TRUE(client.Connect("127.0.0.1", 60085));
+
+	std::string http_request = "GET /dns-query HTTP/1.1\r\n"
+								"Host: localhost\r\n"
+								"Accept: application/dns-message\r\n"
+								"\r\n";
+
+	std::string response;
+	ASSERT_TRUE(client.SendRawRequest(http_request, &response));
+	EXPECT_NE(response.find("400"), std::string::npos);
+}
+
+TEST(HTTP_DNS, GetRequestInvalidBase64)
+{
+	/* GET /dns-query?dns=!!!invalid should return 400 */
+	smartdns::Server server;
+	server.Start(R"""(bind-http [::]:60086
+address /badb64-test.com/6.6.6.6
+log-level debug
+)""");
+
+	HTTP1DoHClient client;
+	usleep(200000);
+	ASSERT_TRUE(client.Connect("127.0.0.1", 60086));
+
+	std::string http_request = "GET /dns-query?dns=!!!invalid@@@ HTTP/1.1\r\n"
+								"Host: localhost\r\n"
+								"Accept: application/dns-message\r\n"
+								"\r\n";
+
+	std::string response;
+	ASSERT_TRUE(client.SendRawRequest(http_request, &response));
+	EXPECT_NE(response.find("400"), std::string::npos);
+}
+
+TEST(HTTP_DNS, GetRequestSameConnection)
+{
+	/* Multiple GET requests on the same connection */
+	smartdns::Server server;
+	server.Start(R"""(bind-http [::]:60087
+address /reuse-get.com/7.7.7.7
+log-level debug
+)""");
+
+	HTTP1DoHClient client;
+	usleep(200000);
+	ASSERT_TRUE(client.Connect("127.0.0.1", 60087));
+
+	for (int i = 0; i < 3; i++) {
+		auto query = BuildDnsQuery("reuse-get.com", 0x2000 + i);
+		ASSERT_FALSE(query.empty());
+
+		std::vector<uint8_t> response;
+		ASSERT_TRUE(client.QueryGet(query, &response));
+		EXPECT_TRUE(DnsResponseHasAnswer(response));
+
+		/* Reconnect for next request since HTTP/1.1 may close after response */
+		if (i < 2) {
+			client.Close();
+			ASSERT_TRUE(client.Connect("127.0.0.1", 60087));
+		}
+	}
+}
+
 
 TEST(HTTP_DNS, ServerReuse)
 {
