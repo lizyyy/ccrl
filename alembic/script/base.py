@@ -138,10 +138,8 @@ class ScriptDirectory:
             return [Path(self.dir, "versions").absolute()]
 
     def _load_revisions(self) -> Iterator[Script]:
-        paths = [vers for vers in self._version_locations if vers.exists()]
-
-        dupes = set()
-        for vers in paths:
+        dupes: Set[Path] = set()
+        for vers in self._iter_version_locations():
             for file_path in Script._list_py_dir(self, vers):
                 real_path = file_path.resolve()
                 if real_path in dupes:
@@ -156,6 +154,43 @@ class ScriptDirectory:
                 if script is None:
                     continue
                 yield script
+
+    def _iter_version_locations(self) -> Iterator[Path]:
+        """Iterate resolved version-location directories for scanning.
+
+        Real paths are deduplicated so that two entries pointing at the
+        same directory on disk are scanned only once.  When
+        ``recursive_version_locations`` is enabled, any location that is
+        a subdirectory of another location in the list is also skipped —
+        the parent walk already covers it recursively, so scanning it
+        again would produce spurious "loaded twice" warnings.
+
+        Independent (non-overlapping) directories are always preserved,
+        so normal multi-directory setups are unaffected.
+        """
+        resolved: List[Path] = []
+        seen: Set[Path] = set()
+        for loc in self._version_locations:
+            if not loc.exists():
+                continue
+            real = loc.resolve()
+            if real in seen:
+                continue
+            seen.add(real)
+            resolved.append(real)
+
+        if self.recursive_version_locations:
+            filtered: List[Path] = []
+            for path in resolved:
+                if any(
+                    path != other and path.is_relative_to(other)
+                    for other in resolved
+                ):
+                    continue
+                filtered.append(path)
+            resolved = filtered
+
+        yield from resolved
 
     @classmethod
     def from_config(cls, config: Config) -> ScriptDirectory:

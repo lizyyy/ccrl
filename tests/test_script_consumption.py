@@ -1219,6 +1219,173 @@ class RecursiveScriptDirectoryTest(TestBase):
             ("r2", "dir_1/nested", "model1"),
         )
 
+    def test_overlapping_version_locations_no_duplicate_warning(
+        self, single_base_fixture
+    ):
+        """test that when version_locations includes both a parent and its
+        subdirectory with recursive_version_locations=true, no "loaded twice"
+        warning is emitted because the child is filtered out.
+
+        """
+        assert len(self.rev) == 6
+
+        # Move some revisions into a subdirectory
+        self._setup_revision_files(
+            [
+                "r0",
+                "r1",
+                ("subdir", ["r2", "r3"]),
+                "r4",
+                "r5",
+            ]
+        )
+
+        vl_root = os.path.realpath(
+            os.path.join(_get_staging_directory(), "scripts", "versions")
+        )
+        vl_sub = os.path.realpath(
+            os.path.join(
+                _get_staging_directory(), "scripts", "versions", "subdir"
+            )
+        )
+
+        # Configure overlapping version_locations
+        self.cfg.set_main_option("path_separator", "space")
+        self.cfg.set_main_option(
+            "version_locations", f"{vl_root} {vl_sub}"
+        )
+
+        import warnings
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            sd = ScriptDirectory.from_config(self.cfg)
+            revs = list(sd.walk_revisions())
+
+        dup_warnings = [
+            x for x in w if "loaded twice" in str(x.message)
+        ]
+        eq_(
+            len(dup_warnings),
+            0,
+            f"Unexpected 'loaded twice' warning(s): "
+            f"{[str(x.message) for x in dup_warnings]}",
+        )
+        eq_(len(revs), 6)
+
+    def test_overlapping_version_locations_reverse_order(
+        self, single_base_fixture
+    ):
+        """test that dedup works when the subdirectory is listed *before*
+        the parent directory.
+
+        """
+        assert len(self.rev) == 6
+
+        self._setup_revision_files(
+            [
+                "r0",
+                "r1",
+                ("subdir", ["r2", "r3"]),
+                "r4",
+                "r5",
+            ]
+        )
+
+        vl_root = os.path.realpath(
+            os.path.join(_get_staging_directory(), "scripts", "versions")
+        )
+        vl_sub = os.path.realpath(
+            os.path.join(
+                _get_staging_directory(), "scripts", "versions", "subdir"
+            )
+        )
+
+        # Child listed first, parent second — both should still collapse
+        # to just the parent.
+        self.cfg.set_main_option("path_separator", "space")
+        self.cfg.set_main_option(
+            "version_locations", f"{vl_sub} {vl_root}"
+        )
+
+        import warnings
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            sd = ScriptDirectory.from_config(self.cfg)
+            revs = list(sd.walk_revisions())
+
+        dup_warnings = [
+            x for x in w if "loaded twice" in str(x.message)
+        ]
+        eq_(len(dup_warnings), 0)
+        eq_(len(revs), 6)
+
+    def test_independent_multi_dir_not_filtered(self, multi_base_fixture):
+        """test that independent (non-overlapping) version locations are
+        preserved and NOT filtered by the nested-directory logic.
+
+        """
+        self._setup_revision_files(
+            [("dir_0", ["r0"])],
+            version_path="model1",
+        )
+        self._setup_revision_files(
+            [("dir_1", ["r1", ("nested", ["r2"])])],
+            version_path="model2",
+        )
+
+        import warnings
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            sd = ScriptDirectory.from_config(self.cfg)
+            revs = list(sd.walk_revisions())
+
+        dup_warnings = [
+            x for x in w if "loaded twice" in str(x.message)
+        ]
+        eq_(len(dup_warnings), 0)
+        eq_(len(revs), 3)
+
+        self._assert_setup(
+            ("r0", "dir_0", "model1"),
+            ("r1", "dir_1", "model2"),
+            ("r2", "dir_1/nested", "model2"),
+        )
+
+    def test_duplicate_version_locations_same_path(
+        self, single_base_fixture
+    ):
+        """test that listing the same version location twice (same
+        resolved path) does not produce duplicate revisions or warnings.
+
+        """
+        assert len(self.rev) == 6
+
+        vl_root = os.path.realpath(
+            os.path.join(_get_staging_directory(), "scripts", "versions")
+        )
+
+        # Same path listed twice
+        self.cfg.set_main_option("path_separator", "space")
+        self.cfg.set_main_option(
+            "version_locations", f"{vl_root} {vl_root}"
+        )
+
+        import warnings
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            sd = ScriptDirectory.from_config(self.cfg)
+            revs = list(sd.walk_revisions())
+
+        dup_warnings = [
+            x for x in w if "loaded twice" in str(x.message)
+        ]
+        eq_(len(dup_warnings), 0)
+        eq_(len(revs), 6)
+
 
 class ScriptDirectoryMethodsTest(TestBase):
     """Unit tests for ScriptDirectory public API methods."""
