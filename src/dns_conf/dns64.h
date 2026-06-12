@@ -28,6 +28,8 @@ extern "C" {
 
 int _config_dns64(void *data, int argc, char *argv[]);
 
+int _config_dns64_exclude_ip(void *data, int argc, char *argv[]);
+
 void _dns_conf_dns64_post(void);
 
 #ifdef __cplusplus

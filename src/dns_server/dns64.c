@@ -96,6 +96,67 @@ errout:
 	return -1;
 }
 
+static int _dns_server_dns64_is_exclude_ip(struct dns_dns64 *dns64, const unsigned char *ipv4_addr)
+{
+	int i = 0;
+
+	for (i = 0; i < dns64->exclude_ip_num; i++) {
+		struct dns_dns64_exclude_ip *exclude = &dns64->exclude_ip[i];
+		uint32_t mask_len = exclude->mask_len;
+		int full_bytes = mask_len / 8;
+		int rem_bits = mask_len % 8;
+
+		if (full_bytes > 0 && memcmp(ipv4_addr, exclude->ipv4_addr, full_bytes) != 0) {
+			continue;
+		}
+
+		if (rem_bits > 0) {
+			unsigned char mask = (unsigned char)(0xFFU << (8 - rem_bits));
+			if ((ipv4_addr[full_bytes] & mask) != (exclude->ipv4_addr[full_bytes] & mask)) {
+				continue;
+			}
+		}
+
+		return 1;
+	}
+
+	return 0;
+}
+
+static int _dns_server_dns64_select_ipv4(struct dns_request *child_request, struct dns_dns64 *dns64,
+										 unsigned char *out_ipv4)
+{
+	struct dns_ip_address *addr_map = NULL;
+	struct hlist_node *tmp = NULL;
+	unsigned long bucket = 0;
+	int found = 0;
+
+	/* prefer the speed-selected best ip if it is not excluded. */
+	if (child_request->has_ip == 1 && _dns_server_dns64_is_exclude_ip(dns64, child_request->ip_addr) == 0) {
+		memcpy(out_ipv4, child_request->ip_addr, DNS_RR_A_LEN);
+		return 1;
+	}
+
+	pthread_mutex_lock(&child_request->ip_map_lock);
+	hash_for_each_safe(child_request->ip_map, bucket, tmp, addr_map, node)
+	{
+		if (addr_map->addr_type != DNS_T_A) {
+			continue;
+		}
+
+		if (_dns_server_dns64_is_exclude_ip(dns64, addr_map->ip_addr) == 1) {
+			continue;
+		}
+
+		memcpy(out_ipv4, addr_map->ip_addr, DNS_RR_A_LEN);
+		found = 1;
+		break;
+	}
+	pthread_mutex_unlock(&child_request->ip_map_lock);
+
+	return found;
+}
+
 static enum DNS_CHILD_POST_RESULT
 _dns_server_process_dns64_callback(struct dns_request *request, struct dns_request *child_request, int is_first_resp)
 {
@@ -104,6 +165,9 @@ _dns_server_process_dns64_callback(struct dns_request *request, struct dns_reque
 	struct hlist_node *tmp = NULL;
 	uint32_t key = 0;
 	int addr_len = 0;
+	unsigned char dns64_ipv4[DNS_RR_A_LEN];
+	int has_dns64_ipv4 = 0;
+	int child_has_usable_ip = 0;
 
 	if (request->has_ip == 1) {
 		if (memcmp(request->ip_addr, request->conf->dns_dns64.prefix, 12) != 0) {
@@ -121,7 +185,12 @@ _dns_server_process_dns64_callback(struct dns_request *request, struct dns_reque
 		request->ttl_cname = child_request->ttl_cname;
 	}
 
-	if (child_request->has_ip == 0 && request->has_ip == 0) {
+	if (child_request->has_ip == 1) {
+		has_dns64_ipv4 = _dns_server_dns64_select_ipv4(child_request, &request->conf->dns_dns64, dns64_ipv4);
+	}
+	child_has_usable_ip = (child_request->has_ip == 1 && has_dns64_ipv4 == 1);
+
+	if (child_has_usable_ip == 0 && request->has_ip == 0) {
 		request->rcode = child_request->rcode;
 		if (child_request->has_soa) {
 			memcpy(&request->soa, &child_request->soa, sizeof(struct dns_soa));
@@ -136,10 +205,10 @@ _dns_server_process_dns64_callback(struct dns_request *request, struct dns_reque
 		return DNS_CHILD_POST_FAIL;
 	}
 
-	if (request->has_ip == 0 && child_request->has_ip == 1) {
+	if (request->has_ip == 0 && child_has_usable_ip == 1) {
 		request->rcode = child_request->rcode;
 		memcpy(request->ip_addr, request->conf->dns_dns64.prefix, 12);
-		memcpy(request->ip_addr + 12, child_request->ip_addr, 4);
+		memcpy(request->ip_addr + 12, dns64_ipv4, 4);
 		request->ip_ttl = child_request->ip_ttl;
 		request->has_ip = 1;
 		request->has_soa = 0;
@@ -161,6 +230,10 @@ _dns_server_process_dns64_callback(struct dns_request *request, struct dns_reque
 		if (addr_map->addr_type == DNS_T_A) {
 			addr_len = DNS_RR_A_LEN;
 		} else {
+			continue;
+		}
+
+		if (_dns_server_dns64_is_exclude_ip(&request->conf->dns_dns64, addr_map->ip_addr) == 1) {
 			continue;
 		}
 

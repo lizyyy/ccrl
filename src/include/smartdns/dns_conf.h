@@ -60,6 +60,7 @@ extern "C" {
 #define DNS_MAX_CONF_CNAME_LEN 256
 #define MAX_QTYPE_NUM 65535
 #define DNS_MAX_REPLY_IP_NUM 8
+#define DNS_MAX_DNS64_EXCLUDE_IP 32
 #define DNS_MAX_QUERY_LIMIT 65535
 #define DNS_DEFAULT_CHECKPOINT_TIME (3600 * 24)
 #define DNS_MAX_SERVE_EXPIRED_TIME (3600 * 24 * 365)
@@ -484,9 +485,16 @@ struct dns_conf_ipset_nftset {
 	struct dns_nftset_names nftset_no_speed;
 };
 
+struct dns_dns64_exclude_ip {
+	unsigned char ipv4_addr[DNS_RR_A_LEN];
+	uint32_t mask_len;
+};
+
 struct dns_dns64 {
 	unsigned char prefix[DNS_RR_AAAA_LEN];
 	uint32_t prefix_len;
+	struct dns_dns64_exclude_ip exclude_ip[DNS_MAX_DNS64_EXCLUDE_IP];
+	int exclude_ip_num;
 };
 
 struct dns_conf_group {

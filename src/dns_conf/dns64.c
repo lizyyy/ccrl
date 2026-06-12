@@ -63,6 +63,58 @@ errout:
 	return -1;
 }
 
+int _config_dns64_exclude_ip(void *data, int argc, char *argv[])
+{
+	prefix_t prefix;
+	char *subnet = NULL;
+	const char *errmsg = NULL;
+	void *p = NULL;
+	struct dns_dns64 *dns64 = NULL;
+
+	if (argc <= 1) {
+		return -1;
+	}
+
+	subnet = argv[1];
+	dns64 = &(_config_current_rule_group()->dns_dns64);
+
+	if (strncmp(subnet, "-", 2U) == 0) {
+		dns64->exclude_ip_num = 0;
+		memset(dns64->exclude_ip, 0, sizeof(dns64->exclude_ip));
+		return 0;
+	}
+
+	p = prefix_pton(subnet, -1, &prefix, &errmsg);
+	if (p == NULL) {
+		tlog(TLOG_ERROR, "dns64-exclude-ip %s is invalid: %s", subnet, errmsg ? errmsg : "");
+		goto errout;
+	}
+
+	if (prefix.family != AF_INET) {
+		tlog(TLOG_ERROR, "dns64-exclude-ip %s is not ipv4", subnet);
+		goto errout;
+	}
+
+	if (prefix.bitlen > 32) {
+		tlog(TLOG_ERROR, "dns64-exclude-ip %s is not valid", subnet);
+		goto errout;
+	}
+
+	if (dns64->exclude_ip_num >= DNS_MAX_DNS64_EXCLUDE_IP) {
+		tlog(TLOG_ERROR, "dns64-exclude-ip too many entries, max is %d", DNS_MAX_DNS64_EXCLUDE_IP);
+		goto errout;
+	}
+
+	memcpy(dns64->exclude_ip[dns64->exclude_ip_num].ipv4_addr, &prefix.add.sin.s_addr, DNS_RR_A_LEN);
+	dns64->exclude_ip[dns64->exclude_ip_num].mask_len = prefix.bitlen;
+	dns64->exclude_ip_num++;
+
+	return 0;
+
+errout:
+	return -1;
+}
+
 static void _dns_conf_dns64_setup_ipv4only_arpa_rule(void)
 {
 	_config_domain_rule_flag_set(DNS64_IPV4ONLY_APRA_DOMAIN, DOMAIN_FLAG_DUALSTACK_SELECT, 0);
