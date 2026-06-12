@@ -176,8 +176,11 @@ class SignedUrlsJsonItem(BaseModel, extra="ignore"):
 SignedUrlsJsonResponse = TypeAdapter(list[SignedUrlsJsonItem])
 
 
-class CreateSignedUploadUrlOptions(BaseModel, extra="ignore"):
-    upsert: str
+CreateSignedUploadUrlOptions = TypedDict(
+    "CreateSignedUploadUrlOptions",
+    {"upsert": bool},
+    total=False,
+)
 
 
 UploadSignedUrlFileOptions = TypedDict(

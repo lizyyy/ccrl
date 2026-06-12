@@ -719,6 +719,75 @@ def test_client_create_signed_upload_url_error(
             storage_file_client.create_signed_upload_url("test.txt")
 
 
+@pytest.mark.parametrize(
+    "options, expected_upsert",
+    [
+        ({"upsert": True}, "true"),
+        ({"upsert": False}, None),
+        (None, None),
+    ],
+    ids=["dict-upsert-true", "dict-upsert-false", "no-options"],
+)
+def test_client_create_signed_upload_url_upsert_header(
+    storage_file_client: SyncBucketProxy,
+    options: dict,
+    expected_upsert: str,
+) -> None:
+    """Ensure x-upsert header is set correctly for dict-style options."""
+    mock_response = Mock(spec=Response)
+    mock_response.json.return_value = {
+        "url": "https://example.com/upload/sign/test.txt?token=abc123"
+    }
+
+    with patch.object(
+        storage_file_client._client, "request", new_callable=Mock
+    ) as mock_request:
+        mock_request.return_value = mock_response
+
+        storage_file_client.create_signed_upload_url("test.txt", options)
+
+        mock_request.assert_called_once()
+        call_kwargs = mock_request.call_args
+        sent_headers = call_kwargs.kwargs.get("headers") or call_kwargs[1].get(
+            "headers", {}
+        )
+        if expected_upsert is not None:
+            assert sent_headers.get("x-upsert") == expected_upsert
+        else:
+            assert "x-upsert" not in sent_headers
+
+
+def test_client_create_signed_upload_url_object_options(
+    storage_file_client: SyncBucketProxy,
+) -> None:
+    """Ensure x-upsert header works with legacy object-style options (BaseModel)."""
+    from pydantic import BaseModel
+
+    class LegacyOptions(BaseModel):
+        upsert: str = "true"
+
+    mock_response = Mock(spec=Response)
+    mock_response.json.return_value = {
+        "url": "https://example.com/upload/sign/test.txt?token=abc123"
+    }
+
+    with patch.object(
+        storage_file_client._client, "request", new_callable=Mock
+    ) as mock_request:
+        mock_request.return_value = mock_response
+
+        storage_file_client.create_signed_upload_url(
+            "test.txt", LegacyOptions(upsert="true")
+        )
+
+        mock_request.assert_called_once()
+        call_kwargs = mock_request.call_args
+        sent_headers = call_kwargs.kwargs.get("headers") or call_kwargs[1].get(
+            "headers", {}
+        )
+        assert sent_headers.get("x-upsert") == "true"
+
+
 def test_client_create_signed_urls_with_download(
     storage_file_client: SyncBucketProxy, multi_file: list[FileForTesting]
 ) -> None:

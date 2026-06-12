@@ -110,8 +110,16 @@ class SyncBucketActionsMixin:
             Additional options for the upload url creation.
         """
         headers: dict[str, str] = dict()
-        if options is not None and options.upsert:
-            headers.update({"x-upsert": options.upsert})
+        if options is not None:
+            upsert = (
+                options.get("upsert")
+                if isinstance(options, dict)
+                else getattr(options, "upsert", None)
+            )
+            if upsert:
+                headers["x-upsert"] = (
+                    str(upsert).lower() if isinstance(upsert, bool) else str(upsert)
+                )
 
         path_parts = relative_path_to_parts(path)
         response = self._request(
