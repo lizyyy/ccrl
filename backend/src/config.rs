@@ -402,6 +402,50 @@ mod tests {
 		env::remove_var("RCH__PROXY__PORT");
 	}
 
+	#[tokio::test]
+	#[serial]
+	async fn test_load_config_rejects_unknown_override_proxy() {
+		// An override that references a proxy which is not defined in
+		// `overrides.proxies` (nor via the top-level `proxy`) must fail at
+		// startup, instead of silently falling back to no proxy at request time.
+		env::set_var("RCH__OVERRIDES__MIMECAST__TYPE", "smtp");
+		env::set_var("RCH__OVERRIDES__MIMECAST__PROXY", "does-not-exist");
+
+		let result = load_config().await;
+
+		env::remove_var("RCH__OVERRIDES__MIMECAST__TYPE");
+		env::remove_var("RCH__OVERRIDES__MIMECAST__PROXY");
+
+		assert!(
+			result.is_err(),
+			"load_config should reject an override referencing an unknown proxy"
+		);
+	}
+
+	#[tokio::test]
+	#[serial]
+	async fn test_load_config_accepts_known_override_proxy() {
+		// The same override loads fine once the referenced proxy is defined,
+		// preserving the existing provider-override behavior.
+		env::set_var("RCH__OVERRIDES__PROXIES__PROXY1__HOST", "my-proxy");
+		env::set_var("RCH__OVERRIDES__PROXIES__PROXY1__PORT", "1080");
+		env::set_var("RCH__OVERRIDES__MIMECAST__TYPE", "smtp");
+		env::set_var("RCH__OVERRIDES__MIMECAST__PROXY", "proxy1");
+
+		let result = load_config().await;
+
+		env::remove_var("RCH__OVERRIDES__PROXIES__PROXY1__HOST");
+		env::remove_var("RCH__OVERRIDES__PROXIES__PROXY1__PORT");
+		env::remove_var("RCH__OVERRIDES__MIMECAST__TYPE");
+		env::remove_var("RCH__OVERRIDES__MIMECAST__PROXY");
+
+		assert!(
+			result.is_ok(),
+			"load_config should accept an override referencing a defined proxy: {:?}",
+			result
+		);
+	}
+
 	#[test]
 	fn test_deserialize_verif_method() {
 		let toml = r#"
@@ -518,6 +562,7 @@ type = "smtp"
 	}
 
 	#[tokio::test]
+	#[serial]
 	async fn test_env_vars() {
 		env::set_var("RCH__BACKEND_NAME", "test-backend");
 		env::set_var("RCH__STORAGE__POSTGRES__DB_URL", "test2");

@@ -195,6 +195,30 @@ impl VerifMethod {
 			}
 		};
 
+		match &self.mimecast {
+			MimecastVerifMethod::Smtp(c) => {
+				if let Some(proxy_id) = &c.proxy {
+					self.proxies.get(proxy_id).ok_or_else(|| {
+						VerifMethodError::InvalidProxies(format!(
+							"Invalid Mimecast proxy {proxy_id}"
+						))
+					})?;
+				}
+			}
+		};
+
+		match &self.proofpoint {
+			ProofpointVerifMethod::Smtp(c) => {
+				if let Some(proxy_id) = &c.proxy {
+					self.proxies.get(proxy_id).ok_or_else(|| {
+						VerifMethodError::InvalidProxies(format!(
+							"Invalid Proofpoint proxy {proxy_id}"
+						))
+					})?;
+				}
+			}
+		};
+
 		if let YahooVerifMethod::Smtp(c) = &self.yahoo {
 			if let Some(proxy_id) = &c.proxy {
 				self.proxies.get(proxy_id).ok_or_else(|| {
@@ -456,6 +480,31 @@ mod tests {
 
 		assert!(verif_method.validate_proxies().is_err());
 
+		// Test invalid Mimecast proxy. This is a regression test: Mimecast was
+		// previously not validated, so a dangling reference passed silently.
+		let verif_method = VerifMethod {
+			proxies: proxies.clone(),
+			mimecast: MimecastVerifMethod::Smtp(VerifMethodSmtpConfig {
+				proxy: Some("proxy3".to_string()),
+				..Default::default()
+			}),
+			..Default::default()
+		};
+
+		assert!(verif_method.validate_proxies().is_err());
+
+		// Test invalid Proofpoint proxy. Same regression as Mimecast above.
+		let verif_method = VerifMethod {
+			proxies: proxies.clone(),
+			proofpoint: ProofpointVerifMethod::Smtp(VerifMethodSmtpConfig {
+				proxy: Some("proxy3".to_string()),
+				..Default::default()
+			}),
+			..Default::default()
+		};
+
+		assert!(verif_method.validate_proxies().is_err());
+
 		// Test valid proxies.
 		let verif_method = VerifMethod {
 			proxies,
@@ -469,6 +518,14 @@ mod tests {
 			}),
 			hotmailb2c: HotmailB2CVerifMethod::Smtp(VerifMethodSmtpConfig {
 				proxy: Some("proxy1".to_string()),
+				..Default::default()
+			}),
+			mimecast: MimecastVerifMethod::Smtp(VerifMethodSmtpConfig {
+				proxy: Some("proxy1".to_string()),
+				..Default::default()
+			}),
+			proofpoint: ProofpointVerifMethod::Smtp(VerifMethodSmtpConfig {
+				proxy: Some("proxy2".to_string()),
 				..Default::default()
 			}),
 			yahoo: YahooVerifMethod::Smtp(VerifMethodSmtpConfig {
