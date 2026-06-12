@@ -3,6 +3,7 @@ package org.jsmart.zerocode.core.kafka.helper;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.Test;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -29,6 +30,24 @@ public class KafkaFileRecordHelperTest {
 
         long lineCount = Files.lines(Paths.get(relativeFileName)).count();
         assertThat(lineCount, is(2L));
+    }
+
+    @Test
+    public void test_fileDump_simpleFileName_currentDir() throws IOException {
+        String simpleFileName = "demo_current_dir_dump.txt";
+        File file = new File(simpleFileName);
+        try {
+            ConsumerRecord record = new ConsumerRecord("topic.y", 0, 0, "key", "value");
+            List<ConsumerRecord> records = new ArrayList<>();
+            records.add(record);
+
+            KafkaFileRecordHelper.dumpRawRecordsIfEnabled(simpleFileName, records);
+
+            long lineCount = Files.lines(Paths.get(simpleFileName)).count();
+            assertThat(lineCount, is(1L));
+        } finally {
+            file.delete();
+        }
     }
 
     // Caused by: java.lang.RuntimeException: Create file '//////zerocode/target/temp/demo2.txt'

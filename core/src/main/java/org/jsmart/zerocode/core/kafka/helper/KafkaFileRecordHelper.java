@@ -97,11 +97,12 @@ public class KafkaFileRecordHelper {
     private static File createCascadeIfNotExisting(String fileName) {
         try {
             Path path = Paths.get(fileName);
-            Files.createDirectories(path.getParent());
+            Path parent = path.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
 
-            File file = new File(fileName);
-
-            return file;
+            return new File(fileName);
         } catch (IOException exx) {
             throw new RuntimeException("Create file '" + fileName + "' Exception" + exx);
         }
