@@ -96,21 +96,28 @@ TEST_CASE( "validate length and extended length are correctly set", "[web_socket
     WebSocketMessage upper_limit( WebSocketMessage::OpCode::TEXT_FRAME, upper_limit_data );
     REQUIRE( upper_limit.get_length( ) == 125 );
     REQUIRE( upper_limit.get_extended_length( ) == 0 );
-    
+
     string upper_limit_exceeded_data( 126, 'x' );
     WebSocketMessage upper_limit_exceeded( WebSocketMessage::OpCode::TEXT_FRAME, upper_limit_exceeded_data );
     REQUIRE( upper_limit_exceeded.get_length( ) == 126 );
     REQUIRE( upper_limit_exceeded.get_extended_length( ) == 126 );
-    
+
     string upper_extend_limit_data( 65534, 's' );
     WebSocketMessage upper_extend_limit( WebSocketMessage::OpCode::TEXT_FRAME, upper_extend_limit_data );
     REQUIRE( upper_extend_limit.get_length( ) == 126 );
     REQUIRE( upper_extend_limit.get_extended_length( ) == 65534 );
-    
-    string upper_extend_limit_exceeded_data( 65535, 'Y' );
-    WebSocketMessage upper_extend_limit_exceeded( WebSocketMessage::OpCode::TEXT_FRAME, upper_extend_limit_exceeded_data );
-    REQUIRE( upper_extend_limit_exceeded.get_length( ) == 127 );
-    REQUIRE( upper_extend_limit_exceeded.get_extended_length( ) == 65535 );
+
+    // RFC 6455: 65535 fits in a 16-bit extended length (0xFFFF), marker 126.
+    string exact_16bit_max_data( 65535, 'Y' );
+    WebSocketMessage exact_16bit_max( WebSocketMessage::OpCode::TEXT_FRAME, exact_16bit_max_data );
+    REQUIRE( exact_16bit_max.get_length( ) == 126 );
+    REQUIRE( exact_16bit_max.get_extended_length( ) == 65535 );
+
+    // 65536 overflows 16-bit, requires 64-bit extended length, marker 127.
+    string overflow_16bit_data( 65536, 'Z' );
+    WebSocketMessage overflow_16bit( WebSocketMessage::OpCode::TEXT_FRAME, overflow_16bit_data );
+    REQUIRE( overflow_16bit.get_length( ) == 127 );
+    REQUIRE( overflow_16bit.get_extended_length( ) == 65536 );
 }
 
 int main( int argc, char* argv[] )

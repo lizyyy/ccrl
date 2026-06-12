@@ -5,6 +5,7 @@
 //System Includes
 #include <cstdint>
 #include <memory>
+#include <string>
 
 //Project Includes
 #include <corvusoft/restbed/byte.hpp>
@@ -17,6 +18,8 @@
 
 //System Namespaces
 using std::byte;
+using std::string;
+using std::uint8_t;
 using std::uint64_t;
 
 //Project Namespaces
@@ -58,6 +61,92 @@ TEST_CASE( "web socket parse rejects a frame truncated before its mask", "[web_s
     WebSocketManagerImpl manager;
 
     REQUIRE( manager.parse( frame ) == nullptr );
+}
+
+TEST_CASE( "web socket compose/parse roundtrip at payload boundary 125", "[web_socket]" )
+{
+    // 125 bytes: maximum single-byte length (no extended length field).
+    const string payload( 125, 'A' );
+    const auto original = std::make_shared< WebSocketMessage >(
+        WebSocketMessage::OpCode::TEXT_FRAME, payload );
+
+    WebSocketManagerImpl manager;
+    const auto frame = manager.compose( original );
+    const auto decoded = manager.parse( frame );
+
+    REQUIRE( decoded not_eq nullptr );
+    REQUIRE( decoded->get_length( ) == 125 );
+    REQUIRE( decoded->get_extended_length( ) == 0 );
+    REQUIRE( decoded->get_data( ).size( ) == 125 );
+}
+
+TEST_CASE( "web socket compose/parse roundtrip at payload boundary 126", "[web_socket]" )
+{
+    // 126 bytes: minimum payload that requires 16-bit extended length (marker 126).
+    const string payload( 126, 'B' );
+    const auto original = std::make_shared< WebSocketMessage >(
+        WebSocketMessage::OpCode::TEXT_FRAME, payload );
+
+    WebSocketManagerImpl manager;
+    const auto frame = manager.compose( original );
+    const auto decoded = manager.parse( frame );
+
+    REQUIRE( decoded not_eq nullptr );
+    REQUIRE( decoded->get_length( ) == 126 );
+    REQUIRE( decoded->get_extended_length( ) == 126 );
+    REQUIRE( decoded->get_data( ).size( ) == 126 );
+
+    // Verify the second byte in the frame is the 16-bit marker (0x7E = 126).
+    REQUIRE( static_cast<uint8_t>( frame[ 1 ] & std::byte{ 0x7F } ) == 126 );
+}
+
+TEST_CASE( "web socket compose/parse roundtrip at payload boundary 65535", "[web_socket]" )
+{
+    // 65535 bytes: maximum 16-bit extended length (0xFFFF). Must use marker 126,
+    // NOT marker 127 (which would waste 6 extra bytes in the header).
+    const string payload( 65535, 'C' );
+    const auto original = std::make_shared< WebSocketMessage >(
+        WebSocketMessage::OpCode::TEXT_FRAME, payload );
+
+    REQUIRE( original->get_length( ) == 126 );
+    REQUIRE( original->get_extended_length( ) == 65535 );
+
+    WebSocketManagerImpl manager;
+    const auto frame = manager.compose( original );
+    const auto decoded = manager.parse( frame );
+
+    REQUIRE( decoded not_eq nullptr );
+    REQUIRE( decoded->get_length( ) == 126 );
+    REQUIRE( decoded->get_extended_length( ) == 65535 );
+    REQUIRE( decoded->get_data( ).size( ) == 65535 );
+
+    // Frame header: [FIN+opcode, 0x7E, hi, lo] = 4 bytes for unmasked 16-bit length.
+    REQUIRE( static_cast<uint8_t>( frame[ 1 ] & std::byte{ 0x7F } ) == 126 );
+    REQUIRE( frame.size( ) == 4 + 65535 );
+}
+
+TEST_CASE( "web socket compose/parse roundtrip at payload boundary 65536", "[web_socket]" )
+{
+    // 65536 bytes: one past the 16-bit maximum. Must use marker 127 (64-bit extended).
+    const string payload( 65536, 'D' );
+    const auto original = std::make_shared< WebSocketMessage >(
+        WebSocketMessage::OpCode::TEXT_FRAME, payload );
+
+    REQUIRE( original->get_length( ) == 127 );
+    REQUIRE( original->get_extended_length( ) == 65536 );
+
+    WebSocketManagerImpl manager;
+    const auto frame = manager.compose( original );
+    const auto decoded = manager.parse( frame );
+
+    REQUIRE( decoded not_eq nullptr );
+    REQUIRE( decoded->get_length( ) == 127 );
+    REQUIRE( decoded->get_extended_length( ) == 65536 );
+    REQUIRE( decoded->get_data( ).size( ) == 65536 );
+
+    // Frame header: [FIN+opcode, 0x7F, 8 length bytes] = 10 bytes for unmasked 64-bit length.
+    REQUIRE( static_cast<uint8_t>( frame[ 1 ] & std::byte{ 0x7F } ) == 127 );
+    REQUIRE( frame.size( ) == 10 + 65536 );
 }
 
 int main( int argc, char* argv[] )
