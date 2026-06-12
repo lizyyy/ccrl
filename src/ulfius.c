@@ -1642,6 +1642,30 @@ int ulfius_set_upload_file_callback_function(struct _u_instance * u_instance,
   }
 }
 
+int ulfius_set_default_header(struct _u_instance * u_instance, const char * key, const char * value) {
+  if (u_instance != NULL && u_instance->default_headers != NULL && key != NULL && value != NULL) {
+    return u_map_put(u_instance->default_headers, key, value);
+  } else {
+    return U_ERROR_PARAMS;
+  }
+}
+
+int ulfius_remove_default_header(struct _u_instance * u_instance, const char * key) {
+  if (u_instance != NULL && u_instance->default_headers != NULL && key != NULL) {
+    return u_map_remove_from_key(u_instance->default_headers, key);
+  } else {
+    return U_ERROR_PARAMS;
+  }
+}
+
+int ulfius_clean_default_headers(struct _u_instance * u_instance) {
+  if (u_instance != NULL && u_instance->default_headers != NULL) {
+    return u_map_empty(u_instance->default_headers);
+  } else {
+    return U_ERROR_PARAMS;
+  }
+}
+
 void ulfius_clean_instance(struct _u_instance * u_instance) {
   if (u_instance != NULL) {
     ulfius_clean_endpoint_list(u_instance->endpoint_list);

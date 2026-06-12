@@ -545,6 +545,36 @@ int ulfius_set_upload_file_callback_function(struct _u_instance * u_instance,
                                              void * cls);
 
 /**
+ * ulfius_set_default_header
+ * Set a default header that will be added to all responses sent by the instance
+ * If the header key already exists in the default headers, its value is replaced
+ * A default header can be overridden in a callback function by setting a header
+ * with the same key in the response, using ulfius_add_header_to_response
+ * @param u_instance pointer to a struct _u_instance that describe its port and bind address
+ * @param key the header name to set as default, must not be NULL or empty
+ * @param value the header value to set as default, must not be NULL
+ * @return U_OK on success
+ */
+int ulfius_set_default_header(struct _u_instance * u_instance, const char * key, const char * value);
+
+/**
+ * ulfius_remove_default_header
+ * Remove a default header from the instance, identified by its key
+ * @param u_instance pointer to a struct _u_instance that describe its port and bind address
+ * @param key the header name to remove from the default headers, must not be NULL
+ * @return U_OK on success, U_ERROR_NOT_FOUND if the key isn't in the default headers
+ */
+int ulfius_remove_default_header(struct _u_instance * u_instance, const char * key);
+
+/**
+ * ulfius_clean_default_headers
+ * Remove all the default headers from the instance
+ * @param u_instance pointer to a struct _u_instance that describe its port and bind address
+ * @return U_OK on success
+ */
+int ulfius_clean_default_headers(struct _u_instance * u_instance);
+
+/**
  * @}
  */
 

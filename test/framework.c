@@ -4865,6 +4865,16 @@ int callback_function_empty(const struct _u_request * request, struct _u_respons
   return U_CALLBACK_CONTINUE;
 }
 
+int callback_function_default_header_override(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(request);
+  UNUSED(user_data);
+  // Override one of the instance default headers and add a callback-specific one
+  ulfius_add_header_to_response(response, "X-Default-One", "from-callback");
+  ulfius_add_header_to_response(response, "X-Callback", "cb");
+  ulfius_set_string_body_response(response, 200, "override");
+  return U_CALLBACK_CONTINUE;
+}
+
 int callback_function_return_url(const struct _u_request * request, struct _u_response * response, void * user_data) {
   UNUSED(user_data);
   ulfius_set_string_body_response(response, 200, request->http_url);
@@ -5579,6 +5589,98 @@ START_TEST(test_ulfius_simple_endpoint)
   ulfius_init_response(&response);
   ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
   ck_assert_int_eq(response.status, 200);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
+START_TEST(test_ulfius_default_headers)
+{
+  struct _u_instance u_instance;
+  struct _u_request request;
+  struct _u_response response;
+  int i;
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+
+  // Add instance-level default headers
+  ck_assert_int_eq(ulfius_set_default_header(&u_instance, "X-Default-One", "value-one"), U_OK);
+  ck_assert_int_eq(ulfius_set_default_header(&u_instance, "X-Default-Two", "value-two"), U_OK);
+
+  // Repeated setting of the same key overwrites the previous value
+  ck_assert_int_eq(ulfius_set_default_header(&u_instance, "X-Default-One", "value-one-updated"), U_OK);
+
+  // Parameter validation
+  ck_assert_int_eq(ulfius_set_default_header(NULL, "X-Key", "X-Value"), U_ERROR_PARAMS);
+  ck_assert_int_eq(ulfius_set_default_header(&u_instance, NULL, "X-Value"), U_ERROR_PARAMS);
+  ck_assert_int_eq(ulfius_set_default_header(&u_instance, "X-Key", NULL), U_ERROR_PARAMS);
+
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "default", NULL, 0, &callback_function_empty, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "override", NULL, 0, &callback_function_default_header_override, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  // Multiple requests: default headers must be present and consistent on every response
+  for (i = 0; i < 3; i++) {
+    ulfius_init_request(&request);
+    request.http_url = o_strdup("http://localhost:8080/default");
+    ulfius_init_response(&response);
+    ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+    ck_assert_int_eq(response.status, 200);
+    ck_assert_ptr_ne(u_map_get_case(response.map_header, "X-Default-One"), NULL);
+    ck_assert_str_eq(u_map_get_case(response.map_header, "X-Default-One"), "value-one-updated");
+    ck_assert_str_eq(u_map_get_case(response.map_header, "X-Default-Two"), "value-two");
+    ulfius_clean_request(&request);
+    ulfius_clean_response(&response);
+  }
+
+  // A callback can override a default header and add its own one, without breaking either behavior
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/override");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_str_eq(u_map_get_case(response.map_header, "X-Default-One"), "from-callback"); // callback overrides default
+  ck_assert_str_eq(u_map_get_case(response.map_header, "X-Callback"), "cb");               // callback-set header preserved
+  ck_assert_str_eq(u_map_get_case(response.map_header, "X-Default-Two"), "value-two");     // untouched default preserved
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // Remove a single default header; subsequent responses no longer carry it
+  ck_assert_int_eq(ulfius_remove_default_header(&u_instance, "X-Default-Two"), U_OK);
+  ck_assert_int_eq(ulfius_remove_default_header(&u_instance, "X-Does-Not-Exist"), U_ERROR_NOT_FOUND);
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/default");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_str_eq(u_map_get_case(response.map_header, "X-Default-One"), "value-one-updated");
+  ck_assert_int_eq(u_map_has_key_case(response.map_header, "X-Default-Two"), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // Clear all default headers; responses carry none of them
+  ck_assert_int_eq(ulfius_clean_default_headers(&u_instance), U_OK);
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/default");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_int_eq(u_map_has_key_case(response.map_header, "X-Default-One"), 0);
+  ck_assert_int_eq(u_map_has_key_case(response.map_header, "X-Default-Two"), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // After clearing, the default headers map is still usable
+  ck_assert_int_eq(ulfius_set_default_header(&u_instance, "X-Fresh", "fresh"), U_OK);
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/default");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_str_eq(u_map_get_case(response.map_header, "X-Fresh"), "fresh");
   ulfius_clean_request(&request);
   ulfius_clean_response(&response);
 
@@ -7112,6 +7214,7 @@ static Suite *ulfius_suite(void)
   s = suite_create("Ulfius framework function tests");
   tc_core = tcase_create("test_ulfius_framework");
   tcase_add_test(tc_core, test_ulfius_simple_endpoint);
+  tcase_add_test(tc_core, test_ulfius_default_headers);
 #if MHD_VERSION >= 0x00095208
   tcase_add_test(tc_core, test_ulfius_net_type_endpoint);
 #endif

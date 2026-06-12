@@ -299,6 +299,42 @@ Since Ulfius 2.6, you can bind to IPv4 connections, IPv6 or both. By default, `u
 
 If you bind your instance to an address, you **MUST** set the port number to `struct sockaddr_in.sport` because the `struct _u_instance.port` will be ignored.
 
+#### Default headers <a name="default-headers"></a>
+
+You can set headers that will be automatically added to all the responses sent by the instance. These default headers are copied into every response before the endpoint callback functions are run, so a callback can still override a default header (or add its own) by setting a header with the same key in its response, using `ulfius_add_header_to_response`.
+
+```C
+/**
+ * ulfius_set_default_header
+ * Set a default header that will be added to all responses sent by the instance
+ * If the header key already exists in the default headers, its value is replaced
+ * A default header can be overridden in a callback function by setting a header
+ * with the same key in the response, using ulfius_add_header_to_response
+ * u_instance: pointer to a struct _u_instance that describe its port and bind address
+ * key: the header name to set as default, must not be NULL or empty
+ * value: the header value to set as default, must not be NULL
+ * return U_OK on success
+ */
+int ulfius_set_default_header(struct _u_instance * u_instance, const char * key, const char * value);
+
+/**
+ * ulfius_remove_default_header
+ * Remove a default header from the instance, identified by its key
+ * u_instance: pointer to a struct _u_instance that describe its port and bind address
+ * key: the header name to remove from the default headers, must not be NULL
+ * return U_OK on success, U_ERROR_NOT_FOUND if the key isn't in the default headers
+ */
+int ulfius_remove_default_header(struct _u_instance * u_instance, const char * key);
+
+/**
+ * ulfius_clean_default_headers
+ * Remove all the default headers from the instance
+ * u_instance: pointer to a struct _u_instance that describe its port and bind address
+ * return U_OK on success
+ */
+int ulfius_clean_default_headers(struct _u_instance * u_instance);
+```
+
 ### Endpoint structure <a name="endpoint-structure"></a>
 
 The `struct _u_endpoint` is defined as:
