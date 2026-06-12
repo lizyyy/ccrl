@@ -83,30 +83,46 @@ class AsyncClientOptions(ClientOptions):
         storage: Optional[AsyncSupportedStorage] = None,
         realtime: Optional[RealtimeClientOptions] = None,
         httpx_client: Optional[AsyncHttpxClient] = None,
-        postgrest_client_timeout: Union[
-            int, float, Timeout
-        ] = DEFAULT_POSTGREST_CLIENT_TIMEOUT,
-        storage_client_timeout: int = DEFAULT_STORAGE_CLIENT_TIMEOUT,
+        postgrest_client_timeout: Union[int, float, Timeout, None] = None,
+        storage_client_timeout: Optional[int] = None,
+        function_client_timeout: Optional[int] = None,
         flow_type: Optional[AuthFlowType] = None,
     ) -> "AsyncClientOptions":
         """Create a new SupabaseClientOptions with changes"""
         client_options = AsyncClientOptions()
-        client_options.schema = schema or self.schema
-        client_options.headers = headers or self.headers
+        client_options.schema = schema if schema is not None else self.schema
+        client_options.headers = headers if headers is not None else self.headers
         client_options.auto_refresh_token = (
-            auto_refresh_token or self.auto_refresh_token
+            auto_refresh_token
+            if auto_refresh_token is not None
+            else self.auto_refresh_token
         )
-        client_options.persist_session = persist_session or self.persist_session
-        client_options.storage = storage or self.storage
-        client_options.realtime = realtime or self.realtime
-        client_options.httpx_client = httpx_client or self.httpx_client
+        client_options.persist_session = (
+            persist_session
+            if persist_session is not None
+            else self.persist_session
+        )
+        client_options.storage = storage if storage is not None else self.storage
+        client_options.realtime = realtime if realtime is not None else self.realtime
+        client_options.httpx_client = (
+            httpx_client if httpx_client is not None else self.httpx_client
+        )
         client_options.postgrest_client_timeout = (
-            postgrest_client_timeout or self.postgrest_client_timeout
+            postgrest_client_timeout
+            if postgrest_client_timeout is not None
+            else self.postgrest_client_timeout
         )
         client_options.storage_client_timeout = (
-            storage_client_timeout or self.storage_client_timeout
+            storage_client_timeout
+            if storage_client_timeout is not None
+            else self.storage_client_timeout
         )
-        client_options.flow_type = flow_type or self.flow_type
+        client_options.function_client_timeout = (
+            function_client_timeout
+            if function_client_timeout is not None
+            else self.function_client_timeout
+        )
+        client_options.flow_type = flow_type if flow_type is not None else self.flow_type
         return client_options
 
 
@@ -126,28 +142,44 @@ class SyncClientOptions(ClientOptions):
         storage: Optional[SyncSupportedStorage] = None,
         realtime: Optional[RealtimeClientOptions] = None,
         httpx_client: Optional[SyncHttpxClient] = None,
-        postgrest_client_timeout: Union[
-            int, float, Timeout
-        ] = DEFAULT_POSTGREST_CLIENT_TIMEOUT,
-        storage_client_timeout: int = DEFAULT_STORAGE_CLIENT_TIMEOUT,
+        postgrest_client_timeout: Union[int, float, Timeout, None] = None,
+        storage_client_timeout: Optional[int] = None,
+        function_client_timeout: Optional[int] = None,
         flow_type: Optional[AuthFlowType] = None,
     ) -> "SyncClientOptions":
         """Create a new SupabaseClientOptions with changes"""
         client_options = SyncClientOptions()
-        client_options.schema = schema or self.schema
-        client_options.headers = headers or self.headers
+        client_options.schema = schema if schema is not None else self.schema
+        client_options.headers = headers if headers is not None else self.headers
         client_options.auto_refresh_token = (
-            auto_refresh_token or self.auto_refresh_token
+            auto_refresh_token
+            if auto_refresh_token is not None
+            else self.auto_refresh_token
         )
-        client_options.persist_session = persist_session or self.persist_session
-        client_options.storage = storage or self.storage
-        client_options.realtime = realtime or self.realtime
-        client_options.httpx_client = httpx_client or self.httpx_client
+        client_options.persist_session = (
+            persist_session
+            if persist_session is not None
+            else self.persist_session
+        )
+        client_options.storage = storage if storage is not None else self.storage
+        client_options.realtime = realtime if realtime is not None else self.realtime
+        client_options.httpx_client = (
+            httpx_client if httpx_client is not None else self.httpx_client
+        )
         client_options.postgrest_client_timeout = (
-            postgrest_client_timeout or self.postgrest_client_timeout
+            postgrest_client_timeout
+            if postgrest_client_timeout is not None
+            else self.postgrest_client_timeout
         )
         client_options.storage_client_timeout = (
-            storage_client_timeout or self.storage_client_timeout
+            storage_client_timeout
+            if storage_client_timeout is not None
+            else self.storage_client_timeout
         )
-        client_options.flow_type = flow_type or self.flow_type
+        client_options.function_client_timeout = (
+            function_client_timeout
+            if function_client_timeout is not None
+            else self.function_client_timeout
+        )
+        client_options.flow_type = flow_type if flow_type is not None else self.flow_type
         return client_options
