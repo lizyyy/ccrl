@@ -197,6 +197,25 @@ public class BasicHttpClientTest {
     }
 
     @Test
+    public void willHandleNoContentResponse() throws Exception {
+        WireMock.configureFor(9073);
+        givenThat(get(urlEqualTo("/no-content"))
+                .willReturn(aResponse()
+                        .withStatus(204)));
+
+        CloseableHttpClient httpClient = HttpClients.createDefault();
+        HttpGet request = new HttpGet("http://localhost:9073" + "/no-content");
+
+        CloseableHttpResponse closeableHttpResponse = httpClient.execute(request);
+
+        BasicHttpClient basicHttpClient = new BasicHttpClient();
+        javax.ws.rs.core.Response response = basicHttpClient.handleResponse(closeableHttpResponse);
+
+        assertThat(response.getStatus(), is(204));
+        assertThat(response.getEntity(), CoreMatchers.nullValue());
+    }
+
+    @Test
     public void willMockDefaultResponseEncoding() throws Exception {
 
         final String response = "utf-8 encoded text";
