@@ -84,6 +84,8 @@ namespace restbed
                 void ipc_listen( void ) const;
                 
                 void create_ipc_session( const std::shared_ptr< asio::local::stream_protocol::socket >& socket, const std::error_code& error ) const;
+
+                void purge_stale_ipc_socket( const std::string& location ) const;
 #endif
                 
                 std::string sanitise_path( const std::string& path ) const;

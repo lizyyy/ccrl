@@ -15,6 +15,10 @@
 #include <algorithm>
 #include <functional>
 
+#ifdef BUILD_IPC
+    #include <sys/stat.h>
+#endif
+
 //Project Includes
 #include "corvusoft/restbed/uri.hpp"
 #include "corvusoft/restbed/logger.hpp"
@@ -277,8 +281,8 @@ namespace restbed
         void ServiceImpl::ipc_start( void )
         {
             const string location = m_settings->get_ipc_path( );
-            ::remove( location.data( ) );
-            
+            purge_stale_ipc_socket( location );
+
             m_ipc_acceptor = make_shared< stream_protocol::acceptor >( *m_io_context, stream_protocol::endpoint( location ) );
             m_ipc_acceptor->set_option( socket_base::reuse_address( m_settings->get_reuse_address( ) ) );
             m_ipc_acceptor->listen( m_settings->get_connection_limit( ) );
@@ -286,7 +290,49 @@ namespace restbed
             
             log( Logger::INFO, std::format( "Service accepting HTTP connections at '{}'.",  location ) );
         }
-        
+
+        void ServiceImpl::purge_stale_ipc_socket( const string& location ) const
+        {
+            struct stat status;
+
+            if ( ::stat( location.data( ), &status ) not_eq 0 )
+            {
+                //Nothing exists at the path (or it is inaccessible); leave it for the bind to create or report.
+                return;
+            }
+
+            if ( not S_ISSOCK( status.st_mode ) )
+            {
+                //The path is occupied by something that is not a socket; never destroy it.
+                //Let the subsequent bind surface the conflict instead of clobbering the file.
+                return;
+            }
+
+            //The path is a socket. Probe it to distinguish a stale leftover from a live listener.
+            stream_protocol::socket probe( *m_io_context );
+            error_code connect_error;
+            probe.connect( stream_protocol::endpoint( location ), connect_error );
+
+            error_code ignored;
+            probe.close( ignored );
+
+            if ( not connect_error )
+            {
+                //A peer accepted the connection: another process is actively listening here, so removing
+                //the socket would silently break that service. Refuse rather than hijack the path.
+                throw runtime_error( std::format( "Refusing to remove IPC socket '{}': another process is actively listening on it.", location ) );
+            }
+
+            if ( connect_error == asio::error::connection_refused )
+            {
+                //The socket exists but nobody is listening: it is stale (e.g. left behind by a service
+                //that exited abnormally). Removing it lets us rebind so the service can restart cleanly.
+                ::remove( location.data( ) );
+            }
+
+            //Any other error (e.g. permission denied) is treated conservatively: leave the file untouched.
+        }
+
         void ServiceImpl::ipc_listen( void ) const
         {
             auto socket = make_shared< stream_protocol::socket >( *m_io_context );
