@@ -1,0 +1,44 @@
+[package]
+name = "rustunnel-client"
+version = "0.8.1"
+edition = "2021"
+description = "CLI client for rustunnel — open-source secure tunnel server. Expose local HTTP/HTTPS/TCP/UDP services from your machine to a public URL."
+keywords = ["tunnel", "ngrok", "cli", "webhook", "reverse-proxy"]
+categories = ["command-line-utilities", "network-programming", "development-tools"]
+license = "AGPL-3.0"
+repository = "https://github.com/joaoh82/rustunnel"
+homepage = "https://rustunnel.com"
+readme = "../../README.md"
+
+[[bin]]
+name = "rustunnel"
+path = "src/main.rs"
+
+[dependencies]
+rustunnel-protocol = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+tokio-tungstenite = { workspace = true }
+tokio-rustls = { workspace = true }
+rustls = { workspace = true }
+yamux = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+futures-util = { workspace = true }
+tokio-util = { workspace = true }
+chrono = { workspace = true }
+clap = { workspace = true }
+serde_yaml = { workspace = true }
+console = { workspace = true }
+indicatif = { workspace = true }
+rand = { workspace = true }
+dirs = { workspace = true }
+reqwest = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+quinn = { workspace = true }
+socket2 = { workspace = true }
+rcgen = { workspace = true }
