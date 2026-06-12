@@ -146,14 +146,17 @@ def _render_modify_table(
         lines = []
         if render_as_batch:
             with autogen_context._within_batch():
-                lines.append(
-                    "with op.batch_alter_table(%r, schema=%r) as batch_op:"
-                    % (op.table_name, op.schema)
-                )
+                op_lines = []
                 for t_op in op.ops:
                     t_lines = render_op(autogen_context, t_op)
-                    lines.extend(t_lines)
-                lines.append("")
+                    op_lines.extend(t_lines)
+                if op_lines:
+                    lines.append(
+                        "with op.batch_alter_table(%r, schema=%r) as "
+                        "batch_op:" % (op.table_name, op.schema)
+                    )
+                    lines.extend(op_lines)
+                    lines.append("")
         else:
             for t_op in op.ops:
                 t_lines = render_op(autogen_context, t_op)
