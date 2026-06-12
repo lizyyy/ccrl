@@ -241,7 +241,16 @@ proxy on a client with FTP proxy support. Username format is one of
 .BR include
 \fI<path>\fR
 .br
- Include config file
+ Include config file. Path may contain shell-style glob patterns
+(*, ?, []) to load multiple configuration files at once.
+Files matching a glob pattern are loaded in sorted (lexicographic) order.
+If a glob pattern matches no files, a warning is printed but no error
+is raised. A path without wildcard characters is treated as a literal
+filename and produces an error if the file does not exist.
+.br
+Example:
+.br
+ include /etc/3proxy/conf.d/*.cfg
 
 .br
 .BR config

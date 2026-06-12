@@ -1,0 +1,16 @@
+# Minimal verification config for glob include support
+# Usage:  3proxy cfg/3proxy.cfg.glob.test
+#
+# Expected behavior:
+#   1. Literal include loads conf.d/01-logging.cfg (backward compat)
+#   2. Glob include loads all *.cfg files in sorted order
+#   3. Glob with no matches prints a warning but does not fail
+
+# 1) Literal single-file include (backward compatible)
+include cfg/conf.d/01-logging.cfg
+
+# 2) Glob include — loads all .cfg fragments in sorted order
+include cfg/conf.d/*.cfg
+
+# 3) Glob with no matches — should warn but not fail
+include cfg/conf.d/nonexistent-*.cfg

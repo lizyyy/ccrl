@@ -18,6 +18,7 @@ void pcre_install(void);
 #include <sys/resource.h>
 #include <pwd.h>
 #include <grp.h>
+#include <glob.h>
 #ifndef NOPLUGINS
 #include <dlfcn.h>
 #endif
@@ -390,17 +391,151 @@ static int h_config(int argc, unsigned char **argv){
 	return 0;
 }
 
-static int h_include(int argc, unsigned char **argv){
-	int res;
-	FILE *fp1;
-
-	fp1 = fopen((char *)argv[1], "r");
-	if(!fp1){
-		fprintf(stderr, "Unable to open included file: %s\n", argv[1]);
-		return 1;
+static int has_wildcard(const char *path) {
+	for (; *path; path++) {
+		if (*path == '*' || *path == '?' || *path == '[') return 1;
 	}
-	res = readconfig(fp1);
-	fclose(fp1);
+	return 0;
+}
+
+static int h_include(int argc, unsigned char **argv){
+	int res = 0;
+	FILE *fp1;
+	char *pattern = (char *)argv[1];
+
+#ifndef _WIN32
+	if (!has_wildcard(pattern)) {
+		fp1 = fopen(pattern, "r");
+		if(!fp1){
+			fprintf(stderr, "Unable to open included file: %s\n", pattern);
+			return 1;
+		}
+		res = readconfig(fp1);
+		fclose(fp1);
+		return res;
+	}
+	{
+		glob_t g;
+		size_t i;
+		int gres = glob(pattern, 0, NULL, &g);
+		if (gres == GLOB_NOMATCH) {
+			fprintf(stderr, "Warning: no files match include pattern: %s\n", pattern);
+			return 0;
+		}
+		if (gres != 0) {
+			fprintf(stderr, "glob() error for pattern: %s\n", pattern);
+			return 1;
+		}
+		for (i = 0; i < g.gl_pathc; i++) {
+			fp1 = fopen(g.gl_pathv[i], "r");
+			if (!fp1) {
+				fprintf(stderr, "Unable to open included file: %s\n", g.gl_pathv[i]);
+				globfree(&g);
+				return 1;
+			}
+			res = readconfig(fp1);
+			fclose(fp1);
+			if (res) {
+				globfree(&g);
+				return res;
+			}
+		}
+		globfree(&g);
+	}
+#else
+	if (!has_wildcard(pattern)) {
+		fp1 = fopen(pattern, "r");
+		if(!fp1){
+			fprintf(stderr, "Unable to open included file: %s\n", pattern);
+			return 1;
+		}
+		res = readconfig(fp1);
+		fclose(fp1);
+		return res;
+	}
+	{
+		WIN32_FIND_DATA ffd;
+		HANDLE hFind;
+		char dirpart[260];
+		char fullpath[260];
+		char **matches = NULL;
+		int nmatches = 0;
+		int cap = 16;
+		char *lastsep = NULL;
+		char *p;
+		int i;
+
+		for (p = pattern; *p; p++) {
+			if (*p == '/' || *p == '\\') lastsep = p;
+		}
+		if (lastsep) {
+			size_t dirlen = (lastsep - pattern) + 1;
+			memcpy(dirpart, pattern, dirlen);
+			dirpart[dirlen] = '\0';
+		} else {
+			dirpart[0] = '\0';
+		}
+
+		matches = malloc(cap * sizeof(char *));
+		if (!matches) return 1;
+
+		hFind = FindFirstFile(pattern, &ffd);
+		if (hFind == INVALID_HANDLE_VALUE) {
+			fprintf(stderr, "Warning: no files match include pattern: %s\n", pattern);
+			free(matches);
+			return 0;
+		}
+		do {
+			if (ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+			snprintf(fullpath, sizeof(fullpath), "%s%s", dirpart, ffd.cFileName);
+			if (nmatches >= cap) {
+				cap *= 2;
+				char **tmp = realloc(matches, cap * sizeof(char *));
+				if (!tmp) {
+					FindClose(hFind);
+					for (i = 0; i < nmatches; i++) free(matches[i]);
+					free(matches);
+					return 1;
+				}
+				matches = tmp;
+			}
+			matches[nmatches] = strdup(fullpath);
+			if (!matches[nmatches]) {
+				FindClose(hFind);
+				for (i = 0; i < nmatches; i++) free(matches[i]);
+				free(matches);
+				return 1;
+			}
+			nmatches++;
+		} while (FindNextFile(hFind, &ffd));
+		FindClose(hFind);
+
+		if (nmatches == 0) {
+			fprintf(stderr, "Warning: no files match include pattern: %s\n", pattern);
+			free(matches);
+			return 0;
+		}
+		qsort(matches, nmatches, sizeof(char *), (int(*)(const void*,const void*))strcmp);
+		for (i = 0; i < nmatches; i++) {
+			fp1 = fopen(matches[i], "r");
+			if (!fp1) {
+				fprintf(stderr, "Unable to open included file: %s\n", matches[i]);
+				for (; i < nmatches; i++) free(matches[i]);
+				free(matches);
+				return 1;
+			}
+			res = readconfig(fp1);
+			fclose(fp1);
+			free(matches[i]);
+			if (res) {
+				for (++i; i < nmatches; i++) free(matches[i]);
+				free(matches);
+				return res;
+			}
+		}
+		free(matches);
+	}
+#endif
 	return res;
 }
 

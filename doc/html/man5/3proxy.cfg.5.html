@@ -249,7 +249,14 @@ username, otherwise do not change original FTP user name</p>
 
 <p style="margin-left:6%; margin-top: 1em"><b>include</b>
 <i>&lt;path&gt;</i> <br>
-Include config file</p>
+Include config file. Path may contain shell-style glob patterns
+(*, ?, []) to load multiple configuration files at once.
+Files matching a glob pattern are loaded in sorted (lexicographic) order.
+If a glob pattern matches no files, a warning is printed but no error
+is raised. A path without wildcard characters is treated as a literal
+filename and produces an error if the file does not exist. <br>
+Example: <br>
+<code>include /etc/3proxy/conf.d/*.cfg</code></p>
 
 <p style="margin-left:6%; margin-top: 1em"><b>config</b>
 <i>&lt;path&gt;</i> <br>

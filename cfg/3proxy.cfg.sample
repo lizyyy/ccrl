@@ -7,6 +7,9 @@
 #system "echo Hello world!"
 # you may use system to execute some external command if proxy starts
 
+# Include all .cfg fragments from a directory (loaded in sorted order):
+# include /etc/3proxy/conf.d/*.cfg
+
 # We can configure nservers to avoid unsafe gethostbyname() usage
 nserver 10.1.2.1
 nserver 10.2.2.2
