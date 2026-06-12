@@ -1137,6 +1137,39 @@ memory shortage, you can try to experiment with negative values.
 .SH PLUGINS
 
 .br
+.BR plugindir
+\fI<path_to_plugin_directory>\fR
+.br
+ Sets the directory where 3proxy searches for plugin shared libraries when
+the
+.B plugin
+directive specifies a bare filename (without path separators).
+This directive should appear before any
+.B plugin
+directives that rely on it.
+.br
+ Plugin search order for bare filenames:
+.br
+  1. Directory set by
+.B plugindir
+(runtime configuration)
+.br
+  2. Compile-time default plugin directory (typically
+.IR /usr/local/3proxy/libexec )
+.br
+  3. System library search path (fallback, same as older versions)
+.br
+ If
+.I path_to_shared_library
+contains a path separator (e.g.
+.IR / )
+or a Windows drive letter, it is used as-is without any directory search.
+.br
+ Security: paths containing
+.B ..
+components are always rejected to prevent directory traversal.
+
+.br
 .BR plugin
 \fI<path_to_shared_library>\fR \fI<function_to_call>\fR [\fI<arg1>\fR ...]
 .br
@@ -1146,6 +1179,21 @@ as
  int functions_to_call(struct pluginlink * pl, int argc, char * argv[]);
 .br
  function_to_call must return 0 in case of success, value > 0 to indicate error.
+.br
+ When
+.I path_to_shared_library
+is a bare filename (no path separators), 3proxy searches for the library in the
+plugin directory configured by
+.B plugindir
+or the compile-time default. See
+.B plugindir
+for the full search order.
+.br
+Example:
+.br
+ plugin FilePlugin.ld.so file_plugin
+.br
+ plugin /opt/custom/lib/MyPlugin.ld.so my_plugin
 
 .br
 .BR filtermaxsize

@@ -44,6 +44,9 @@ ifeq ($(PCRE_CHECK), true)
     PCRE_LIBS = -Wl,-Bstatic -lpcre2-8 -Wl,-Bdynamic
 endif
 
+PLUGIN_DIR ?= /usr/local/libexec/3proxy
+CFLAGS += -DDEFAULT_PLUGINDIR=\"$(PLUGIN_DIR)\"
+
 include Makefile.inc
 
 allplugins:

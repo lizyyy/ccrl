@@ -194,6 +194,7 @@ struct extparam conf = {
 	.authfuncs = NULL,
 	.stdlog = NULL,
 	.demanddialprog = NULL,
+	.plugindir = NULL,
 	.stringtable = NULL,
 	.logtime = (time_t)0,
 	.time = (time_t)0,

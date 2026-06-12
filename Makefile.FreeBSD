@@ -66,6 +66,11 @@ ifeq ($(PAM_CHECK), true)
     PLUGINS += PamAuth
 endif
 
+PLUGIN_DIR ?= /usr/local/libexec/3proxy
+ifneq ($(STATIC), true)
+    CFLAGS += -DDEFAULT_PLUGINDIR=\"$(PLUGIN_DIR)\"
+endif
+
 include Makefile.inc
 
 DESTDIR		?=

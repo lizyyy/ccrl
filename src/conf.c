@@ -23,6 +23,10 @@ void pcre_install(void);
 #endif
 #endif
 
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+
 #ifndef DEFAULTCONFIG
 #define DEFAULTCONFIG conf.stringtable[25]
 #endif
@@ -1451,6 +1455,155 @@ static int h_authcache(int argc, unsigned char **argv){
 	return 0;
 }
 
+static int h_plugindir(int argc, unsigned char **argv){
+	if(conf.plugindir) free(conf.plugindir);
+	conf.plugindir = strdup((char *)argv[1]);
+	if(!conf.plugindir) return 21;
+	return 0;
+}
+
+#ifndef NOPLUGINS
+/*
+ * has_path_component - check if string contains a directory separator
+ * Returns non-zero if path contains '/' (Unix) or '\' or drive letter (Windows)
+ */
+static int has_path_component(const char *path) {
+#ifdef _WIN32
+	return strchr(path, '\\') || strchr(path, '/') ||
+		(isalpha((unsigned char)path[0]) && path[1] == ':');
+#else
+	return strchr(path, '/') != NULL;
+#endif
+}
+
+/*
+ * has_dotdot - security check: detect ".." path traversal components
+ */
+static int has_dotdot(const char *path) {
+	const char *p = path;
+	while ((p = strstr(p, "..")) != NULL) {
+		/* Check it's a path component, not part of a filename like "file..so" */
+		int left_ok = (p == path) || p[-1] == '/'
+#ifdef _WIN32
+			|| p[-1] == '\\'
+#endif
+			;
+		int right_ok = (p[2] == '\0') || p[2] == '/'
+#ifdef _WIN32
+			|| p[2] == '\\'
+#endif
+			;
+		if (left_ok && right_ok) return 1;
+		p += 2;
+	}
+	return 0;
+}
+
+/*
+ * resolve_plugin_path - resolve plugin filename to a full path
+ *
+ * Resolution order (for bare filenames only):
+ *   1. conf.plugindir (runtime config)
+ *   2. DEFAULT_PLUGINDIR (compile-time)
+ *   3. Bare filename (system dlopen search, backward compatible)
+ *
+ * If the input already contains a path separator or drive letter, it is used as-is.
+ * Paths containing ".." traversal components are always rejected.
+ *
+ * Returns: 0 on success, non-zero on error.
+ * On success, 'outbuf' contains the resolved path (up to bufsz-1 chars).
+ */
+static int resolve_plugin_path(const char *filename, char *outbuf, size_t bufsz) {
+	size_t len;
+
+	/* Security: reject ".." traversal in all cases */
+	if (has_dotdot(filename)) {
+		fprintf(stderr, "plugin: rejected path containing '..': %s\n", filename);
+		return 1;
+	}
+
+	/* Explicit path (contains separator) — use as-is */
+	if (has_path_component(filename)) {
+		len = strlen(filename);
+		if (len >= bufsz) {
+			fprintf(stderr, "plugin: path too long (%zu bytes): %s\n", len, filename);
+			return 2;
+		}
+		strcpy(outbuf, filename);
+		return 0;
+	}
+
+	/* Bare filename — search in plugin directories */
+	if (conf.plugindir) {
+		int n = snprintf(outbuf, bufsz, "%s/%s", conf.plugindir, filename);
+		if (n < 0 || (size_t)n >= bufsz) {
+			fprintf(stderr, "plugin: resolved path too long: %s/%s\n",
+				conf.plugindir, filename);
+			return 2;
+		}
+#ifndef _WIN32
+		{
+			char resolved[PATH_MAX];
+			if (realpath(outbuf, resolved)) {
+				char dir_resolved[PATH_MAX];
+				if (realpath(conf.plugindir, dir_resolved)) {
+					size_t dirlen = strlen(dir_resolved);
+					if (strncmp(resolved, dir_resolved, dirlen) != 0 ||
+					    (resolved[dirlen] != '/' && resolved[dirlen] != '\0')) {
+						fprintf(stderr,
+							"plugin: resolved path escapes plugin directory: %s\n",
+							filename);
+						return 3;
+					}
+				}
+			}
+			/* If realpath fails, file may not exist yet — let dlopen report */
+		}
+#endif
+		return 0;
+	}
+
+#ifdef DEFAULT_PLUGINDIR
+	{
+		int n = snprintf(outbuf, bufsz, "%s/%s", DEFAULT_PLUGINDIR, filename);
+		if (n < 0 || (size_t)n >= bufsz) {
+			fprintf(stderr, "plugin: resolved path too long: %s/%s\n",
+				DEFAULT_PLUGINDIR, filename);
+			return 2;
+		}
+#ifndef _WIN32
+		{
+			char resolved[PATH_MAX];
+			if (realpath(outbuf, resolved)) {
+				char dir_resolved[PATH_MAX];
+				if (realpath(DEFAULT_PLUGINDIR, dir_resolved)) {
+					size_t dirlen = strlen(dir_resolved);
+					if (strncmp(resolved, dir_resolved, dirlen) != 0 ||
+					    (resolved[dirlen] != '/' && resolved[dirlen] != '\0')) {
+						fprintf(stderr,
+							"plugin: resolved path escapes plugin directory: %s\n",
+							filename);
+						return 3;
+					}
+				}
+			}
+		}
+#endif
+		return 0;
+	}
+#endif
+
+	/* Fallback: bare filename, rely on system dlopen search */
+	len = strlen(filename);
+	if (len >= bufsz) {
+		fprintf(stderr, "plugin: filename too long: %s\n", filename);
+		return 2;
+	}
+	strcpy(outbuf, filename);
+	return 0;
+}
+#endif /* NOPLUGINS */
+
 static int h_plugin(int argc, unsigned char **argv){
 #ifdef WITH_SSL
 	if(argc >= 3 && !strcmp((char *)argv[2], "ssl_plugin")){
@@ -1465,17 +1618,25 @@ static int h_plugin(int argc, unsigned char **argv){
 #ifdef NOPLUGINS
 	return 999;
 #else
+	char pluginpath[PATH_MAX];
+	const char *loadpath;
+
+	if (resolve_plugin_path((char *)argv[1], pluginpath, sizeof(pluginpath))) {
+		return 1;
+	}
+	loadpath = pluginpath;
+
 #ifdef _WIN32
 	HINSTANCE hi;
 	FARPROC fp;
 
 #ifdef _WINCE
-	hi = LoadLibraryW((LPCWSTR)CEToUnicode(argv[1]));
+	hi = LoadLibraryW((LPCWSTR)CEToUnicode(loadpath));
 #else
-	hi = LoadLibrary((char *)argv[1]);
+	hi = LoadLibrary(loadpath);
 #endif
 	if(!hi) {
-		fprintf(stderr, "Failed to load %s, code %d\n", argv[1], (int)GetLastError());
+		fprintf(stderr, "Failed to load %s, code %d\n", loadpath, (int)GetLastError());
 		return 1;
 	}
 #ifdef _WINCE
@@ -1484,13 +1645,13 @@ static int h_plugin(int argc, unsigned char **argv){
 	fp = GetProcAddress(hi, (char *)argv[2]);
 #endif
 	if(!fp) {
-		printf("%s not found in %s, code: %d\n", argv[2], argv[1], (int)GetLastError());
+		printf("%s not found in %s, code: %d\n", argv[2], loadpath, (int)GetLastError());
 		return 2;
 	}
 	return (*(PLUGINFUNC)fp)(&pluginlink, argc - 2, (char **)argv + 2);
-#else	
+#else
 	void *hi, *fp;
-	hi = dlopen((char *)argv[1], RTLD_LAZY);
+	hi = dlopen(loadpath, RTLD_LAZY);
 	if(!hi) {
 	    fprintf(stderr, "%s", dlerror());
 	    return 1;
@@ -1677,9 +1838,9 @@ struct commands commandhandlers[]={
 	{commandhandlers+66, "tlspr", h_proxy, 1, 0},
 	{commandhandlers+67, "maxseg", h_maxseg, 2, 2},
 #ifndef NORADIUS
-	{commandhandlers+68, "radius", h_radius, 3, 0},
+	{commandhandlers+69, "radius", h_radius, 3, 0},
 #endif
-	{specificcommands, 	 "", h_noop, 1, 0}
+	{specificcommands, 	 "plugindir", h_plugindir, 2, 2}
 };
 
 int parsestr (unsigned char *str, unsigned char **argm, int nitems, unsigned char ** buff, int *inbuf, int *bufsize){

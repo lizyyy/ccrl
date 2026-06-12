@@ -95,6 +95,14 @@ endif()
 # Platform-independent position independent code for shared libraries
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# Default plugin directory for runtime plugin lookup
+if(NOT WIN32)
+    set(3PROXY_PLUGIN_DIR "${CMAKE_INSTALL_FULL_LIBDIR}/3proxy" CACHE PATH "Default plugin directory")
+else()
+    set(3PROXY_PLUGIN_DIR "${CMAKE_INSTALL_FULL_BINDIR}" CACHE PATH "Default plugin directory")
+endif()
+add_compile_definitions(DEFAULT_PLUGINDIR="${3PROXY_PLUGIN_DIR}")
+
 # Platform detection and configuration
 if(WIN32)
     # Windows-specific configuration

@@ -713,6 +713,7 @@ struct extparam {
 	struct auth *authfuncs;
 	FILE *stdlog;
 	char* demanddialprog;
+	char* plugindir;
 	unsigned char **stringtable;
 	time_t logtime, time;
 	unsigned logdumpsrv, logdumpcli;

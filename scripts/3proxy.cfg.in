@@ -6,6 +6,9 @@ pidfile /var/run/3proxy/3proxy.pid
 #log /logs/3proxy-%y%m%d.log D
 #rotate 60
 
+# plugin search directory (default: @3PROXY_PLUGIN_DIR@)
+#plugindir @3PROXY_PLUGIN_DIR@
+
 
 #nscache 65536
 #nserver 8.8.8.8

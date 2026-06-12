@@ -2,6 +2,8 @@ nscache 65536
 nserver 8.8.8.8
 nserver 8.8.4.4
 
+plugindir /libexec
+
 config /conf/3proxy.cfg
 monitor /conf/3proxy.cfg
 

@@ -13,8 +13,13 @@ some privileged ports to be used by 3proxy, use setgid/setuid commands inside
 3proxy.cfg immediately after the last occurrence of a service bound to a
 privileged port in the configuration file (setgid must precede setuid).
 <li>Always use full paths in the configuration file.
+<li>Use the 'plugindir' directive to set a dedicated plugin directory, and
+ensure that directory is writable only by the administrator. Plugin paths
+containing '..' traversal components are rejected, and resolved paths are
+validated to stay within the configured plugin directory.
 <li>Try to avoid 'strong' authentication, because only cleartext
 authentication is currently available.
+<li>Immediately report all service crashes to the developers.
 <li>Always specify internal and external interfaces.
 <li>Always limit connections to the internal network and localhost (to 127.0.0.1 and
 all interfaces) with ACLs. Be careful, because the BIND command in SOCKS requires the

@@ -11,12 +11,12 @@
 # podman run --read-only -p 3129:3129 -v /path/to/local/config/directory:/etc/3proxy --name 3proxy.busybox 3proxy.busybox
 #
 # use "log" without pathname in config to log to stdout.
-# plugins are located in /usr/local/3proxy/libexec (/libexec for chroot config)
-# symlinked as /lib and /lib64 in both root and chroot configurations, so no need
-# to specify full path to plugin.
-#
-# Since 0.9.6 image is distroless, no reason to use chroot, chroot
-# configuration is supported for compatibility only.
+# plugins are located in /usr/local/3proxy/libexec and are resolved
+# automatically via the compile-time DEFAULT_PLUGINDIR, so no need
+# to specify full paths in config. Example:
+#   plugin FilePlugin.ld.so file_plugin
+# You can also override the plugin directory at runtime with:
+#   plugindir /path/to/plugins
 
 
 FROM docker.io/gcc AS buildenv
@@ -38,15 +38,16 @@ RUN cd 3proxy &&\
  cp bin/3proxy /dist/bin &&\
  cp bin/*.so /dist/usr/local/3proxy/libexec &&\
  cp scripts/3proxy.cfg.inchroot /dist/etc/3proxy/3proxy.cfg
-RUN cd /dist &&\
- ln -s /lib lib64 &&\
- ln -s /lib usr/lib &&\
- ln -s /lib usr/lib64
+# Add plugindir to default config so plugin short names resolve correctly
+RUN sed -i '1i plugindir /usr/local/3proxy/libexec' /dist/etc/3proxy/3proxy.cfg
+# Copy dynamic linker and required runtime libraries for the busybox image
 RUN cp /lib/ld-*.so.* /dist/usr/local/3proxy/libexec || true
 RUN cp /lib64/ld-*.so.* /dist/usr/local/3proxy/libexec || true
 RUN cp "/lib/`gcc -dumpmachine`"/libdl.so.* /dist/usr/local/3proxy/libexec
 
 FROM docker.io/busybox:glibc
 COPY --from=buildenv /dist /
-RUN ln -sf /usr/local/3proxy/libexec/* /lib/ && cd /usr/local/3proxy/ && ln -s libexec lib && ln -s libexec lib64 && mkdir usr && ln -s libexec usr/lib && ln -s libexec usr//lib64
+# Link runtime libraries into standard paths for the dynamic linker
+RUN ln -sf /usr/local/3proxy/libexec/ld-*.so.* /lib/ 2>/dev/null || true && \
+    ln -sf /usr/local/3proxy/libexec/libdl.so.* /lib/ 2>/dev/null || true
 CMD ["/bin/3proxy", "/etc/3proxy/3proxy.cfg"]

@@ -69,6 +69,10 @@ PAM_CHECK ?= $(shell echo "\#include <security/pam_appl.h>\\n int main(){return 
 ifeq ($(PAM_CHECK), true)
     PLUGINS += PamAuth
 endif
+PLUGIN_DIR ?= /usr/local/3proxy/libexec
+ifneq ($(STATIC), true)
+    CFLAGS += -DDEFAULT_PLUGINDIR=\"$(PLUGIN_DIR)\"
+endif
 include Makefile.inc
 
 allplugins:
