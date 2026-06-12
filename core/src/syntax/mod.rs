@@ -123,12 +123,18 @@ pub fn get_similar_mail_provider(syntax: &mut SyntaxDetails) {
 		let distance = levenshtein(&syntax.domain, possible_provider);
 
 		if distance < 3 {
-			// Return full address
-			syntax.suggestion = Some(format!(
-				"{}@{}",
-				syntax.username,
-				String::from(*possible_provider),
-			));
+			// When the suggested provider is Gmail, apply Gmail normalization
+			// (remove dots, strip sub-address `+tag`, lowercase) so the
+			// suggestion is consistent with `normalized_email`.
+			syntax.suggestion = Some(if *possible_provider == "gmail.com" {
+				normalize_email(&syntax.username, possible_provider)
+			} else {
+				format!(
+					"{}@{}",
+					syntax.username,
+					String::from(*possible_provider),
+				)
+			});
 			break;
 		}
 	}
@@ -195,5 +201,36 @@ mod tests {
 		};
 		get_similar_mail_provider(&mut syntax);
 		assert_eq!(syntax.suggestion, Some("test@gmail.com".to_string()))
+	}
+
+	#[test]
+	fn should_normalize_gmail_username_in_suggestion() {
+		// Dots, sub-address (`+tag`), and uppercase should all be normalized
+		// when the suggested provider is Gmail.
+		let mut syntax = SyntaxDetails {
+			address: Some(EmailAddress::new("A.B+tag@gmali.com".into()).unwrap()),
+			domain: "gmali.com".into(),
+			is_valid_syntax: true,
+			username: "A.B+tag".into(),
+			normalized_email: Some("A.B+tag@gmali.com".into()),
+			suggestion: None,
+		};
+		get_similar_mail_provider(&mut syntax);
+		assert_eq!(syntax.suggestion, Some("ab@gmail.com".to_string()))
+	}
+
+	#[test]
+	fn should_not_normalize_username_for_non_gmail_suggestion() {
+		// Non-Gmail providers must keep the original username untouched.
+		let mut syntax = SyntaxDetails {
+			address: Some(EmailAddress::new("A.B+tag@yaho.com".into()).unwrap()),
+			domain: "yaho.com".into(),
+			is_valid_syntax: true,
+			username: "A.B+tag".into(),
+			normalized_email: Some("A.B+tag@yaho.com".into()),
+			suggestion: None,
+		};
+		get_similar_mail_provider(&mut syntax);
+		assert_eq!(syntax.suggestion, Some("A.B+tag@yahoo.com".to_string()))
 	}
 }
