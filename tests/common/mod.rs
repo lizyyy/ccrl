@@ -178,6 +178,14 @@ pub struct TestServerOpts {
     /// the client's version-gate falls through to solo registration
     /// without spamming `decode_frame` warnings.
     pub server_version_override: Option<String>,
+    /// SQLite location for the per-instance `captured_requests` store.
+    /// Defaults to `":memory:"` for most tests, but a plain `":memory:"`
+    /// pool gives every connection its *own* private database — so
+    /// directly-seeded rows are invisible to the dashboard's read
+    /// connection. Tests that need to seed/replay captured requests pass
+    /// a file path (or shared-cache URI) here so all pool connections
+    /// observe the same data. See `start_with_capture_path`.
+    pub captured_path: String,
 }
 
 /// A running server instance with all components live on random ports.
