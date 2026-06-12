@@ -206,6 +206,95 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
 
     http://example.com[:port]/dir/streamname.mpd
 
+### 优雅下线通知
+
+`publish_graceful_shutdown` 指令可在发布端断流时向播放端发送优雅下线通知。
+
+#### 指令
+
+**语法**: `publish_graceful_shutdown on|off;`
+
+**默认值**: `publish_graceful_shutdown off;`
+
+**上下文**: `rtmp`, `server`, `application`
+
+启用后, 当发布端停止推流时, 所有播放端 (RTMP 和 HTTP-FLV) 会被优雅地通知并断开连接, 而不是无限期地等待新的发布端。
+
+#### 行为
+
+- **RTMP 播放端**: 收到 `NetStream.Play.Stop` 状态消息后关闭连接
+- **HTTP-FLV 播放端**: HTTP 响应被正确终止 (如使用块传输则发送块结束标记) 后关闭连接
+- **默认 (off)**: 播放端等待新的发布端 (如果 `idle_streams on`) 或被立即断开 (如果 `idle_streams off`)
+
+#### 与其他指令的关系
+
+- **`play_restart`**: 如果两者都启用, `publish_graceful_shutdown` 优先生效 (连接被关闭, 不会重启)
+- **`idle_streams`**: 无论 `idle_streams` 设置如何都生效。即使 `idle_streams on`, 播放端也会被关闭
+- **`publish_notify`**: 如果启用, 关闭前会发送 `NetStream.Play.UnpublishNotify`
+
+#### 配置示例
+
+```nginx
+rtmp {
+    server {
+        listen 1935;
+
+        application live {
+            live on;
+            publish_graceful_shutdown on;
+        }
+    }
+}
+```
+
+#### 使用 FFmpeg 和 FFplay 验证
+
+**1. 启动 RTMP 发布端**
+
+```bash
+ffmpeg -re -i input.mp4 -c copy -f flv rtmp://localhost:1935/live/test
+```
+
+**2. 启动 RTMP 播放端 (在另一个终端)**
+
+```bash
+ffplay rtmp://localhost:1935/live/test
+```
+
+**3. 启动 HTTP-FLV 播放端 (在另一个终端)**
+
+```bash
+ffplay "http://localhost:8080/live?app=live&stream=test"
+```
+
+**4. 停止发布端**
+
+在 FFmpeg 发布端终端按 `Ctrl+C` 或 `q`。
+
+**预期行为 (当 `publish_graceful_shutdown on`)**
+
+- **RTMP 播放端 (ffplay)**: 应在 1-2 秒内优雅退出, 显示 "EOF" 或类似消息
+- **HTTP-FLV 播放端 (ffplay)**: 应在 1-2 秒内优雅退出, 显示 "EOF" 或类似消息
+- 两个播放端都不应无限期挂起等待流
+
+**预期行为 (当 `publish_graceful_shutdown off` - 默认)**
+
+- **RTMP 播放端**: 继续等待新的发布端 (如果 `idle_streams on`)
+- **HTTP-FLV 播放端**: 继续等待新的发布端 (如果 `idle_streams on`)
+
+#### 调试日志
+
+启用调试日志以观察优雅下线过程:
+
+```nginx
+error_log logs/error.log debug;
+```
+
+查找如下日志消息:
+```
+live: graceful shutdown
+```
+
 ## 示例图片
 
 ### RTMP ([JW Player](https://www.jwplayer.com)) & HTTP-FLV ([VLC](http://www.videolan.org))

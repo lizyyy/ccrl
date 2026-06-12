@@ -206,6 +206,95 @@ Since some players don't support HTTP chunked transmission, it's better to speci
 
     http://example.com[:port]/dir/streamname.mpd
 
+### Graceful Shutdown Notification
+
+The `publish_graceful_shutdown` directive enables graceful notification when a publisher disconnects.
+
+#### Directive
+
+**Syntax**: `publish_graceful_shutdown on|off;`
+
+**Default**: `publish_graceful_shutdown off;`
+
+**Context**: `rtmp`, `server`, `application`
+
+When enabled, all subscribers (RTMP and HTTP-FLV) are gracefully notified and disconnected when the publisher stops streaming, instead of waiting indefinitely for a new publisher.
+
+#### Behavior
+
+- **RTMP players**: Receive `NetStream.Play.Stop` status message, then connection is closed
+- **HTTP-FLV players**: HTTP response is properly terminated (chunked tail sent if applicable), then connection is closed
+- **Default (off)**: Subscribers wait for a new publisher (if `idle_streams on`) or are immediately disconnected (if `idle_streams off`)
+
+#### Interaction with Other Directives
+
+- **`play_restart`**: If both are enabled, `publish_graceful_shutdown` takes precedence (connection is closed, not restarted)
+- **`idle_streams`**: Works regardless of `idle_streams` setting. Subscribers are closed even when `idle_streams on`
+- **`publish_notify`**: If enabled, `NetStream.Play.UnpublishNotify` is sent before closing
+
+#### Example Configuration
+
+```nginx
+rtmp {
+    server {
+        listen 1935;
+
+        application live {
+            live on;
+            publish_graceful_shutdown on;
+        }
+    }
+}
+```
+
+#### Verification with FFmpeg and FFplay
+
+**1. Start RTMP Publisher**
+
+```bash
+ffmpeg -re -i input.mp4 -c copy -f flv rtmp://localhost:1935/live/test
+```
+
+**2. Start RTMP Player (in another terminal)**
+
+```bash
+ffplay rtmp://localhost:1935/live/test
+```
+
+**3. Start HTTP-FLV Player (in another terminal)**
+
+```bash
+ffplay "http://localhost:8080/live?app=live&stream=test"
+```
+
+**4. Stop Publisher**
+
+Press `Ctrl+C` or `q` in the FFmpeg publisher terminal.
+
+**Expected Behavior (with `publish_graceful_shutdown on`)**
+
+- **RTMP player (ffplay)**: Should exit gracefully within 1-2 seconds, showing "EOF" or similar message
+- **HTTP-FLV player (ffplay)**: Should exit gracefully within 1-2 seconds, showing "EOF" or similar message
+- Both players should NOT hang indefinitely waiting for the stream
+
+**Expected Behavior (with `publish_graceful_shutdown off` - default)**
+
+- **RTMP player**: Continues waiting for a new publisher (if `idle_streams on`)
+- **HTTP-FLV player**: Continues waiting for a new publisher (if `idle_streams on`)
+
+#### Debug Logging
+
+Enable debug logging to observe graceful shutdown:
+
+```nginx
+error_log logs/error.log debug;
+```
+
+Look for log messages like:
+```
+live: graceful shutdown
+```
+
 ## Sample Pictures
 
 ### RTMP ([JW Player](https://www.jwplayer.com)) & HTTP-FLV ([VLC](http://www.videolan.org))

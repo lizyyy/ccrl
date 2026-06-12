@@ -1253,7 +1253,7 @@ ngx_http_flv_live_close_stream(ngx_rtmp_session_t *s,
     if (passive) {
         for (cctx = &ctx->stream->ctx; *cctx; /* void */) {
             if ((*cctx)->protocol == NGX_RTMP_PROTOCOL_HTTP &&
-                !lacf->idle_streams)
+                (!lacf->idle_streams || lacf->publish_graceful_shutdown))
             {
                 ngx_http_flv_live_close_http_request((*cctx)->session);
 
