@@ -72,9 +72,10 @@ public class CreateTableParser implements IParser {
         Map<String, Object> propMap = Maps.newHashMap();
         for (String str : strings) {
             List<String> ss = DtStringUtil.splitIgnoreQuota(str, '=');
-            Preconditions.checkState(ss.size() == 2, str + " Format error");
+            Preconditions.checkState(ss.size() >= 2, str + " Format error");
             String key = ss.get(0).trim();
-            String value = DtStringUtil.removeStartAndEndQuota(ss.get(1).trim());
+            String value = String.join("=", ss.subList(1, ss.size())).trim();
+            value = DtStringUtil.removeStartAndEndQuota(value);
             propMap.put(key, value);
         }
 
