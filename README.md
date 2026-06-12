@@ -416,3 +416,116 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             }
         }
     }
+
+## Custom HTTP headers for notify callbacks
+
+The notify module (`on_connect`, `on_disconnect`, `on_publish`, `on_play`,
+`on_publish_done`, `on_play_done`, `on_done`, `on_update`, `on_record_done`) issues
+an HTTP request to the configured URL. By default it only sends the `Host`,
+`Content-Type`, `Connection` and `Content-Length` headers. Use `notify_http_header`
+to add your own headers — for example to authenticate the callback against an internal
+service.
+
+### Directive
+
+```
+Syntax:  notify_http_header name value;
+Context: rtmp, server, application
+```
+
+- May be specified multiple times to add multiple headers.
+- Applies to **both** `GET` and `POST` callbacks (`notify_method`); the body and
+  `Content-Length` of `POST` requests are unaffected.
+- The `value` may contain the same variables the exec module supports:
+  `$app`, `$flashver`, `$swfurl`, `$tcurl`, `$pageurl`, `$addr`, also writable as
+  `${name}`. Unknown `$names` expand to an empty string. A literal `$` must be escaped
+  as `\$`.
+
+### Scope and inheritance
+
+- In an `application{}` block the headers apply to that application's callbacks only.
+- In a `server{}` or `rtmp{}` block they apply to `on_connect` / `on_disconnect`
+  **and** to every application in scope.
+- Inheritance follows nginx's usual single-value rule: if an inner block defines
+  `notify_http_header`, it **replaces** (does not merge with) the headers from the
+  enclosing block. Declare all headers you want at the level where you use them.
+
+### Security
+
+- `name` must be a valid HTTP token; an invalid name (containing `:`, whitespace,
+  control characters, etc.) makes nginx fail to start with a configuration error.
+- The module sets `Host`, `Content-Type`, `Content-Length` and `Connection` itself;
+  trying to override them is a configuration error (this avoids ambiguous or
+  conflicting requests).
+- `CR`/`LF` are rejected in literal values at startup, and any `CR`/`LF` produced by
+  variable expansion (e.g. from a crafted `$tcurl`/`$pageurl`) is stripped at runtime,
+  so callbacks cannot be used to inject extra header lines.
+- Values are sent verbatim (no URL-encoding).
+
+### Example
+
+```nginx
+rtmp {
+    server {
+        listen 1935;
+
+        # shared with on_connect/on_disconnect and every application below
+        notify_http_header X-Auth-Token "s3cr3t-shared-token";
+        on_connect    http://127.0.0.1:8080/connect;
+
+        application myapp {
+            live on;
+
+            on_publish     http://127.0.0.1:8080/publish;
+            on_play        http://127.0.0.1:8080/play;
+            on_record_done http://127.0.0.1:8080/record_done;
+
+            # NOTE: declaring headers here replaces the server-level ones for
+            # this application, so repeat the token if you still need it.
+            notify_http_header X-Auth-Token "s3cr3t-shared-token";
+            notify_http_header X-App        "$app";
+            notify_http_header X-Client     "$addr";
+        }
+    }
+}
+```
+
+### Verify with a local callback service
+
+`test/nginx.conf` already contains commented `on_publish` and `location /publish`
+stubs you can use as a callback target. To watch the actual headers your build sends:
+
+1. Run a tiny HTTP server that echoes the request it receives and answers `2xx`
+   (so the publish is allowed). Any of these work:
+
+   ```sh
+   # ncat (from nmap) — prints the incoming request, replies 201
+   ncat -lk 8080 -c 'printf "HTTP/1.1 201 OK\r\nContent-Length: 0\r\n\r\n"'
+
+   # or a one-line Python echo server
+   python3 -c 'import http.server as h; \
+       C=type("C",(h.BaseHTTPRequestHandler,),{"do_POST":lambda s:(print(s.headers),s.send_response(201),s.end_headers()),"do_GET":lambda s:(print(s.headers),s.send_response(201),s.end_headers())}); \
+       h.HTTPServer(("",8080),C).serve_forever()'
+   ```
+
+2. Point `on_publish` at it and add a couple of headers:
+
+   ```nginx
+   application myapp {
+       live on;
+       on_publish http://127.0.0.1:8080/publish;
+       notify_http_header X-Auth-Token secret;
+       notify_http_header X-Stream    "$app/$addr";
+   }
+   ```
+
+3. Publish a stream and watch the echo server output:
+
+   ```sh
+   ffmpeg -re -i input.mp4 -c copy -f flv rtmp://127.0.0.1/myapp/test
+   ```
+
+   You should see `X-Auth-Token: secret` and `X-Stream: myapp/127.0.0.1` in the
+   request. Switch `notify_method get;` / `notify_method post;` to confirm the headers
+   are present with both methods.
+

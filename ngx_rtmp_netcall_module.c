@@ -500,12 +500,13 @@ ngx_rtmp_netcall_send(ngx_event_t *wev)
 
 
 ngx_chain_t *
-ngx_rtmp_netcall_http_format_request(ngx_int_t method, ngx_str_t *host,
-                                     ngx_str_t *uri, ngx_chain_t *args,
-                                     ngx_chain_t *body, ngx_pool_t *pool,
-                                     ngx_str_t *content_type)
+ngx_rtmp_netcall_http_format_request_ex(ngx_int_t method, ngx_str_t *host,
+                                        ngx_str_t *uri, ngx_chain_t *args,
+                                        ngx_chain_t *headers, ngx_chain_t *body,
+                                        ngx_pool_t *pool,
+                                        ngx_str_t *content_type)
 {
-    ngx_chain_t                    *al, *bl, *ret;
+    ngx_chain_t                    *al, *bl, *el, *cl, *ret;
     ngx_buf_t                      *b;
     size_t                          content_length;
     static const char              *methods[2] = { "GET", "POST" };
@@ -513,8 +514,7 @@ ngx_rtmp_netcall_http_format_request(ngx_int_t method, ngx_str_t *host,
                                                 "Host: %V\r\n"
                                                 "Content-Type: %V\r\n"
                                                 "Connection: Close\r\n"
-                                                "Content-Length: %uz\r\n"
-                                                "\r\n";
+                                                "Content-Length: %uz\r\n";
 
     content_length = 0;
     for (al = body; al; al = al->next) {
@@ -548,7 +548,7 @@ ngx_rtmp_netcall_http_format_request(ngx_int_t method, ngx_str_t *host,
         for (al = args; al->next; al = al->next);
     }
 
-    /* create second buffer */
+    /* create standard header buffer (no trailing blank line yet) */
 
     bl = ngx_alloc_chain_link(pool);
     if (bl == NULL) {
@@ -567,9 +567,48 @@ ngx_rtmp_netcall_http_format_request(ngx_int_t method, ngx_str_t *host,
                            host, content_type, content_length);
 
     al->next = bl;
-    bl->next = body;
+
+    /* blank line that terminates the header block */
+
+    el = ngx_alloc_chain_link(pool);
+    if (el == NULL) {
+        return NULL;
+    }
+
+    b = ngx_create_temp_buf(pool, sizeof("\r\n") - 1);
+    if (b == NULL) {
+        return NULL;
+    }
+
+    b->last = ngx_cpymem(b->last, (u_char *) "\r\n", sizeof("\r\n") - 1);
+
+    el->buf = b;
+
+    /* splice optional custom headers between standard headers and blank line */
+
+    if (headers) {
+        bl->next = headers;
+        for (cl = headers; cl->next; cl = cl->next);
+        cl->next = el;
+    } else {
+        bl->next = el;
+    }
+
+    el->next = body;
 
     return ret;
+}
+
+
+ngx_chain_t *
+ngx_rtmp_netcall_http_format_request(ngx_int_t method, ngx_str_t *host,
+                                     ngx_str_t *uri, ngx_chain_t *args,
+                                     ngx_chain_t *body, ngx_pool_t *pool,
+                                     ngx_str_t *content_type)
+{
+    return ngx_rtmp_netcall_http_format_request_ex(method, host, uri, args,
+                                                   NULL, body, pool,
+                                                   content_type);
 }
 
 

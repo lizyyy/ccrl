@@ -14,6 +14,7 @@
 #include "ngx_rtmp_netcall_module.h"
 #include "ngx_rtmp_record_module.h"
 #include "ngx_rtmp_relay_module.h"
+#include "ngx_rtmp_eval.h"
 
 
 static ngx_rtmp_connect_pt                      next_connect;
@@ -30,6 +31,8 @@ static char *ngx_rtmp_notify_on_app_event(ngx_conf_t *cf, ngx_command_t *cmd,
        void *conf);
 static char *ngx_rtmp_notify_method(ngx_conf_t *cf, ngx_command_t *cmd,
        void *conf);
+static char *ngx_rtmp_notify_http_header(ngx_conf_t *cf, ngx_command_t *cmd,
+       void *conf);
 static ngx_int_t ngx_rtmp_notify_postconfiguration(ngx_conf_t *cf);
 static void * ngx_rtmp_notify_create_app_conf(ngx_conf_t *cf);
 static char * ngx_rtmp_notify_merge_app_conf(ngx_conf_t *cf,
@@ -43,6 +46,12 @@ static ngx_int_t ngx_rtmp_notify_done(ngx_rtmp_session_t *s, char *cbname,
 
 ngx_str_t   ngx_rtmp_notify_urlencoded =
             ngx_string("application/x-www-form-urlencoded");
+
+
+static ngx_rtmp_eval_t *ngx_rtmp_notify_eval[] = {
+    ngx_rtmp_eval_session,
+    NULL
+};
 
 
 #define NGX_RTMP_NOTIFY_PUBLISHING              0x01
@@ -69,7 +78,15 @@ enum {
 
 
 typedef struct {
+    ngx_str_t                                   name;   /* validated token */
+    ngx_str_t                                   value;  /* may contain $vars */
+    ngx_flag_t                                  eval;   /* value has '$' */
+} ngx_rtmp_notify_http_header_t;
+
+
+typedef struct {
     ngx_url_t                                  *url[NGX_RTMP_NOTIFY_APP_MAX];
+    ngx_array_t                                *headers; /* notify_http_header */
     ngx_flag_t                                  active;
     ngx_uint_t                                  method;
     ngx_msec_t                                  update_timeout;
@@ -81,6 +98,7 @@ typedef struct {
 
 typedef struct {
     ngx_url_t                                  *url[NGX_RTMP_NOTIFY_SRV_MAX];
+    ngx_array_t                                *headers; /* notify_http_header */
     ngx_uint_t                                  method;
 } ngx_rtmp_notify_srv_conf_t;
 
@@ -173,6 +191,13 @@ static ngx_command_t  ngx_rtmp_notify_commands[] = {
       0,
       NULL },
 
+    { ngx_string("notify_http_header"),
+      NGX_RTMP_MAIN_CONF|NGX_RTMP_SRV_CONF|NGX_RTMP_APP_CONF|NGX_CONF_TAKE2,
+      ngx_rtmp_notify_http_header,
+      NGX_RTMP_APP_CONF_OFFSET,
+      0,
+      NULL },
+
     { ngx_string("notify_update_timeout"),
       NGX_RTMP_MAIN_CONF|NGX_RTMP_SRV_CONF|NGX_RTMP_APP_CONF|NGX_CONF_TAKE1,
       ngx_conf_set_msec_slot,
@@ -248,6 +273,7 @@ ngx_rtmp_notify_create_app_conf(ngx_conf_t *cf)
         nacf->url[n] = NGX_CONF_UNSET_PTR;
     }
 
+    nacf->headers = NGX_CONF_UNSET_PTR;
     nacf->method = NGX_CONF_UNSET_UINT;
     nacf->update_timeout = NGX_CONF_UNSET_MSEC;
     nacf->update_strict = NGX_CONF_UNSET;
@@ -276,6 +302,8 @@ ngx_rtmp_notify_merge_app_conf(ngx_conf_t *cf, void *parent, void *child)
         prev->active = 1;
     }
 
+    ngx_conf_merge_ptr_value(conf->headers, prev->headers, NULL);
+
     ngx_conf_merge_uint_value(conf->method, prev->method,
                               NGX_RTMP_NETCALL_HTTP_POST);
     ngx_conf_merge_msec_value(conf->update_timeout, prev->update_timeout,
@@ -303,6 +331,7 @@ ngx_rtmp_notify_create_srv_conf(ngx_conf_t *cf)
         nscf->url[n] = NGX_CONF_UNSET_PTR;
     }
 
+    nscf->headers = NGX_CONF_UNSET_PTR;
     nscf->method = NGX_CONF_UNSET_UINT;
 
     return nscf;
@@ -320,6 +349,8 @@ ngx_rtmp_notify_merge_srv_conf(ngx_conf_t *cf, void *parent, void *child)
         ngx_conf_merge_ptr_value(conf->url[n], prev->url[n], NULL);
     }
 
+    ngx_conf_merge_ptr_value(conf->headers, prev->headers, NULL);
+
     ngx_conf_merge_uint_value(conf->method, prev->method,
                               NGX_RTMP_NETCALL_HTTP_POST);
 
@@ -328,11 +359,97 @@ ngx_rtmp_notify_merge_srv_conf(ngx_conf_t *cf, void *parent, void *child)
 
 
 static ngx_chain_t *
+ngx_rtmp_notify_http_headers(ngx_rtmp_session_t *s, ngx_array_t *headers,
+    ngx_pool_t *pool)
+{
+    ngx_rtmp_notify_http_header_t  *h;
+    ngx_chain_t                    *cl, *head, **ll;
+    ngx_buf_t                      *b;
+    ngx_str_t                       v;
+    ngx_uint_t                      i;
+    size_t                          j;
+
+    if (headers == NULL || headers == NGX_CONF_UNSET_PTR ||
+        headers->nelts == 0)
+    {
+        return NULL;
+    }
+
+    head = NULL;
+    ll = &head;
+
+    h = headers->elts;
+
+    for (i = 0; i < headers->nelts; i++) {
+
+        if (h[i].eval) {
+            if (ngx_rtmp_eval(s, &h[i].value, ngx_rtmp_notify_eval, &v,
+                              s->connection->log) != NGX_OK)
+            {
+                return NULL;
+            }
+        } else {
+            v = h[i].value;
+        }
+
+        cl = ngx_alloc_chain_link(pool);
+        if (cl == NULL) {
+            goto failed;
+        }
+
+        b = ngx_create_temp_buf(pool, h[i].name.len + sizeof(": ") - 1 +
+                                v.len + sizeof("\r\n") - 1);
+        if (b == NULL) {
+            goto failed;
+        }
+
+        b->last = ngx_cpymem(b->last, h[i].name.data, h[i].name.len);
+        *b->last++ = ':';
+        *b->last++ = ' ';
+
+        /* copy the value, dropping any CR/LF so that client-supplied
+         * variables ($tcurl, $pageurl, $flashver, ...) cannot inject
+         * extra header lines */
+
+        for (j = 0; j < v.len; j++) {
+            if (v.data[j] == CR || v.data[j] == LF) {
+                continue;
+            }
+            *b->last++ = v.data[j];
+        }
+
+        *b->last++ = CR;
+        *b->last++ = LF;
+
+        if (h[i].eval) {
+            ngx_free(v.data);
+        }
+
+        cl->buf = b;
+        cl->next = NULL;
+
+        *ll = cl;
+        ll = &cl->next;
+    }
+
+    return head;
+
+failed:
+
+    if (h[i].eval) {
+        ngx_free(v.data);
+    }
+
+    return NULL;
+}
+
+
+static ngx_chain_t *
 ngx_rtmp_notify_create_request(ngx_rtmp_session_t *s, ngx_pool_t *pool,
                                    ngx_uint_t url_idx, ngx_chain_t *args)
 {
     ngx_rtmp_notify_app_conf_t *nacf;
-    ngx_chain_t                *al, *bl, *cl;
+    ngx_chain_t                *al, *bl, *cl, *hl;
     ngx_url_t                  *url;
 
     nacf = ngx_rtmp_get_module_app_conf(s, ngx_rtmp_notify_module);
@@ -354,9 +471,11 @@ ngx_rtmp_notify_create_request(ngx_rtmp_session_t *s, ngx_pool_t *pool,
         bl = cl;
     }
 
-    return ngx_rtmp_netcall_http_format_request(nacf->method, &url->host,
-                                                &url->uri, al, bl, pool,
-                                                &ngx_rtmp_notify_urlencoded);
+    hl = ngx_rtmp_notify_http_headers(s, nacf->headers, pool);
+
+    return ngx_rtmp_netcall_http_format_request_ex(nacf->method, &url->host,
+                                                   &url->uri, al, hl, bl, pool,
+                                                   &ngx_rtmp_notify_urlencoded);
 }
 
 
@@ -368,7 +487,7 @@ ngx_rtmp_notify_connect_create(ngx_rtmp_session_t *s, void *arg,
 
     ngx_rtmp_notify_srv_conf_t     *nscf;
     ngx_url_t                      *url;
-    ngx_chain_t                    *al, *bl;
+    ngx_chain_t                    *al, *bl, *hl;
     ngx_buf_t                      *b;
     ngx_str_t                      *addr_text;
     size_t                          app_len, args_len, flashver_len,
@@ -461,9 +580,11 @@ ngx_rtmp_notify_connect_create(ngx_rtmp_session_t *s, void *arg,
         al = NULL;
     }
 
-    return ngx_rtmp_netcall_http_format_request(nscf->method, &url->host,
-                                                &url->uri, al, bl, pool,
-                                                &ngx_rtmp_notify_urlencoded);
+    hl = ngx_rtmp_notify_http_headers(s, nscf->headers, pool);
+
+    return ngx_rtmp_netcall_http_format_request_ex(nscf->method, &url->host,
+                                                   &url->uri, al, hl, bl, pool,
+                                                   &ngx_rtmp_notify_urlencoded);
 }
 
 
@@ -473,7 +594,7 @@ ngx_rtmp_notify_disconnect_create(ngx_rtmp_session_t *s, void *arg,
 {
     ngx_rtmp_notify_srv_conf_t     *nscf;
     ngx_url_t                      *url;
-    ngx_chain_t                    *al, *bl, *pl;
+    ngx_chain_t                    *al, *bl, *pl, *hl;
     ngx_buf_t                      *b;
 
     nscf = ngx_rtmp_get_module_srv_conf(s, ngx_rtmp_notify_module);
@@ -522,9 +643,11 @@ ngx_rtmp_notify_disconnect_create(ngx_rtmp_session_t *s, void *arg,
         al = NULL;
     }
 
-    return ngx_rtmp_netcall_http_format_request(nscf->method, &url->host,
-                                                &url->uri, al, bl, pool,
-                                                &ngx_rtmp_notify_urlencoded);
+    hl = ngx_rtmp_notify_http_headers(s, nscf->headers, pool);
+
+    return ngx_rtmp_netcall_http_format_request_ex(nscf->method, &url->host,
+                                                   &url->uri, al, hl, bl, pool,
+                                                   &ngx_rtmp_notify_urlencoded);
 }
 
 
@@ -1740,6 +1863,173 @@ ngx_rtmp_notify_method(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
     nscf->method = nacf->method;
 
     return NGX_CONF_OK;
+}
+
+
+static ngx_int_t
+ngx_rtmp_notify_header_name_valid(ngx_str_t *name)
+{
+    u_char  c;
+    size_t  i;
+
+    /* RFC 7230 token: no separators, no control chars, no ':' or whitespace */
+
+    if (name->len == 0) {
+        return 0;
+    }
+
+    for (i = 0; i < name->len; i++) {
+        c = name->data[i];
+
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9'))
+        {
+            continue;
+        }
+
+        switch (c) {
+        case '!': case '#': case '$': case '%': case '&': case '\'':
+        case '*': case '+': case '-': case '.': case '^': case '_':
+        case '`': case '|': case '~':
+            continue;
+        default:
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
+
+static ngx_int_t
+ngx_rtmp_notify_header_name_reserved(ngx_str_t *name)
+{
+    ngx_str_t  *r;
+
+    static ngx_str_t  reserved[] = {
+        ngx_string("host"),
+        ngx_string("content-type"),
+        ngx_string("content-length"),
+        ngx_string("connection"),
+        ngx_null_string
+    };
+
+    for (r = reserved; r->len; r++) {
+        if (name->len == r->len &&
+            ngx_strncasecmp(name->data, r->data, r->len) == 0)
+        {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+
+static ngx_int_t
+ngx_rtmp_notify_header_value_valid(ngx_str_t *value)
+{
+    u_char  c;
+    size_t  i;
+
+    /* allow HTAB, SP, VCHAR and obs-text; reject CR, LF and other controls */
+
+    for (i = 0; i < value->len; i++) {
+        c = value->data[i];
+
+        if (c == '\t' || (c >= ' ' && c != 0x7f)) {
+            continue;
+        }
+
+        return 0;
+    }
+
+    return 1;
+}
+
+
+static char *
+ngx_rtmp_notify_http_header_add(ngx_conf_t *cf, ngx_array_t **headers,
+    ngx_str_t *name, ngx_str_t *value, ngx_flag_t eval)
+{
+    ngx_rtmp_notify_http_header_t  *h;
+
+    if (*headers == NGX_CONF_UNSET_PTR) {
+        *headers = ngx_array_create(cf->pool, 1,
+                                    sizeof(ngx_rtmp_notify_http_header_t));
+        if (*headers == NULL) {
+            return NGX_CONF_ERROR;
+        }
+    }
+
+    h = ngx_array_push(*headers);
+    if (h == NULL) {
+        return NGX_CONF_ERROR;
+    }
+
+    h->name = *name;
+    h->value = *value;
+    h->eval = eval;
+
+    return NGX_CONF_OK;
+}
+
+
+static char *
+ngx_rtmp_notify_http_header(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
+{
+    ngx_rtmp_notify_app_conf_t     *nacf = conf;
+
+    ngx_rtmp_notify_srv_conf_t     *nscf;
+    ngx_str_t                      *value;
+    ngx_flag_t                      eval;
+
+    value = cf->args->elts;
+
+    if (!ngx_rtmp_notify_header_name_valid(&value[1])) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                "invalid HTTP header name \"%V\"", &value[1]);
+        return NGX_CONF_ERROR;
+    }
+
+    if (ngx_rtmp_notify_header_name_reserved(&value[1])) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                "HTTP header \"%V\" is set by the notify module and cannot "
+                "be overridden", &value[1]);
+        return NGX_CONF_ERROR;
+    }
+
+    if (!ngx_rtmp_notify_header_value_valid(&value[2])) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                "invalid value for HTTP header \"%V\": control characters "
+                "are not allowed", &value[1]);
+        return NGX_CONF_ERROR;
+    }
+
+    eval = ngx_strlchr(value[2].data, value[2].data + value[2].len, '$')
+           != NULL;
+
+    if (cf->cmd_type & NGX_RTMP_APP_CONF) {
+
+        /* application{}: applies to this app's callbacks only */
+
+        return ngx_rtmp_notify_http_header_add(cf, &nacf->headers,
+                                               &value[1], &value[2], eval);
+    }
+
+    /* server{} / rtmp{}: applies to connect/disconnect (srv conf) and,
+     * through the inherited app template, to every application in scope */
+
+    nscf = ngx_rtmp_conf_get_module_srv_conf(cf, ngx_rtmp_notify_module);
+
+    if (ngx_rtmp_notify_http_header_add(cf, &nscf->headers, &value[1],
+                                        &value[2], eval) != NGX_CONF_OK)
+    {
+        return NGX_CONF_ERROR;
+    }
+
+    return ngx_rtmp_notify_http_header_add(cf, &nacf->headers, &value[1],
+                                           &value[2], eval);
 }
 
 
