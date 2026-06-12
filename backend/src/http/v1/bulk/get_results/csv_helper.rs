@@ -97,9 +97,9 @@ impl TryFrom<CsvWrapper> for CsvResponse {
 			.and_then(|v| v.as_object())
 			.ok_or("mx field should be an object")?;
 		let mx_accepts_mail = mx
-			.get("accepts_email")
+			.get("accepts_mail")
 			.and_then(|v| v.as_bool())
-			.ok_or("accepts_email should be a boolean")?;
+			.ok_or("accepts_mail should be a boolean")?;
 
 		let smtp = top_level
 			.get("smtp")
@@ -164,5 +164,137 @@ impl TryFrom<CsvWrapper> for CsvResponse {
 			syntax_username,
 			error,
 		})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use serde_json::json;
+	use std::convert::TryInto;
+
+	/// Regression test: the JSON stored in the DB uses the field name
+	/// produced by `MxDetails::serialize()`, which is `"accepts_mail"`
+	/// (not `"accepts_email"`).  A previous version of the CSV converter
+	/// looked for the wrong key, causing every CSV download to fail with
+	/// a parse error.
+	#[test]
+	fn test_csv_response_from_real_check_email_output_json() {
+		// This mirrors the exact JSON shape produced by
+		// `serde_json::to_value(CheckEmailOutput)` and stored in
+		// `v1_task_result.result`.
+		let json = json!({
+			"input": "user@example.com",
+			"is_reachable": "safe",
+			"misc": {
+				"is_disposable": false,
+				"is_role_account": false,
+				"is_b2c": false,
+				"gravatar_url": null,
+				"haveibeenpwned": null
+			},
+			"mx": {
+				"accepts_mail": true,
+				"records": ["mx.example.com."]
+			},
+			"smtp": {
+				"can_connect_smtp": true,
+				"has_full_inbox": false,
+				"is_catch_all": false,
+				"is_deliverable": true,
+				"is_disabled": false
+			},
+			"syntax": {
+				"address": "user@example.com",
+				"domain": "example.com",
+				"is_valid_syntax": true,
+				"username": "user",
+				"normalized_email": null,
+				"suggestion": null
+			},
+			"debug": {
+				"start_time": null,
+				"duration": null
+			}
+		});
+
+		let result: Result<CsvResponse, _> = CsvWrapper(json).try_into();
+		assert!(result.is_ok(), "CSV conversion failed: {:?}", result.err());
+
+		let csv = result.unwrap();
+		assert_eq!(csv.input, "user@example.com");
+		assert_eq!(csv.is_reachable, "safe");
+		assert!(csv.mx_accepts_mail);
+		assert!(csv.smtp_can_connect);
+		assert!(csv.smtp_is_deliverable);
+		assert!(!csv.smtp_is_disabled);
+		assert!(!csv.smtp_has_full_inbox);
+		assert!(!csv.smtp_is_catch_all);
+		assert!(csv.syntax_is_valid_syntax);
+		assert_eq!(csv.syntax_domain, "example.com");
+		assert_eq!(csv.syntax_username, "user");
+		assert!(!csv.misc_is_disposable);
+		assert!(!csv.misc_is_role_account);
+		assert!(csv.misc_gravatar_url.is_none());
+		assert!(csv.error.is_none());
+	}
+
+	#[test]
+	fn test_csv_response_mx_accepts_mail_false() {
+		let json = json!({
+			"input": "nobody@invalid.test",
+			"is_reachable": "invalid",
+			"misc": {
+				"is_disposable": false,
+				"is_role_account": false,
+				"is_b2c": false,
+				"gravatar_url": null
+			},
+			"mx": {
+				"accepts_mail": false,
+				"records": []
+			},
+			"smtp": {
+				"can_connect_smtp": false,
+				"has_full_inbox": false,
+				"is_catch_all": false,
+				"is_deliverable": false,
+				"is_disabled": false
+			},
+			"syntax": {
+				"domain": "invalid.test",
+				"is_valid_syntax": true,
+				"username": "nobody"
+			}
+		});
+
+		let csv: CsvResponse = CsvWrapper(json).try_into().unwrap();
+		assert!(!csv.mx_accepts_mail);
+	}
+
+	#[test]
+	fn test_csv_response_with_error_fields() {
+		// When misc/mx/smtp are Err, CheckEmailOutput serializes them as
+		// `{"error": ..., "description": ...}` objects.  The CSV helper
+		// should still handle the top-level "error" gracefully.
+		let json = json!({
+			"input": "bad@",
+			"is_reachable": "invalid",
+			"misc": {"error": {"type": "SyntaxError", "message": "bad email"}},
+			"mx": {"error": {"type": "NoMx", "message": "no MX records"}},
+			"smtp": {"error": {"type": "SmtpError", "message": "timeout"}, "description": "timeout"},
+			"syntax": {
+				"domain": "",
+				"is_valid_syntax": false,
+				"username": ""
+			},
+			"error": "some top-level error"
+		});
+
+		let result: Result<CsvResponse, _> = CsvWrapper(json).try_into();
+		// misc, mx, smtp are error objects (not MiscDetails/MxDetails/SmtpDetails),
+		// so extracting typed fields from them will fail.
+		// This is expected: rows with errors can't be fully converted.
+		assert!(result.is_err());
 	}
 }

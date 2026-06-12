@@ -118,9 +118,9 @@ impl TryFrom<CsvWrapper> for JobResultCsvResponse {
 					for (key, val) in mx_obj.keys().zip(mx_obj.values()) {
 						match key.as_str() {
 							"error" => error = Some(val.to_string()),
-							"accepts_email" => {
+							"accepts_mail" => {
 								mx_accepts_mail =
-									val.as_bool().ok_or("accepts_email should be a boolean")?
+									val.as_bool().ok_or("accepts_mail should be a boolean")?
 							}
 							_ => {}
 						}
@@ -201,5 +201,108 @@ impl TryFrom<CsvWrapper> for JobResultCsvResponse {
 			syntax_username,
 			error,
 		})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use serde_json::json;
+	use std::convert::TryInto;
+
+	/// Regression test: the JSON stored in the DB uses the field name
+	/// produced by `MxDetails::serialize()`, which is `"accepts_mail"`
+	/// (not `"accepts_email"`).  A previous version of the CSV converter
+	/// looked for the wrong key, silently leaving `mx_accepts_mail` at
+	/// its default `false` even when the real value was `true`.
+	#[test]
+	fn test_csv_response_from_real_check_email_output_json() {
+		let json = json!({
+			"input": "user@example.com",
+			"is_reachable": "safe",
+			"misc": {
+				"is_disposable": false,
+				"is_role_account": false,
+				"is_b2c": false,
+				"gravatar_url": null,
+				"haveibeenpwned": null
+			},
+			"mx": {
+				"accepts_mail": true,
+				"records": ["mx.example.com."]
+			},
+			"smtp": {
+				"can_connect_smtp": true,
+				"has_full_inbox": false,
+				"is_catch_all": false,
+				"is_deliverable": true,
+				"is_disabled": false
+			},
+			"syntax": {
+				"address": "user@example.com",
+				"domain": "example.com",
+				"is_valid_syntax": true,
+				"username": "user",
+				"normalized_email": null,
+				"suggestion": null
+			},
+			"debug": {
+				"start_time": null,
+				"duration": null
+			}
+		});
+
+		let result: Result<JobResultCsvResponse, _> = CsvWrapper(json).try_into();
+		assert!(result.is_ok(), "CSV conversion failed: {:?}", result.err());
+
+		let csv = result.unwrap();
+		assert_eq!(csv.input, "user@example.com");
+		assert_eq!(csv.is_reachable, "safe");
+		assert!(csv.mx_accepts_mail);
+		assert!(csv.smtp_can_connect);
+		assert!(csv.smtp_is_deliverable);
+		assert!(!csv.smtp_is_disabled);
+		assert!(!csv.smtp_has_full_inbox);
+		assert!(!csv.smtp_is_catch_all);
+		assert!(csv.syntax_is_valid_syntax);
+		assert_eq!(csv.syntax_domain, "example.com");
+		assert_eq!(csv.syntax_username, "user");
+		assert!(!csv.misc_is_disposable);
+		assert!(!csv.misc_is_role_account);
+		assert!(csv.misc_gravatar_url.is_none());
+		assert!(csv.error.is_none());
+	}
+
+	#[test]
+	fn test_csv_response_mx_accepts_mail_false() {
+		let json = json!({
+			"input": "nobody@invalid.test",
+			"is_reachable": "invalid",
+			"misc": {
+				"is_disposable": false,
+				"is_role_account": false,
+				"is_b2c": false,
+				"gravatar_url": null
+			},
+			"mx": {
+				"accepts_mail": false,
+				"records": []
+			},
+			"smtp": {
+				"can_connect_smtp": false,
+				"has_full_inbox": false,
+				"is_catch_all": false,
+				"is_deliverable": false,
+				"is_disabled": false
+			},
+			"syntax": {
+				"domain": "invalid.test",
+				"is_valid_syntax": true,
+				"username": "nobody"
+			}
+		});
+
+		let csv: JobResultCsvResponse = CsvWrapper(json).try_into().unwrap();
+		assert!(!csv.mx_accepts_mail);
 	}
 }
