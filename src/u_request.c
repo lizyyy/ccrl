@@ -300,6 +300,7 @@ int ulfius_init_request(struct _u_request * request) {
     request->client_address = NULL;
     request->binary_body = NULL;
     request->binary_body_length = 0;
+    request->binary_body_truncated = 0;
     request->callback_position = 0;
 #ifndef U_DISABLE_GNUTLS
     request->client_cert = NULL;
@@ -398,6 +399,7 @@ int ulfius_copy_request(struct _u_request * dest, const struct _u_request * sour
     dest->auth_basic_user = o_strdup(source->auth_basic_user);
     dest->auth_basic_password = o_strdup(source->auth_basic_password);
     dest->callback_position = source->callback_position;
+    dest->binary_body_truncated = source->binary_body_truncated;
 
     if (source->client_address != NULL) {
       dest->client_address = o_malloc(sizeof(struct sockaddr));

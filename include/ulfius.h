@@ -255,6 +255,7 @@ struct _u_request {
   struct _u_map *      map_post_body; /* !< map containing the post body variables (if available) */
   unsigned char *      binary_body; /* !< raw body */
   size_t               binary_body_length; /* !< length of raw body */
+  int                  binary_body_truncated; /* !< set to 1 when an incoming server request body was truncated because it exceeded the instance max_post_body_size, 0 otherwise; only meaningful for incoming server requests */
   unsigned int         callback_position; /* !< position of the current callback function in the callback list, starts at 0 */
 #ifndef U_DISABLE_GNUTLS
   gnutls_x509_crt_t    client_cert; /* !< x509 certificate of the client if the instance uses client certificate authentication and the client is authenticated, available only if GnuTLS support is enabled */

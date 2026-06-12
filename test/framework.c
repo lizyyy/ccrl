@@ -5304,6 +5304,16 @@ int callback_function_post_params_not_processed(const struct _u_request * reques
   return U_CALLBACK_CONTINUE;
 }
 
+int callback_function_post_body_truncated(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(user_data);
+  // Expose the truncation status to the caller so the test can assert it from the response
+  ulfius_set_response_properties(response,
+                                 U_OPT_HEADER_PARAMETER, "truncated", request->binary_body_truncated?"1":"0",
+                                 U_OPT_NONE);
+  ulfius_set_string_body_response(response, 200, "ok");
+  return U_CALLBACK_CONTINUE;
+}
+
 int callback_send_request_with_limit(const struct _u_request * request, struct _u_response * response, void * user_data) {
   char body[65535] = {0};
   UNUSED(request);
@@ -6907,6 +6917,55 @@ START_TEST(test_ulfius_post_processor_flag)
 }
 END_TEST
 
+START_TEST(test_ulfius_post_body_truncated)
+{
+  struct _u_instance u_instance;
+  struct _u_request request;
+  struct _u_response response;
+  char large_body[64];
+  char small_body[4];
+
+  memset(large_body, 'x', sizeof(large_body));
+  memset(small_body, 'y', sizeof(small_body));
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  u_instance.max_post_body_size = 8;
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "POST", "/truncated", NULL, 0, &callback_function_post_body_truncated, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  // Body larger than max_post_body_size: the body is truncated and the flag must be set
+  ck_assert_int_eq(ulfius_init_request(&request), U_OK);
+  ck_assert_int_eq(ulfius_init_response(&response), U_OK);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "POST",
+                                                           U_OPT_HTTP_URL, "http://localhost:8080/truncated",
+                                                           U_OPT_BINARY_BODY, large_body, sizeof(large_body),
+                                                           U_OPT_NONE), U_OK);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_ptr_ne(u_map_get_case(response.map_header, "truncated"), NULL);
+  ck_assert_str_eq(u_map_get_case(response.map_header, "truncated"), "1");
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // Body smaller than max_post_body_size: nothing is truncated and the flag stays unset
+  ck_assert_int_eq(ulfius_init_request(&request), U_OK);
+  ck_assert_int_eq(ulfius_init_response(&response), U_OK);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "POST",
+                                                           U_OPT_HTTP_URL, "http://localhost:8080/truncated",
+                                                           U_OPT_BINARY_BODY, small_body, sizeof(small_body),
+                                                           U_OPT_NONE), U_OK);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_ptr_ne(u_map_get_case(response.map_header, "truncated"), NULL);
+  ck_assert_str_eq(u_map_get_case(response.map_header, "truncated"), "0");
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
 START_TEST(test_ulfius_send_http_request)
 {
   struct _u_instance u_instance;
@@ -7139,6 +7198,7 @@ static Suite *ulfius_suite(void)
   tcase_add_test(tc_core, test_ulfius_large_posts_check_utf8_no);
   tcase_add_test(tc_core, test_ulfius_large_posts_check_utf8_yes);
   tcase_add_test(tc_core, test_ulfius_post_processor_flag);
+  tcase_add_test(tc_core, test_ulfius_post_body_truncated);
   tcase_add_test(tc_core, test_ulfius_send_http_request);
   tcase_add_test(tc_core, test_ulfius_send_http_request_with_limit);
 #ifndef U_DISABLE_GNUTLS

@@ -642,6 +642,7 @@ struct _u_request {
   struct _u_map *      map_post_body;
   unsigned char *      binary_body;
   size_t               binary_body_length;
+  int                  binary_body_truncated;
   unsigned int         callback_position;
 #ifndef U_DISABLE_GNUTLS
   gnutls_x509_crt_t    client_cert;
