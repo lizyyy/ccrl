@@ -249,6 +249,8 @@ public class ZeroCodeUnitRunner extends BlockJUnit4ClassRunner {
 
         LOGGER.debug("### Running currentTestCase : " + currentTestCase);
 
+        passed = false;
+
         ScenarioSpec child = null;
         try {
             child = smartUtils.scenarioFileToJava(currentTestCase, ScenarioSpec.class);
@@ -264,7 +266,7 @@ public class ZeroCodeUnitRunner extends BlockJUnit4ClassRunner {
 
         testRunCompleted = true;
 
-        if (passed) {
+        if (passed && child != null) {
             LOGGER.debug(String.format("\n**FINISHED executing all Steps for [%s] **.\nSteps were:%s",
                     child.getScenarioName(),
                     child.getSteps().stream()
