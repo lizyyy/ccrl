@@ -20,6 +20,10 @@ static ngx_rtmp_play_pt             next_play;
 
 static char * ngx_rtmp_access_rule(ngx_conf_t *cf, ngx_command_t *cmd,
        void *conf);
+static char * ngx_rtmp_access_rules_file(ngx_conf_t *cf, ngx_command_t *cmd,
+       void *conf);
+static char * ngx_rtmp_access_parse_line(ngx_conf_t *cf, ngx_str_t *line,
+       void *conf);
 static ngx_int_t ngx_rtmp_access_postconfiguration(ngx_conf_t *cf);
 static void * ngx_rtmp_access_create_app_conf(ngx_conf_t *cf);
 static char * ngx_rtmp_access_merge_app_conf(ngx_conf_t *cf,
@@ -66,6 +70,13 @@ static ngx_command_t  ngx_rtmp_access_commands[] = {
     { ngx_string("deny"),
       NGX_RTMP_MAIN_CONF|NGX_RTMP_SRV_CONF|NGX_RTMP_APP_CONF|NGX_CONF_TAKE12,
       ngx_rtmp_access_rule,
+      NGX_RTMP_APP_CONF_OFFSET,
+      0,
+      NULL },
+
+    { ngx_string("access_rules"),
+      NGX_RTMP_MAIN_CONF|NGX_RTMP_SRV_CONF|NGX_RTMP_APP_CONF|NGX_CONF_TAKE1,
+      ngx_rtmp_access_rules_file,
       NGX_RTMP_APP_CONF_OFFSET,
       0,
       NULL },
@@ -425,6 +436,299 @@ ngx_rtmp_access_rule(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         rule->addr = cidr.u.in.addr;
         rule->deny = (value[0].data[0] == 'd') ? 1 : 0;
         rule->flags = flags;
+    }
+
+    return NGX_CONF_OK;
+}
+
+
+/*
+ * Parse a single rule line from an access_rules file.
+ *
+ * Expected format (after stripping comments and leading/trailing spaces):
+ *   allow|deny [publish|play] <CIDR|all>
+ *
+ * Examples:
+ *   allow 192.168.1.0/24
+ *   deny  10.0.0.0/8
+ *   allow publish 172.16.0.0/16
+ *   deny  all
+ */
+
+static char *
+ngx_rtmp_access_parse_line(ngx_conf_t *cf, ngx_str_t *line, void *conf)
+{
+    ngx_rtmp_access_app_conf_t *ascf = conf;
+
+    u_char       *start, *last, *p;
+    ngx_str_t     token[4];
+    ngx_uint_t    ntoken, i;
+    ngx_uint_t    flags, deny, all;
+    ngx_int_t     rc;
+    ngx_cidr_t    cidr;
+    ngx_rtmp_access_rule_t     *rule;
+#if (NGX_HAVE_INET6)
+    ngx_rtmp_access_rule6_t    *rule6;
+#endif
+
+    /* strip leading spaces */
+    start = line->data;
+    last = start + line->len;
+
+    while (start < last && (*start == ' ' || *start == '\t')) {
+        start++;
+    }
+
+    /* strip trailing spaces */
+    while (last > start && (last[-1] == ' ' || last[-1] == '\t'
+                            || last[-1] == '\r' || last[-1] == '\n'))
+    {
+        last--;
+    }
+
+    if (start >= last) {
+        return NGX_CONF_OK;  /* empty line */
+    }
+
+    /* skip comments */
+    if (*start == '#') {
+        return NGX_CONF_OK;
+    }
+
+    /* tokenize */
+    ntoken = 0;
+    p = start;
+
+    while (p < last && ntoken < 4) {
+        /* skip spaces */
+        while (p < last && (*p == ' ' || *p == '\t')) {
+            p++;
+        }
+
+        if (p >= last) {
+            break;
+        }
+
+        token[ntoken].data = p;
+
+        while (p < last && *p != ' ' && *p != '\t') {
+            p++;
+        }
+
+        token[ntoken].len = p - token[ntoken].data;
+        ntoken++;
+    }
+
+    if (ntoken < 2 || ntoken > 3) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "invalid rule line: \"%*s\"",
+                           (size_t) (last - start), start);
+        return NGX_CONF_ERROR;
+    }
+
+    /* first token: allow or deny */
+    if (token[0].len == sizeof("allow") - 1
+        && ngx_strncasecmp(token[0].data, (u_char *) "allow",
+                           token[0].len) == 0)
+    {
+        deny = 0;
+
+    } else if (token[0].len == sizeof("deny") - 1
+               && ngx_strncasecmp(token[0].data, (u_char *) "deny",
+                                  token[0].len) == 0)
+    {
+        deny = 1;
+
+    } else {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "invalid action \"%V\" in access rules file, "
+                           "expected \"allow\" or \"deny\"", &token[0]);
+        return NGX_CONF_ERROR;
+    }
+
+    /* determine scope flags and CIDR token index */
+    if (ntoken == 2) {
+        flags = NGX_RTMP_ACCESS_PUBLISH | NGX_RTMP_ACCESS_PLAY;
+        i = 1;
+
+    } else {
+        /* ntoken == 3, second token is scope */
+        flags = 0;
+
+        if (token[1].len == sizeof("publish") - 1
+            && ngx_strncasecmp(token[1].data, (u_char *) "publish",
+                               token[1].len) == 0)
+        {
+            flags = NGX_RTMP_ACCESS_PUBLISH;
+
+        } else if (token[1].len == sizeof("play") - 1
+                   && ngx_strncasecmp(token[1].data, (u_char *) "play",
+                                      token[1].len) == 0)
+        {
+            flags = NGX_RTMP_ACCESS_PLAY;
+
+        } else {
+            ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                               "invalid scope \"%V\" in access rules file, "
+                               "expected \"publish\" or \"play\"", &token[1]);
+            return NGX_CONF_ERROR;
+        }
+
+        i = 2;
+    }
+
+    /* CIDR or "all" */
+    ngx_memzero(&cidr, sizeof(ngx_cidr_t));
+
+    all = (token[i].len == 3
+           && ngx_strncasecmp(token[i].data, (u_char *) "all", 3) == 0);
+
+    if (!all) {
+        rc = ngx_ptocidr(&token[i], &cidr);
+
+        if (rc == NGX_ERROR) {
+            ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                               "invalid CIDR \"%V\" in access rules file",
+                               &token[i]);
+            return NGX_CONF_ERROR;
+        }
+
+        if (rc == NGX_DONE) {
+            ngx_conf_log_error(NGX_LOG_WARN, cf, 0,
+                               "low address bits of %V are meaningless "
+                               "in access rules file", &token[i]);
+        }
+    }
+
+    switch (cidr.family) {
+
+#if (NGX_HAVE_INET6)
+    case AF_INET6:
+    case 0: /* all */
+
+        rule6 = ngx_array_push(&ascf->rules6);
+        if (rule6 == NULL) {
+            return NGX_CONF_ERROR;
+        }
+
+        rule6->mask = cidr.u.in6.mask;
+        rule6->addr = cidr.u.in6.addr;
+        rule6->deny = deny;
+        rule6->flags = flags;
+
+        if (!all) {
+            break;
+        }
+
+        /* "all" falls through */
+#endif
+        /* fall through */
+
+    default: /* AF_INET */
+
+        rule = ngx_array_push(&ascf->rules);
+        if (rule == NULL) {
+            return NGX_CONF_ERROR;
+        }
+
+        rule->mask = cidr.u.in.mask;
+        rule->addr = cidr.u.in.addr;
+        rule->deny = deny;
+        rule->flags = flags;
+    }
+
+    return NGX_CONF_OK;
+}
+
+
+static char *
+ngx_rtmp_access_rules_file(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
+{
+    ngx_str_t          *value;
+    ngx_str_t           path;
+    ngx_file_t          file;
+    ngx_file_info_t     fi;
+    u_char             *buf, *p, *line_start;
+    ssize_t             n;
+    ngx_str_t           line;
+    ngx_uint_t          lineno;
+
+    value = cf->args->elts;
+    path = value[1];
+
+    if (path.len == 0) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                           "access_rules: empty file path");
+        return NGX_CONF_ERROR;
+    }
+
+    /* resolve relative paths using nginx prefix */
+    if (ngx_conf_full_name(cf->cycle, &path, 1) != NGX_OK) {
+        return NGX_CONF_ERROR;
+    }
+
+    ngx_memzero(&file, sizeof(ngx_file_t));
+
+    file.name = path;
+    file.log = cf->log;
+
+    file.fd = ngx_open_file(path.data, NGX_FILE_RDONLY, NGX_FILE_OPEN, 0);
+    if (file.fd == NGX_INVALID_FILE) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, ngx_errno,
+                           "access_rules: failed to open \"%V\"", &path);
+        return NGX_CONF_ERROR;
+    }
+
+    if (ngx_fd_info(file.fd, &fi) == NGX_FILE_ERROR) {
+        ngx_close_file(file.fd);
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, ngx_errno,
+                           "access_rules: failed to stat \"%V\"", &path);
+        return NGX_CONF_ERROR;
+    }
+
+    /* allocate buffer for the whole file */
+    buf = ngx_pnalloc(cf->pool, (size_t) ngx_file_size(&fi) + 1);
+    if (buf == NULL) {
+        ngx_close_file(file.fd);
+        return NGX_CONF_ERROR;
+    }
+
+    n = ngx_read_file(&file, buf, (size_t) ngx_file_size(&fi), 0);
+    ngx_close_file(file.fd);
+
+    if (n == NGX_ERROR) {
+        ngx_conf_log_error(NGX_LOG_EMERG, cf, ngx_errno,
+                           "access_rules: failed to read \"%V\"", &path);
+        return NGX_CONF_ERROR;
+    }
+
+    buf[n] = '\0';
+
+    /* parse line by line */
+    lineno = 0;
+    line_start = buf;
+    p = buf;
+
+    while (p <= buf + n) {
+
+        if (p == buf + n || *p == '\n') {
+
+            lineno++;
+
+            line.data = line_start;
+            line.len = p - line_start;
+
+            if (ngx_rtmp_access_parse_line(cf, &line, conf) != NGX_CONF_OK) {
+                ngx_conf_log_error(NGX_LOG_EMERG, cf, 0,
+                                   "access_rules: error in \"%V\" line %ui",
+                                   &path, lineno);
+                return NGX_CONF_ERROR;
+            }
+
+            line_start = p + 1;
+        }
+
+        p++;
     }
 
     return NGX_CONF_OK;

@@ -416,3 +416,155 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             }
         }
     }
+
+## Access Control
+
+### Overview
+
+The access control module restricts RTMP connections by client IP address.
+Rules can be specified **inline** in `nginx.conf` using `allow`/`deny` directives,
+and/or loaded from an **external rules file** using the `access_rules` directive.
+
+Both approaches use the same underlying rule engine; the only difference is
+where the rules are defined.
+
+### Inline directives
+
+```nginx
+rtmp {
+    server {
+        listen 1935;
+        application myapp {
+            live on;
+            allow publish 192.168.0.0/16;
+            deny  all;
+        }
+    }
+}
+```
+
+**Syntax:**
+
+    allow [publish|play] <CIDR|all>;
+    deny  [publish|play] <CIDR|all>;
+
+- If no scope (`publish`/`play`) is given, the rule applies to both.
+- `all` matches every address (equivalent to `0.0.0.0/0`).
+- Default policy when no rule matches: **allow**.
+
+### External rules file (`access_rules`)
+
+For environments where an operations system generates ACL lists, use the
+`access_rules` directive to load rules from a file at config-parse time:
+
+```nginx
+rtmp {
+    server {
+        listen 1935;
+        application myapp {
+            live on;
+            access_rules /etc/nginx/rtmp_access.rules;
+        }
+    }
+}
+```
+
+**Syntax:**
+
+    access_rules <path>;
+
+- The path may be absolute or relative to the nginx prefix.
+- The file is read **once** during configuration parsing (i.e., at startup
+  or on `nginx -s reload` / `nginx -t`).
+- Changes to the file require an nginx reload to take effect.
+
+#### File format
+
+One rule per line. Blank lines and `#` comments are ignored.
+
+    # <action> [scope] <CIDR|all>
+    #
+    # action : allow | deny
+    # scope  : publish | play   (optional; both if omitted)
+    # CIDR   : IPv4/IPv6 address with optional prefix length
+
+**Example rules file:**
+
+    # --- rtmp_access.rules ---
+
+    # Allow internal networks to publish
+    allow publish 192.168.1.0/24
+    allow publish 10.0.0.0/8
+
+    # Allow a specific host to play
+    allow play 172.16.5.10
+
+    # Allow an IPv6 block
+    allow 2001:db8::/32
+
+    # Deny everything else
+    deny all
+
+> **Note:** unlike `nginx.conf`, the file does **not** use semicolons —
+> each non-blank, non-comment line is a complete rule terminated by newline.
+
+### Mixing inline and file-based rules
+
+Rules are evaluated **in the order they appear** in the configuration,
+processed top-to-bottom:
+
+1. Inline `allow`/`deny` directives that appear **before** the `access_rules`
+   directive are evaluated first.
+2. All rules from the file are evaluated next, in file order.
+3. Inline `allow`/`deny` directives that appear **after** the `access_rules`
+   directive are evaluated last.
+
+The **first matching rule wins**. This makes ordering critical.
+
+**Example — inline whitelist + file-based deny list:**
+
+```nginx
+application myapp {
+    live on;
+
+    # Always allow localhost (evaluated first)
+    allow 127.0.0.1;
+
+    # Load deny list from operations system
+    access_rules /etc/nginx/rtmp_deny_list.rules;
+
+    # Default: deny everything else (evaluated last)
+    deny all;
+}
+```
+
+### Validating configuration with `nginx -t`
+
+Because the rules file is read during configuration parsing, `nginx -t`
+will detect syntax errors and invalid CIDR notation **before** a reload:
+
+```bash
+$ nginx -t
+nginx: [emerg] invalid CIDR "999.999.999.999/24" in access rules file "/etc/nginx/rtmp_access.rules"
+nginx: [emerg] error in "/etc/nginx/rtmp_access.rules" line 7
+nginx: configuration file /etc/nginx/nginx.conf test failed
+```
+
+Common errors caught by `nginx -t`:
+
+| Error | Cause |
+|-------|-------|
+| `failed to open` | File not found or unreadable |
+| `invalid CIDR` | Malformed IP address or prefix length |
+| `invalid action` | Action is not `allow` or `deny` |
+| `invalid scope` | Scope is not `publish` or `play` |
+| `invalid rule line` | Wrong number of fields on a line |
+| `low address bits are meaningless` | Host bits set in CIDR (warning, not fatal) |
+
+Workflow for ops-managed rule updates:
+
+```bash
+# 1. Operations system writes new rules file
+# 2. Validate before reloading
+nginx -t && nginx -s reload
+```

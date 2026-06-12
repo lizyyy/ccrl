@@ -1,0 +1,28 @@
+#
+# Example RTMP access rules file
+# Loaded via:  access_rules /path/to/access_rules.example;
+#
+# Format:
+#   allow|deny [publish|play] <CIDR|all>
+#
+# - One rule per line; semicolons are NOT used
+# - Blank lines and lines starting with '#' are ignored
+# - If no scope (publish/play) is given, the rule applies to both
+# - "all" matches every address
+#
+# Validate with:  nginx -t
+# Reload with:    nginx -s reload
+#
+
+# ---- Allow internal networks to publish ----
+allow publish 192.168.0.0/16
+allow publish 10.0.0.0/8
+
+# ---- Allow specific host to play ----
+allow play 172.16.5.10
+
+# ---- Allow an IPv6 block (both publish and play) ----
+allow 2001:db8::/32
+
+# ---- Deny everything else ----
+deny all

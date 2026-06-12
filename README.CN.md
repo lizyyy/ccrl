@@ -415,3 +415,145 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
             }
         }
     }
+
+## 访问控制
+
+### 概述
+
+访问控制模块通过客户端 IP 地址限制 RTMP 连接。规则可以通过 `allow`/`deny` 指令**内联**配置在 `nginx.conf` 中，也可以通过 `access_rules` 指令从**外部规则文件**加载。
+
+两种方式共享同一套规则引擎，区别仅在于规则的定义位置。
+
+### 内联指令
+
+```nginx
+rtmp {
+    server {
+        listen 1935;
+        application myapp {
+            live on;
+            allow publish 192.168.0.0/16;
+            deny  all;
+        }
+    }
+}
+```
+
+**语法：**
+
+    allow [publish|play] <CIDR|all>;
+    deny  [publish|play] <CIDR|all>;
+
+- 未指定作用域（`publish`/`play`）时，规则同时适用于推流和播放。
+- `all` 匹配所有地址（等同于 `0.0.0.0/0`）。
+- 无规则匹配时的默认策略：**允许**。
+
+### 外部规则文件（`access_rules`）
+
+适用于运维系统生成 ACL 列表的场景，在配置解析时从文件加载规则：
+
+```nginx
+rtmp {
+    server {
+        listen 1935;
+        application myapp {
+            live on;
+            access_rules /etc/nginx/rtmp_access.rules;
+        }
+    }
+}
+```
+
+**语法：**
+
+    access_rules <路径>;
+
+- 路径可以是绝对路径，也可以是相对于 nginx 前缀的相对路径。
+- 文件在配置解析时**读取一次**（即启动或 `nginx -s reload` / `nginx -t` 时）。
+- 修改文件后需要 reload nginx 才能生效。
+
+#### 文件格式
+
+每行一条规则，空行和 `#` 开头的注释行会被忽略。
+
+    # <动作> [作用域] <CIDR|all>
+    #
+    # 动作   : allow | deny
+    # 作用域 : publish | play（可选；省略则同时适用）
+    # CIDR   : IPv4/IPv6 地址，可带前缀长度
+
+**示例规则文件：**
+
+    # --- rtmp_access.rules ---
+
+    # 允许内网推流
+    allow publish 192.168.1.0/24
+    allow publish 10.0.0.0/8
+
+    # 允许特定主机播放
+    allow play 172.16.5.10
+
+    # 允许 IPv6 地址段
+    allow 2001:db8::/32
+
+    # 拒绝其他所有
+    deny all
+
+> **注意：** 与 `nginx.conf` 不同，规则文件中**不使用分号**——每条规则以换行符结束。
+
+### 混合使用内联和文件规则
+
+规则按配置中出现的**顺序依次评估**：
+
+1. `access_rules` 指令**之前**的内联 `allow`/`deny` 规则最先评估。
+2. 文件中的所有规则按文件顺序接着评估。
+3. `access_rules` 指令**之后**的内联 `allow`/`deny` 规则最后评估。
+
+**第一条匹配的规则生效**，因此顺序至关重要。
+
+**示例——内联白名单 + 文件黑名单：**
+
+```nginx
+application myapp {
+    live on;
+
+    # 始终允许本机（最先评估）
+    allow 127.0.0.1;
+
+    # 从运维系统加载黑名单
+    access_rules /etc/nginx/rtmp_deny_list.rules;
+
+    # 默认拒绝所有（最后评估）
+    deny all;
+}
+```
+
+### 使用 `nginx -t` 验证配置
+
+由于规则文件在配置解析阶段读取，`nginx -t` 会在 reload 之前检测语法错误和非法 CIDR：
+
+```bash
+$ nginx -t
+nginx: [emerg] invalid CIDR "999.999.999.999/24" in access rules file "/etc/nginx/rtmp_access.rules"
+nginx: [emerg] error in "/etc/nginx/rtmp_access.rules" line 7
+nginx: configuration file /etc/nginx/nginx.conf test failed
+```
+
+常见错误：
+
+| 错误 | 原因 |
+|------|------|
+| `failed to open` | 文件不存在或无读取权限 |
+| `invalid CIDR` | IP 地址或前缀长度格式错误 |
+| `invalid action` | 动作不是 `allow` 或 `deny` |
+| `invalid scope` | 作用域不是 `publish` 或 `play` |
+| `invalid rule line` | 行内字段数量不正确 |
+| `low address bits are meaningless` | CIDR 中主机位非零（警告，非致命） |
+
+运维更新规则的标准流程：
+
+```bash
+# 1. 运维系统写入新规则文件
+# 2. 验证后再 reload
+nginx -t && nginx -s reload
+```
