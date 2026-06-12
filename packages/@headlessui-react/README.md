@@ -21,7 +21,7 @@ npm install @headlessui/react
 
 ## Documentation
 
-For full documentation, visit [headlessui.dev](https://headlessui.dev/react/menu).
+For full React documentation, visit [headlessui.com](https://headlessui.com).
 
 ## Community
 
