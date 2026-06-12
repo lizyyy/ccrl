@@ -219,33 +219,39 @@ class BaseRenderResource(_ValidatingResource):
         return "***"
 
     def _log_stats(self, request, options, error=None):
-        options = {
-            key: self._value_for_logging(key, value)
-            for key, value in options.items()
-        }
-        msg = {
-            # Anything we retrieve from Twisted request object contains bytes.
-            # We have to convert it to unicode first for json.dump to succeed.
-            "path": request.path.decode('utf-8'),
-            "rendertime": time.time() - request.starttime,
-            "maxrss": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-            "load": os.getloadavg(),
-            "fds": get_num_fds(),
-            "active": len(self.pool.active),
-            "qsize": len(self.pool.queue.pending),
-            "_id": id(request),
-            "method": request.method.decode('ascii'),
-            "timestamp": int(time.time()),
-            "user-agent": (request.getHeader(b"user-agent").decode('utf-8')
-                           if request.getHeader(b"user-agent") else None),
-            "args": options,
-            "status_code": request.code,
-            "client_ip": request.client.host
-        }
-        if error:
-            msg["error"] = error
-        msg = json.dumps(msg).encode("utf8")
-        log.msg(msg, system="events")
+        try:
+            options = {
+                key: self._value_for_logging(key, value)
+                for key, value in options.items()
+            }
+            ua = request.getHeader(b"user-agent")
+            msg = {
+                # Anything we retrieve from Twisted request object contains bytes.
+                # We have to convert it to unicode first for json.dump to succeed.
+                # Use errors='replace' because clients may send non-UTF-8 headers.
+                "path": request.path.decode('utf-8', errors='replace'),
+                "rendertime": time.time() - request.starttime,
+                "maxrss": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                "load": os.getloadavg(),
+                "fds": get_num_fds(),
+                "active": len(self.pool.active),
+                "qsize": len(self.pool.queue.pending),
+                "_id": id(request),
+                "method": request.method.decode('ascii', errors='replace'),
+                "timestamp": int(time.time()),
+                "user-agent": (ua.decode('utf-8', errors='replace')
+                               if ua else None),
+                "args": options,
+                "status_code": request.code,
+                "client_ip": request.client.host
+            }
+            if error:
+                msg["error"] = error
+            msg = json.dumps(msg).encode("utf8")
+            log.msg(msg, system="events")
+        except Exception:
+            # Logging should never break the request handling path.
+            log.err(None, "Error in _log_stats")
 
     def _on_timeout_error(self, failure, request, timeout: float = None,
                           timer: DelayedCall = None):

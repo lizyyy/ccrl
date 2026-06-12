@@ -1184,3 +1184,99 @@ class DisabledEnginesTest(BaseRenderTest):
 
             resp = self._request_html(splash, {'url': url, 'engine': 'chromium'})
             self.assertStatusCode(resp, 200)
+
+
+class LogStatsNonUtf8Test(unittest.TestCase):
+    """Test that _log_stats handles non-UTF-8 headers without crashing."""
+
+    def _make_resource(self):
+        """Create a minimal BaseRenderResource for unit testing _log_stats."""
+        from unittest.mock import MagicMock
+        from splash.resources import BaseRenderResource
+
+        pool = MagicMock()
+        pool.active = []
+        pool.queue.pending = []
+        pool.js_profiles_path = None
+        resource = BaseRenderResource.__new__(BaseRenderResource)
+        resource.pool = pool
+        resource.dont_log_args = {"password"}
+        return resource
+
+    def _make_request(self, user_agent=None, path=b"/render.html",
+                      method=b"GET"):
+        from unittest.mock import MagicMock
+
+        request = MagicMock()
+        request.path = path
+        request.method = method
+        request.starttime = 1000000.0
+        request.code = 200
+        request.client.host = "127.0.0.1"
+
+        def get_header(name):
+            if name == b"user-agent":
+                return user_agent
+            return None
+
+        request.getHeader = get_header
+        return request
+
+    def test_non_utf8_user_agent(self):
+        """_log_stats should not crash when User-Agent has invalid UTF-8 bytes."""
+        resource = self._make_resource()
+        # 0xff and 0xfe are never valid in UTF-8
+        bad_ua = b"BadBot/1.0 \xff\xfe"
+        request = self._make_request(user_agent=bad_ua)
+        # Must not raise
+        resource._log_stats(request, {"url": "http://example.com"})
+
+    def test_normal_user_agent_preserved(self):
+        """Normal UTF-8 User-Agent should be logged correctly."""
+        import json
+        from unittest.mock import patch, call
+
+        resource = self._make_resource()
+        request = self._make_request(user_agent=b"Mozilla/5.0 (Test)")
+
+        with patch("splash.resources.log") as mock_log:
+            resource._log_stats(request, {"url": "http://example.com"})
+            logged_msg = mock_log.msg.call_args[0][0]
+            data = json.loads(logged_msg)
+            self.assertEqual(data["user-agent"], "Mozilla/5.0 (Test)")
+
+    def test_sensitive_args_still_masked(self):
+        """Sensitive parameters should still be masked with bad User-Agent."""
+        import json
+        from unittest.mock import patch
+
+        resource = self._make_resource()
+        bad_ua = b"BadBot/1.0 \xff\xfe"
+        request = self._make_request(user_agent=bad_ua)
+
+        with patch("splash.resources.log") as mock_log:
+            resource._log_stats(
+                request,
+                {"url": "http://example.com", "password": "secret123"},
+            )
+            logged_msg = mock_log.msg.call_args[0][0]
+            data = json.loads(logged_msg)
+            self.assertEqual(data["args"]["password"], "***")
+            self.assertEqual(data["args"]["url"], "http://example.com")
+
+    def test_none_user_agent(self):
+        """_log_stats should handle missing User-Agent gracefully."""
+        resource = self._make_resource()
+        request = self._make_request(user_agent=None)
+        # Must not raise
+        resource._log_stats(request, {"url": "http://example.com"})
+
+    def test_non_ascii_path(self):
+        """_log_stats should handle non-UTF-8 path without crashing."""
+        resource = self._make_resource()
+        request = self._make_request(
+            user_agent=b"TestBot",
+            path=b"/render.html?url=http://example.com/\xff",
+        )
+        # Must not raise
+        resource._log_stats(request, {"url": "http://example.com"})
