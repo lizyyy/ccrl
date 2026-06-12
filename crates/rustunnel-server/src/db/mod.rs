@@ -134,27 +134,44 @@ pub async fn verify_token(pool: &PgPool, raw: &str) -> Result<Option<Token>> {
     Ok(token)
 }
 
-/// Delete a token by id.
-pub async fn delete_token(pool: &PgPool, id: &str) -> Result<bool> {
-    let rows = sqlx::query("DELETE FROM tokens WHERE id = $1")
-        .bind(id)
-        .execute(pool)
-        .await?
-        .rows_affected();
+/// Delete a token by id. When `owner_filter` is `Some(uid)`, the delete
+/// only succeeds if the token belongs to that user. Admin callers pass
+/// `None` to delete any token.
+pub async fn delete_token(
+    pool: &PgPool,
+    id: &str,
+    owner_filter: Option<uuid::Uuid>,
+) -> Result<bool> {
+    let rows = sqlx::query(
+        "DELETE FROM tokens WHERE id = $1 AND ($2::uuid IS NULL OR user_id = $2)",
+    )
+    .bind(id)
+    .bind(owner_filter)
+    .execute(pool)
+    .await?
+    .rows_affected();
     Ok(rows > 0)
 }
 
-/// List all tokens with their historical tunnel registration counts.
-pub async fn list_tokens_with_counts(pool: &PgPool) -> Result<Vec<TokenWithCount>> {
+/// List tokens with their historical tunnel registration counts, scoped to
+/// a tenant. `user_id_filter = None` returns every token (admin). When
+/// `Some(uid)`, only tokens owned by that user are returned. Legacy
+/// tokens (no `user_id`) are hidden from non-admin callers.
+pub async fn list_tokens_with_counts(
+    pool: &PgPool,
+    user_id_filter: Option<uuid::Uuid>,
+) -> Result<Vec<TokenWithCount>> {
     let rows: Vec<TokenWithCount> = sqlx::query_as(
         "SELECT t.id, t.token_hash, t.label, t.created_at, t.last_used_at, t.scope, \
                 t.user_id, t.expires_at, t.tier, t.tunnel_limit, t.status, t.unlimited, \
                 COALESCE(COUNT(tl.id), 0) AS tunnel_count \
          FROM tokens t \
          LEFT JOIN tunnel_log tl ON tl.token_id = t.id \
+         WHERE ($1::uuid IS NULL OR t.user_id = $1) \
          GROUP BY t.id \
          ORDER BY t.created_at DESC",
     )
+    .bind(user_id_filter)
     .fetch_all(pool)
     .await?;
     Ok(rows)
