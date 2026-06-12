@@ -90,9 +90,12 @@ async fn main() -> Result<(), Error> {
 
 async fn handler(event: LambdaEvent<SQSPayload>) -> Result<CheckEmailOutput, Error> {
 	let (request, _context) = event.into_parts();
-	// Since we're only fetching a single message, we can safely unwrap here.
-	let message = request.records.first().expect("No messages in the event");
-	let task: CheckEmailPartialTask = serde_json::from_str(&message.body)?;
+
+	if request.records.is_empty() {
+		return Err("SQS event contains no records".into());
+	}
+
+	let task = parse_task(&request)?;
 	info!(email = ?task.input.to_email, "Processing task");
 
 	let backend_config = Arc::new(load_config().await?);
@@ -128,6 +131,19 @@ async fn handler(event: LambdaEvent<SQSPayload>) -> Result<CheckEmailOutput, Err
 	Ok(worker_output?)
 }
 
+/// Parse the first SQS message body into a [`CheckEmailPartialTask`].
+///
+/// Returns a clear error when the payload has no records or the body
+/// cannot be deserialized, instead of panicking.
+fn parse_task(payload: &SQSPayload) -> Result<CheckEmailPartialTask, Error> {
+	let message = payload
+		.records
+		.first()
+		.ok_or_else(|| -> Error { "SQS event contains no records".into() })?;
+	let task: CheckEmailPartialTask = serde_json::from_str(&message.body)?;
+	Ok(task)
+}
+
 async fn run_and_wait_chromedriver() -> Result<(), Error> {
 	Command::new("/opt/chromedriver-linux64/chromedriver")
 		.arg("--port=9515")
@@ -154,4 +170,55 @@ async fn run_and_wait_chromedriver() -> Result<(), Error> {
 	}
 
 	Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use reacher_backend::worker::do_work::CheckEmailJobId;
+
+	#[test]
+	fn parse_task_empty_records_returns_error() {
+		let payload = SQSPayload {
+			records: vec![],
+		};
+		let err = parse_task(&payload).expect_err("expected error for empty records");
+		let msg = err.to_string();
+		assert!(
+			msg.contains("no records"),
+			"error message should mention missing records, got: {}",
+			msg
+		);
+	}
+
+	#[test]
+	fn parse_task_valid_body_succeeds() {
+		let body = serde_json::json!({
+			"input": {
+				"to_email": "test@example.com"
+			},
+			"job_id": { "bulk": 42 },
+			"webhook": null
+		})
+		.to_string();
+
+		let payload = SQSPayload {
+			records: vec![SQSMessage { body }],
+		};
+
+		let task = parse_task(&payload).expect("should parse valid payload");
+		assert_eq!(task.input.to_email, "test@example.com");
+		assert!(matches!(task.job_id, CheckEmailJobId::Bulk(42)));
+		assert!(task.webhook.is_none());
+	}
+
+	#[test]
+	fn parse_task_invalid_json_returns_error() {
+		let payload = SQSPayload {
+			records: vec![SQSMessage {
+				body: "not-json".into(),
+			}],
+		};
+		assert!(parse_task(&payload).is_err(), "invalid JSON should fail");
+	}
 }
