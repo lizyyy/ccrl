@@ -4917,6 +4917,28 @@ int callback_function_param(const struct _u_request * request, struct _u_respons
   return U_CALLBACK_CONTINUE;
 }
 
+int callback_function_url_wildcard(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  const char * wildcard_key = (const char *)user_data;
+  const char * name_value = u_map_get(request->map_url, "name");
+  const char * remaining_value = u_map_get(request->map_url, wildcard_key);
+  char * body = msprintf("name=%s|remaining=%s",
+                         name_value != NULL ? name_value : "(none)",
+                         remaining_value != NULL ? remaining_value : "(none)");
+  ulfius_set_string_body_response(response, 200, body);
+  o_free(body);
+  return U_CALLBACK_CONTINUE;
+}
+
+int callback_function_url_wildcard_legacy(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  char * body;
+  UNUSED(user_data);
+  // a bare '*' wildcard must not inject any url parameter (backward compatibility)
+  body = msprintf("has_wildcard=%d", u_map_has_key(request->map_url, "*"));
+  ulfius_set_string_body_response(response, 200, body);
+  o_free(body);
+  return U_CALLBACK_CONTINUE;
+}
+
 int callback_function_body_param(const struct _u_request * request, struct _u_response * response, void * user_data) {
   char * body;
   UNUSED(user_data);
@@ -5834,6 +5856,91 @@ START_TEST(test_ulfius_endpoint_parameters)
   ck_assert_ptr_ne(o_strstr(set_cookie, "cookieSameSiteStrict=value_cookie; Max-Age=100; Domain=localhost; Path=/cookie; HttpOnly; SameSite=Strict"), NULL);
   ck_assert_ptr_ne(o_strstr(set_cookie, "cookieSameSiteLax=value_cookie; Max-Age=100; Domain=localhost; Path=/cookie; HttpOnly; SameSite=Lax"), NULL);
   ck_assert_ptr_ne(o_strstr(set_cookie, "cookieSameSiteEmpty=value_cookie; Max-Age=100; Domain=localhost; Path=/cookie; HttpOnly"), NULL);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
+START_TEST(test_ulfius_endpoint_url_wildcard)
+{
+  struct _u_instance u_instance;
+  struct _u_request request;
+  struct _u_response response;
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  // prefix routing + named parameter + named wildcard combined
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "prefix", "/resource/:name/*rest", 0, &callback_function_url_wildcard, (void *)"rest"), U_OK);
+  // named wildcard without a prefix nor a named parameter
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", NULL, "/files/*path", 0, &callback_function_url_wildcard, (void *)"path"), U_OK);
+  // bare wildcard, must stay a non-capturing catch-all (backward compatibility)
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "legacy", "*", 0, &callback_function_url_wildcard_legacy, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  // 1. prefix + named parameter + multi-segment wildcard remainder
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/prefix/resource/john/extra/path");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_int_eq(response.binary_body_length, o_strlen("name=john|remaining=extra/path"));
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "name=john|remaining=extra/path", o_strlen("name=john|remaining=extra/path")), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // 2. prefix + named parameter + URL-encoded path, all at once
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/prefix/resource/jo%20hn/ex%20tra/pa%20th");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_int_eq(response.binary_body_length, o_strlen("name=jo hn|remaining=ex tra/pa th"));
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "name=jo hn|remaining=ex tra/pa th", o_strlen("name=jo hn|remaining=ex tra/pa th")), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // 3. empty wildcard remainder still exposes the parameter (as an empty string)
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/prefix/resource/john");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_int_eq(response.binary_body_length, o_strlen("name=john|remaining="));
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "name=john|remaining=", o_strlen("name=john|remaining=")), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // 4. named wildcard without prefix or named parameter
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/files/a/b/c");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_int_eq(response.binary_body_length, o_strlen("name=(none)|remaining=a/b/c"));
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "name=(none)|remaining=a/b/c", o_strlen("name=(none)|remaining=a/b/c")), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // 5. named wildcard without prefix, URL-encoded remainder
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/files/a/b%20c/d");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_int_eq(response.binary_body_length, o_strlen("name=(none)|remaining=a/b c/d"));
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "name=(none)|remaining=a/b c/d", o_strlen("name=(none)|remaining=a/b c/d")), 0);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // 6. backward compatibility: a bare '*' wildcard injects no url parameter
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/legacy/anything/here");
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, "has_wildcard=0", o_strlen("has_wildcard=0")), 0);
   ulfius_clean_request(&request);
   ulfius_clean_response(&response);
 
@@ -7116,6 +7223,7 @@ static Suite *ulfius_suite(void)
   tcase_add_test(tc_core, test_ulfius_net_type_endpoint);
 #endif
   tcase_add_test(tc_core, test_ulfius_endpoint_parameters);
+  tcase_add_test(tc_core, test_ulfius_endpoint_url_wildcard);
   tcase_add_test(tc_core, test_ulfius_endpoint_injection);
   tcase_add_test(tc_core, test_ulfius_endpoint_multiple);
   tcase_add_test(tc_core, test_ulfius_endpoint_multiple_with_unauthorized);

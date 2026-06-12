@@ -299,7 +299,7 @@ struct _u_response {
 struct _u_endpoint {
   char       * http_method; /* !< http verb (GET, POST, PUT, etc.) in upper case */
   char       * url_prefix; /* !< prefix for the url (optional) */
-  char       * url_format; /* !< string used to define the endpoint format, separate words with / to define a variable in the url, prefix it with @ or :, example: /test/resource/:name/elements, on an url_format that ends with '*', the rest of the url will not be tested */
+  char       * url_format; /* !< string used to define the endpoint format, separate words with / to define a variable in the url, prefix it with @ or :, example: /test/resource/:name/elements, on an url_format that ends with '*', the rest of the url will not be tested; if the wildcard is named (e.g. '*rest'), the rest of the url is stored in request->map_url under the given name (here 'rest'), while a bare '*' captures nothing */
   unsigned int priority; /* !< endpoint priority in descending order (0 is the higher priority) */
   int       (* callback_function)(const struct _u_request * request, /* !< pointer to a function that will be executed each time the endpoint is called, you must declare the function as described. */
                                   struct _u_response * response,

@@ -222,7 +222,41 @@ int ulfius_parse_url(const char * url, const struct _u_endpoint * endpoint, stru
       cur_word_format = strtok_r( url_format_cpy, ULFIUS_URL_SEPARATOR, &saveptr_format );
     }
     while (cur_word_format != NULL && cur_word != NULL) {
-      if ((cur_word_format[0] == ':' || cur_word_format[0] == '@') && (!check_utf8 || utf8_check(cur_word, o_strlen(cur_word)) == NULL)) {
+      if (cur_word_format[0] == '*' && cur_word_format[1] != '\0') {
+        // Named wildcard (e.g. '*rest'): capture the remaining path (this word and all the
+        // following ones joined by '/') and store it in the map under the name following '*'.
+        // A bare '*' is left untouched to keep the historical "match everything" behavior.
+        const char * wildcard_key = cur_word_format + 1;
+        char * remaining_path = o_strdup(cur_word), * next_word = NULL, * remaining_path_tmp = NULL;
+        if (remaining_path == NULL) {
+          y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error allocating resources for remaining_path");
+          o_free(cur_word);
+          o_free(url_cpy_addr);
+          o_free(url_format_cpy_addr);
+          return U_ERROR_MEMORY;
+        }
+        o_free(cur_word);
+        cur_word = NULL;
+        while ((next_word = ulfius_url_decode(strtok_r( NULL, ULFIUS_URL_SEPARATOR, &saveptr ))) != NULL) {
+          remaining_path_tmp = msprintf("%s/%s", remaining_path, next_word);
+          o_free(remaining_path);
+          o_free(next_word);
+          if (remaining_path_tmp == NULL) {
+            y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error allocating resources for remaining_path");
+            o_free(url_cpy_addr);
+            o_free(url_format_cpy_addr);
+            return U_ERROR_MEMORY;
+          }
+          remaining_path = remaining_path_tmp;
+        }
+        if ((!check_utf8 || utf8_check(remaining_path, o_strlen(remaining_path)) == NULL) && u_map_put(map, wildcard_key, remaining_path) != U_OK) {
+          o_free(remaining_path);
+          o_free(url_cpy_addr);
+          o_free(url_format_cpy_addr);
+          return U_ERROR_MEMORY;
+        }
+        o_free(remaining_path);
+      } else if ((cur_word_format[0] == ':' || cur_word_format[0] == '@') && (!check_utf8 || utf8_check(cur_word, o_strlen(cur_word)) == NULL)) {
         if (u_map_has_key(map, cur_word_format+1)) {
           concat_url_param = msprintf("%s,%s", u_map_get(map, cur_word_format+1), cur_word);
           if (concat_url_param == NULL) {
@@ -247,6 +281,16 @@ int ulfius_parse_url(const char * url, const struct _u_endpoint * endpoint, stru
       o_free(cur_word);
       cur_word = ulfius_url_decode(strtok_r( NULL, ULFIUS_URL_SEPARATOR, &saveptr ));
       cur_word_format = strtok_r( NULL, ULFIUS_URL_SEPARATOR, &saveptr_format );
+    }
+    // If the format ends with a named wildcard (e.g. '*rest') but the url had no extra segment,
+    // expose the captured remaining path as an empty string so the parameter is always available
+    if (cur_word_format != NULL && cur_word_format[0] == '*' && cur_word_format[1] != '\0' && !u_map_has_key(map, cur_word_format+1)) {
+      if (u_map_put(map, cur_word_format+1, "") != U_OK) {
+        o_free(cur_word);
+        o_free(url_cpy_addr);
+        o_free(url_format_cpy_addr);
+        return U_ERROR_MEMORY;
+      }
     }
     o_free(cur_word);
     o_free(url_cpy_addr);
