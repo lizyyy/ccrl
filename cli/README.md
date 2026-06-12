@@ -58,16 +58,16 @@ OPTIONS:
             Use the specified SOCKS5 proxy host to perform email verification [env: PROXY_HOST=]
 
         --proxy-password <PROXY_PASSWORD>
-            Username passed to the specified SOCKS5 proxy port to perform email verification. Only
-            used when `--proxy-host` flag is set [env: PROXY_PASSWORD=]
+            Password for SOCKS5 proxy authentication. Only used when `--proxy-host` is set, and
+            must be provided together with `--proxy-username` [env: PROXY_PASSWORD=]
 
         --proxy-port <PROXY_PORT>
             Use the specified SOCKS5 proxy port to perform email verification. Only used when
             `--proxy-host` flag is set [env: PROXY_PORT=] [default: 1080]
 
         --proxy-username <PROXY_USERNAME>
-            Username passed to the specified SOCKS5 proxy port to perform email verification. Only
-            used when `--proxy-host` flag is set [env: PROXY_USERNAME=]
+            Username for SOCKS5 proxy authentication. Only used when `--proxy-host` is set, and
+            must be provided together with `--proxy-password` [env: PROXY_USERNAME=]
 
         --smtp-port <SMTP_PORT>
             The port to use for the SMTP request [env: SMTP_PORT=] [default: 25]
