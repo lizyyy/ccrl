@@ -353,21 +353,62 @@ class MigrationContext:
         try:
             yield
         finally:
+            # Detect whether the yield body raised an exception.  We must
+            # not mask the original error with secondary failures from
+            # commit / re-begin, and we must always restore the connection
+            # references so subsequent migration steps see a consistent
+            # state.
+            _exc_type = sys.exc_info()[0]
+
             if not self.as_sql:
-                assert self.connection is not None
                 if fake_trans is not None:
-                    fake_trans.commit()
-                self.connection.execution_options(
-                    isolation_level=current_level
-                )
+                    if _exc_type is not None:
+                        # An exception is propagating through the yield.
+                        # The "fake" transaction is likely in an error
+                        # state (e.g. PostgreSQL failed-xact); rolling back
+                        # is the only safe cleanup.  Swallow any rollback
+                        # error so the original exception is preserved.
+                        try:
+                            fake_trans.rollback()
+                        except Exception:
+                            pass
+                    else:
+                        fake_trans.commit()
+
+                # Always restore the original connection and isolation
+                # level, even when fake_trans operations failed.  This
+                # prevents the AUTOCOMMIT connection proxy from leaking
+                # into subsequent migration steps.
+                try:
+                    self.connection.execution_options(
+                        isolation_level=current_level
+                    )
+                except Exception:
+                    pass
                 self.connection = self.impl.connection = base_connection
 
-            if self.impl.transactional_ddl and self.as_sql:
-                self.impl.emit_begin()
+            if _exc_type is None:
+                # Only re-enter a transactional state when the block
+                # completed without error.  On the exception path,
+                # starting a new transaction could mask or interfere
+                # with error handling upstream.
+                if self.impl.transactional_ddl and self.as_sql:
+                    self.impl.emit_begin()
 
-            elif _in_connection_transaction:
-                assert self.connection is not None
-                self._transaction = self.connection.begin()
+                elif _in_connection_transaction:
+                    assert self.connection is not None
+                    self._transaction = self.connection.begin()
+
+                    # If the caller originally passed in a Connection that
+                    # was already inside a transaction, autocommit_block
+                    # committed that transaction above and has now started
+                    # a fresh one.  The external transaction is gone, so
+                    # update the flag so that subsequent
+                    # begin_transaction() calls will manage this new
+                    # transaction properly rather than returning
+                    # nullcontext().
+                    if self._in_external_transaction:
+                        self._in_external_transaction = False
 
     def begin_transaction(
         self, _per_migration: bool = False
