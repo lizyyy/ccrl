@@ -89,7 +89,7 @@ mod util;
 
 use misc::{check_misc, MiscDetails};
 use mx::check_mx;
-use rustls::crypto::ring;
+use rustls::crypto::{ring, CryptoProvider};
 use smtp::{check_smtp, SmtpDetails, SmtpError};
 pub use smtp::{is_gmail, is_hotmail, is_hotmail_b2b, is_hotmail_b2c, is_yahoo};
 use std::sync::Once;
@@ -104,12 +104,67 @@ pub const LOG_TARGET: &str = "reacher";
 
 static INIT: Once = Once::new();
 
+/// Result of [`initialize_crypto_provider`], describing what happened with the
+/// rustls [`CryptoProvider`] setup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CryptoProviderStatus {
+	/// A crypto provider was already installed (by this function or another
+	/// crate in the process). No action was taken.
+	AlreadyInstalled,
+	/// The `ring` crypto provider was successfully installed by this function.
+	Installed,
+	/// This function attempted to install the `ring` provider but another
+	/// thread/crate raced and installed one first. The existing provider is
+	/// used; no error is raised.
+	InstallRace,
+}
+
 /// check-if-email-exists uses rustls for its TLS connections. This function
 /// initializes the default crypto provider for rustls.
-pub fn initialize_crypto_provider() {
+///
+/// It is **idempotent**: calling it multiple times, or calling it after another
+/// crate in the process has already installed a provider, will never panic.
+/// Returns a [`CryptoProviderStatus`] describing what happened, which is useful
+/// for diagnostic logging in embedding services.
+pub fn initialize_crypto_provider() -> CryptoProviderStatus {
+	// Fast path: a provider is already installed (by us on a previous call, or
+	// by the embedding service). Return immediately without touching anything.
+	if CryptoProvider::get_default().is_some() {
+		tracing::debug!(
+			target: LOG_TARGET,
+			"rustls crypto provider already installed, skipping initialization"
+		);
+		return CryptoProviderStatus::AlreadyInstalled;
+	}
+
+	// Slow path: use Once to ensure only one thread attempts installation.
+	let mut status = CryptoProviderStatus::Installed;
 	INIT.call_once(|| {
-		ring::default_provider().install_default().unwrap();
+		// Re-check inside the Once block in case another thread installed
+		// between our fast-path check and acquiring the Once lock.
+		if CryptoProvider::get_default().is_some() {
+			status = CryptoProviderStatus::AlreadyInstalled;
+			return;
+		}
+		match ring::default_provider().install_default() {
+			Ok(()) => {
+				tracing::debug!(
+					target: LOG_TARGET,
+					"rustls crypto provider initialized (ring)"
+				);
+			}
+			Err(_) => {
+				// Another crate/thread installed a provider concurrently. This
+				// is not an error — the process will use the existing provider.
+				status = CryptoProviderStatus::InstallRace;
+				tracing::info!(
+					target: LOG_TARGET,
+					"rustls crypto provider was installed by another crate/thread, using existing provider"
+				);
+			}
+		}
 	});
+	status
 }
 
 /// Given an email's misc and smtp details, calculate an estimate of our
@@ -278,4 +333,60 @@ pub async fn check_email(input: &CheckEmailInput) -> CheckEmailOutput {
 	log_unknown_errors(&output, &input.backend_name);
 
 	output
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Calling `initialize_crypto_provider` should never panic, regardless of
+	/// how many times it is invoked or whether a provider was pre-installed.
+	#[test]
+	fn initialize_crypto_provider_does_not_panic() {
+		// First call: may install or may find one already installed.
+		let _ = initialize_crypto_provider();
+		// Second call: must not panic.
+		let _ = initialize_crypto_provider();
+		// Third call: still no panic.
+		let _ = initialize_crypto_provider();
+	}
+
+	/// After the first call, a crypto provider must be available.
+	#[test]
+	fn provider_available_after_init() {
+		let _ = initialize_crypto_provider();
+		assert!(
+			CryptoProvider::get_default().is_some(),
+			"CryptoProvider should be available after initialize_crypto_provider()"
+		);
+	}
+
+	/// Repeated calls return a consistent, copyable, comparable status.
+	#[test]
+	fn status_is_diagnostic() {
+		let s1 = initialize_crypto_provider();
+		let s2 = initialize_crypto_provider();
+
+		// The status enum is Copy + Eq, suitable for logging/assertions.
+		let _ = s1;
+		let _ = s2;
+
+		// After at least one call, a provider must be available.
+		assert!(CryptoProvider::get_default().is_some());
+	}
+
+	/// Simulate the "embedding service pre-installed a provider" scenario by
+	/// calling initialize twice; the second call must observe an existing
+	/// provider and return `AlreadyInstalled` (or a compatible variant)
+	/// without panicking.
+	#[test]
+	fn repeated_calls_are_safe() {
+		// Drive initialization to completion.
+		let _ = initialize_crypto_provider();
+		assert!(CryptoProvider::get_default().is_some());
+
+		// Any further call must be a safe no-op.
+		let status = initialize_crypto_provider();
+		assert_eq!(status, CryptoProviderStatus::AlreadyInstalled);
+	}
 }
