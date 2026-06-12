@@ -326,10 +326,15 @@ class MigrationContext:
             self.impl.emit_commit()
 
         elif _in_connection_transaction:
-            assert self._transaction is not None
-
-            self._transaction.commit()
-            self._transaction = None
+            if self._transaction is not None:
+                self._transaction.commit()
+                self._transaction = None
+            elif self._in_external_transaction:
+                assert self.connection is not None
+                sqla_compat._safe_commit_connection_transaction(
+                    self.connection
+                )
+            self._in_external_transaction = False
 
         if not self.as_sql:
             assert self.connection is not None
@@ -356,7 +361,10 @@ class MigrationContext:
             if not self.as_sql:
                 assert self.connection is not None
                 if fake_trans is not None:
-                    fake_trans.commit()
+                    if sys.exc_info()[0] is not None:
+                        fake_trans.rollback()
+                    else:
+                        fake_trans.commit()
                 self.connection.execution_options(
                     isolation_level=current_level
                 )

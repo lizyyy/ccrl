@@ -349,6 +349,104 @@ class MigrationTransactionTest(TestBase):
             "step 1", "step 2", "step 3", "step 4", "step 5"
         )
 
+    @config.requirements.autocommit_isolation
+    def test_autocommit_block_external_transaction(self):
+        self.conn = conn = config.db.connect()
+        external_trans = conn.begin()
+
+        self.context = context = MigrationContext.configure(
+            connection=conn,
+            opts={"transaction_per_migration": True},
+        )
+
+        is_true(context._in_external_transaction)
+        is_true(conn.in_transaction())
+
+        with context.autocommit_block():
+            eq_(
+                context.connection._execution_options["isolation_level"],
+                "AUTOCOMMIT",
+            )
+
+        is_false(context._in_external_transaction)
+        ne_(
+            context.connection._execution_options.get(
+                "isolation_level", None
+            ),
+            "AUTOCOMMIT",
+        )
+        is_true(conn.in_transaction())
+
+        with context.begin_transaction(_per_migration=True):
+            is_true(conn.in_transaction())
+
+    @config.requirements.autocommit_isolation
+    def test_autocommit_block_exception(self):
+        context = self._fixture({"transaction_per_migration": True})
+
+        is_false(self.conn.in_transaction())
+
+        with context.begin_transaction():
+            is_false(self.conn.in_transaction())
+            with context.begin_transaction(_per_migration=True):
+                is_true(self.conn.in_transaction())
+
+                def go():
+                    with context.autocommit_block():
+                        eq_(
+                            context.connection._execution_options[
+                                "isolation_level"
+                            ],
+                            "AUTOCOMMIT",
+                        )
+                        raise Exception("error inside autocommit")
+
+                assert_raises(Exception, go)
+
+                ne_(
+                    context.connection._execution_options.get(
+                        "isolation_level", None
+                    ),
+                    "AUTOCOMMIT",
+                )
+                is_true(self.conn.in_transaction())
+
+            is_false(self.conn.in_transaction())
+        is_false(self.conn.in_transaction())
+
+    @config.requirements.autocommit_isolation
+    def test_autocommit_block_exception_external_transaction(self):
+        self.conn = conn = config.db.connect()
+        external_trans = conn.begin()
+
+        self.context = context = MigrationContext.configure(
+            connection=conn,
+            opts={"transaction_per_migration": True},
+        )
+
+        is_true(context._in_external_transaction)
+
+        def go():
+            with context.autocommit_block():
+                eq_(
+                    context.connection._execution_options[
+                        "isolation_level"
+                    ],
+                    "AUTOCOMMIT",
+                )
+                raise Exception("error inside autocommit")
+
+        assert_raises(Exception, go)
+
+        is_false(context._in_external_transaction)
+        ne_(
+            context.connection._execution_options.get(
+                "isolation_level", None
+            ),
+            "AUTOCOMMIT",
+        )
+        is_true(conn.in_transaction())
+
     def _assert_impl_steps(self, *steps):
         to_check = self.context.output_buffer.getvalue()
 
