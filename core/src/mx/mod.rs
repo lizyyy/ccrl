@@ -138,12 +138,14 @@ pub fn is_hotmail(mx_host: &str) -> bool {
 
 /// Check if an address is a Hotmail B2B email address.
 pub fn is_hotmail_b2b(mx_host: &str) -> bool {
-	is_hotmail(mx_host) && !mx_host.ends_with(".olc.protection.outlook.com.")
+	let lower = mx_host.to_lowercase();
+	is_hotmail(mx_host) && !lower.ends_with(".olc.protection.outlook.com.")
 }
 
 /// Check if an address is a Hotmail B2C email address.
 pub fn is_hotmail_b2c(mx_host: &str) -> bool {
-	is_hotmail(mx_host) && mx_host.ends_with(".olc.protection.outlook.com.")
+	let lower = mx_host.to_lowercase();
+	is_hotmail(mx_host) && lower.ends_with(".olc.protection.outlook.com.")
 }
 
 /// Check if the MX host is behind Mimecast.
@@ -153,7 +155,8 @@ pub fn is_mimecast(mx_host: &str) -> bool {
 
 /// Check if the MX host is behind Proofpoint.
 pub fn is_proofpoint(mx_host: &str) -> bool {
-	mx_host.to_lowercase().ends_with(".pphosted.com.") || mx_host.ends_with("ppe-hosted.com.")
+	let lower = mx_host.to_lowercase();
+	lower.ends_with(".pphosted.com.") || lower.ends_with("ppe-hosted.com.")
 }
 
 /// Check if the MX host is from Yahoo.
@@ -162,4 +165,203 @@ pub fn is_proofpoint(mx_host: &str) -> bool {
 /// - mx-eu.mail.am0.yahoodns.net.
 pub fn is_yahoo(mx_host: &str) -> bool {
 	mx_host.to_lowercase().ends_with(".yahoodns.net.")
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	// ── B2C: consumer Hotmail / Outlook (.olc.protection.outlook.com.) ──
+
+	#[test]
+	fn test_b2c_lowercase() {
+		assert!(is_hotmail_b2c(
+			"outlook-com.olc.protection.outlook.com."
+		));
+		assert!(is_hotmail_b2c(
+			"hotmail-com.olc.protection.outlook.com."
+		));
+		assert!(is_hotmail_b2c(
+			"eur.olc.protection.outlook.com."
+		));
+	}
+
+	#[test]
+	fn test_b2c_mixed_case() {
+		assert!(is_hotmail_b2c(
+			"outlook-com.OLC.protection.outlook.com."
+		));
+		assert!(is_hotmail_b2c(
+			"outlook-com.OLC.Protection.Outlook.com."
+		));
+		assert!(is_hotmail_b2c(
+			"EUR.OLC.PROTECTION.OUTLOOK.COM."
+		));
+		assert!(is_hotmail_b2c(
+			"Hotmail-Com.Olc.Protection.Outlook.Com."
+		));
+	}
+
+	#[test]
+	fn test_b2c_uppercase() {
+		assert!(is_hotmail_b2c(
+			"OUTLOOK-COM.OLC.PROTECTION.OUTLOOK.COM."
+		));
+	}
+
+	#[test]
+	fn test_is_hotmail_b2c_also_matches_is_hotmail() {
+		assert!(is_hotmail(
+			"outlook-com.OLC.protection.outlook.com."
+		));
+	}
+
+	// ── B2B: Microsoft 365 (.mail.protection.outlook.com.) ──
+
+	#[test]
+	fn test_b2b_lowercase() {
+		assert!(is_hotmail_b2b(
+			"contoso.mail.protection.outlook.com."
+		));
+		assert!(is_hotmail_b2b(
+			"company-com.mail.protection.outlook.com."
+		));
+	}
+
+	#[test]
+	fn test_b2b_mixed_case() {
+		assert!(is_hotmail_b2b(
+			"contoso.Mail.Protection.Outlook.com."
+		));
+		assert!(is_hotmail_b2b(
+			"CONTOSO.MAIL.PROTECTION.OUTLOOK.COM."
+		));
+		assert!(is_hotmail_b2b(
+			"Contoso-CoM.Mail.Protection.Outlook.Com."
+		));
+	}
+
+	#[test]
+	fn test_b2b_not_classified_as_b2c() {
+		// Even with mixed case, B2B must NOT be classified as B2C.
+		assert!(!is_hotmail_b2c(
+			"contoso.Mail.Protection.Outlook.com."
+		));
+		assert!(!is_hotmail_b2c(
+			"CONTOSO.MAIL.PROTECTION.OUTLOOK.COM."
+		));
+	}
+
+	#[test]
+	fn test_b2c_not_classified_as_b2b() {
+		// B2C must NOT be classified as B2B.
+		assert!(!is_hotmail_b2b(
+			"outlook-com.OLC.protection.outlook.com."
+		));
+		assert!(!is_hotmail_b2b(
+			"OUTLOOK-COM.OLC.PROTECTION.OUTLOOK.COM."
+		));
+	}
+
+	// ── is_hotmail (shared) ──
+
+	#[test]
+	fn test_is_hotmail_mixed_case() {
+		assert!(is_hotmail(
+			"contoso.Mail.Protection.Outlook.com."
+		));
+		assert!(is_hotmail(
+			"outlook-com.OLC.Protection.Outlook.com."
+		));
+	}
+
+	// ── Non-Microsoft hosts ──
+
+	#[test]
+	fn test_non_hotmail() {
+		assert!(!is_hotmail("mail.example.com."));
+		assert!(!is_hotmail_b2b("mail.example.com."));
+		assert!(!is_hotmail_b2c("mail.example.com."));
+	}
+
+	// ── Gmail ──
+
+	#[test]
+	fn test_gmail_mixed_case() {
+		assert!(is_gmail("alt1.gmail-smtp-in.l.google.com."));
+		assert!(is_gmail("ALT1.GMAIL-SMTP-IN.L.GOOGLE.COM."));
+		assert!(is_gmail("Alt1.Gmail-Smtp-In.L.Google.Com."));
+	}
+
+	// ── Yahoo ──
+
+	#[test]
+	fn test_yahoo_mixed_case() {
+		assert!(is_yahoo("mta7.am0.yahoodns.net."));
+		assert!(is_yahoo("MTA7.AM0.YAHOODNS.NET."));
+		assert!(is_yahoo("Mx-Eu.Mail.Am0.YahooDns.Net."));
+	}
+
+	// ── Proofpoint ──
+
+	#[test]
+	fn test_proofpoint_mixed_case() {
+		assert!(is_proofpoint(
+			"mx-01-us-west-1.pphosted.com."
+		));
+		assert!(is_proofpoint(
+			"MX-01-US-WEST-1.PPHOSTED.COM."
+		));
+		assert!(is_proofpoint(
+			"Mx-01-Us-West-1.PpHosted.Com."
+		));
+		assert!(is_proofpoint(
+			"ppe-hosted.com."
+		));
+		assert!(is_proofpoint(
+			"PPE-HOSTED.COM."
+		));
+		assert!(is_proofpoint(
+			"Ppe-Hosted.Com."
+		));
+	}
+
+	// ── Mimecast ──
+
+	#[test]
+	fn test_mimecast_mixed_case() {
+		assert!(is_mimecast("us-smtp-inbound-1.mimecast.com."));
+		assert!(is_mimecast("US-SMTP-INBOUND-1.MIMECAST.COM."));
+		assert!(is_mimecast("Us-Smtp-Inbound-1.Mimecast.Com."));
+	}
+
+	// ── EmailProvider::from_mx_host integration (via re-export) ──
+
+	#[test]
+	fn test_from_mx_host_b2c_mixed_case() {
+		use crate::smtp::verif_method::EmailProvider;
+
+		assert!(matches!(
+			EmailProvider::from_mx_host("outlook-com.OLC.Protection.Outlook.com."),
+			EmailProvider::HotmailB2C
+		));
+		assert!(matches!(
+			EmailProvider::from_mx_host("EUR.OLC.PROTECTION.OUTLOOK.COM."),
+			EmailProvider::HotmailB2C
+		));
+	}
+
+	#[test]
+	fn test_from_mx_host_b2b_mixed_case() {
+		use crate::smtp::verif_method::EmailProvider;
+
+		assert!(matches!(
+			EmailProvider::from_mx_host("contoso.Mail.Protection.Outlook.com."),
+			EmailProvider::HotmailB2B
+		));
+		assert!(matches!(
+			EmailProvider::from_mx_host("CONTOSO.MAIL.PROTECTION.OUTLOOK.COM."),
+			EmailProvider::HotmailB2B
+		));
+	}
 }
