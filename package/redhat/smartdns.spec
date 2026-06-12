@@ -27,33 +27,22 @@ make %{?_smp_mflags}
 %install
 rm -rf $RPM_BUILD_ROOT
 
+# Build the generated service file with RedHat sysconfig path
+make systemd/smartdns.service SYSCONFDEFAULTDIR=%{_sysconfdir}/sysconfig
+
 %{__install} -D -m 755 src/smartdns $RPM_BUILD_ROOT%{_sbindir}/smartdns
 %{__install} -D -m 644 etc/smartdns/smartdns.conf $RPM_BUILD_ROOT%{_sysconfdir}/smartdns/smartdns.conf
-%{__install} -D -m 644 systemd/smartdns.service.in $RPM_BUILD_ROOT%{_unitdir}/smartdns.service
-
-
-cat > $RPM_BUILD_ROOT%{_unitdir}/smartdns.service <<EOF
-[Unit]
-Description=smartdns
-ConditionFileIsExecutable=/usr/sbin/smartdns
-After=syslog.target network-online.target
-
-[Service]
-Type=simple
-ExecStart=/usr/sbin/smartdns -c /etc/smartdns/smartdns.conf -f
-PIDFile=/run/smartdns.pid
-Restart=on-failure
-KillMode=process
-
-[Install]
-WantedBy=multi-user.target
-EOF
+%{__install} -D -m 644 systemd/smartdns.service $RPM_BUILD_ROOT%{_unitdir}/smartdns.service
+%{__install} -D -m 644 etc/default/smartdns $RPM_BUILD_ROOT%{_sysconfdir}/sysconfig/smartdns
+%{__install} -D -m 755 etc/init.d/smartdns $RPM_BUILD_ROOT%{_sysconfdir}/init.d/smartdns
 
 
 %files
 %defattr(-,root,root,-)
 %{_sbindir}/smartdns
 %config(noreplace) %{_sysconfdir}/smartdns/smartdns.conf
+%config(noreplace) %{_sysconfdir}/sysconfig/smartdns
+%{_sysconfdir}/init.d/smartdns
 %{_unitdir}/smartdns.service
 
 %post

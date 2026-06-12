@@ -19,6 +19,7 @@ PREFIX := /usr
 SBINDIR := $(PREFIX)/sbin
 SLIBDIR := $(PREFIX)/lib
 SYSCONFDIR := /etc
+SYSCONFDEFAULTDIR := $(SYSCONFDIR)/default
 RUNSTATEDIR := /run
 SYSTEMDSYSTEMUNITDIR := $(shell ${PKG_CONFIG} --variable=systemdsystemunitdir systemd)
 SMARTDNS_SYSTEMD = systemd/smartdns.service
@@ -50,6 +51,7 @@ $(SMARTDNS_SYSTEMD): systemd/smartdns.service.in
 	cp $< $@
 	sed -i 's|@SBINDIR@|$(SBINDIR)|' $@
 	sed -i 's|@SYSCONFDIR@|$(SYSCONFDIR)|' $@
+	sed -i 's|@SYSCONFDEFAULTDIR@|$(SYSCONFDEFAULTDIR)|' $@
 	sed -i 's|@RUNSTATEDIR@|$(RUNSTATEDIR)|' $@
 
 help:
@@ -58,6 +60,7 @@ help:
 	@echo "  WITH_ZLIB=auto|1|0: Auto-detect, force enable, or disable zlib support"
 	@echo "  OPTIMIZE_SIZE=1: Optimize size of the smartdns-ui plugin (only for smartdns-ui)"
 	@echo "  DESTDIR: Specify the installation directory prefix"
+	@echo "  SYSCONFDEFAULTDIR: Override env-file directory (default: \$(SYSCONFDIR)/default)"
 
 clean:
 	$(MAKE) $(MFLAGS) -C src clean  
@@ -65,7 +68,7 @@ clean:
 	$(call PLUGINS_TARGETS, clean)
 
 install: SMARTDNS_BIN 
-	install -v -m 0640 -D -t $(DESTDIR)$(SYSCONFDIR)/default etc/default/smartdns
+	install -v -m 0640 -D -t $(DESTDIR)$(SYSCONFDEFAULTDIR) etc/default/smartdns
 	install -v -m 0755 -D -t $(DESTDIR)$(SYSCONFDIR)/init.d etc/init.d/smartdns
 	install -v -m 0640 -D -t $(DESTDIR)$(SYSCONFDIR)/smartdns etc/smartdns/smartdns.conf
 	install -v -m 0755 -D -t $(DESTDIR)$(SBINDIR) src/smartdns
