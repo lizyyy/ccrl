@@ -384,6 +384,21 @@ int ulfius_send_http_streaming_request_max_header(const struct _u_request * requ
             }
           }
 
+          // Set proxy authentication if defined
+          if (copy_request->proxy_user != NULL && copy_request->proxy_password != NULL) {
+            if (curl_easy_setopt(curl_handle, CURLOPT_PROXYAUTH, CURLAUTH_BASIC) != CURLE_OK) {
+              y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error setting proxy authentication option");
+              ret = U_ERROR_LIBCURL;
+              break;
+            }
+            if (curl_easy_setopt(curl_handle, CURLOPT_PROXYUSERNAME, copy_request->proxy_user) != CURLE_OK ||
+                curl_easy_setopt(curl_handle, CURLOPT_PROXYPASSWORD, copy_request->proxy_password) != CURLE_OK) {
+              y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error setting proxy authentication credentials");
+              ret = U_ERROR_LIBCURL;
+              break;
+            }
+          }
+
           // follow redirection if set
           if (copy_request->follow_redirect) {
             if (curl_easy_setopt(curl_handle, CURLOPT_FOLLOWLOCATION, 1) != CURLE_OK) {

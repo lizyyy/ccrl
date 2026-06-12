@@ -269,6 +269,8 @@ int ulfius_init_request(struct _u_request * request) {
     request->map_url = o_malloc(sizeof(struct _u_map));
     request->auth_basic_user = NULL;
     request->auth_basic_password = NULL;
+    request->proxy_user = NULL;
+    request->proxy_password = NULL;
     request->map_header = o_malloc(sizeof(struct _u_map));
     request->map_cookie = o_malloc(sizeof(struct _u_map));
     request->map_post_body = o_malloc(sizeof(struct _u_map));
@@ -329,6 +331,8 @@ int ulfius_clean_request(struct _u_request * request) {
     o_free(request->proxy);
     o_free(request->auth_basic_user);
     o_free(request->auth_basic_password);
+    o_free(request->proxy_user);
+    o_free(request->proxy_password);
     o_free(request->client_address);
     o_free(request->ca_path);
     u_map_clean_full(request->map_url);
@@ -340,6 +344,8 @@ int ulfius_clean_request(struct _u_request * request) {
     request->http_verb = NULL;
     request->http_url = NULL;
     request->proxy = NULL;
+    request->proxy_user = NULL;
+    request->proxy_password = NULL;
     request->client_address = NULL;
     request->map_url = NULL;
     request->map_header = NULL;
@@ -397,6 +403,8 @@ int ulfius_copy_request(struct _u_request * dest, const struct _u_request * sour
     dest->timeout = source->timeout;
     dest->auth_basic_user = o_strdup(source->auth_basic_user);
     dest->auth_basic_password = o_strdup(source->auth_basic_password);
+    dest->proxy_user = o_strdup(source->proxy_user);
+    dest->proxy_password = o_strdup(source->proxy_password);
     dest->callback_position = source->callback_position;
 
     if (source->client_address != NULL) {
@@ -600,6 +608,40 @@ int ulfius_set_request_properties(struct _u_request * request, ...) {
             request->auth_basic_password = o_strdup(str_value);
           } else {
             request->auth_basic_password = NULL;
+          }
+          break;
+        case U_OPT_PROXY_USER:
+          str_value = va_arg(vl, const char *);
+          o_free(request->proxy_user);
+          if (!o_strnullempty(str_value)) {
+            request->proxy_user = o_strdup(str_value);
+          } else {
+            request->proxy_user = NULL;
+          }
+          break;
+        case U_OPT_PROXY_PASSWORD:
+          str_value = va_arg(vl, const char *);
+          o_free(request->proxy_password);
+          if (!o_strnullempty(str_value)) {
+            request->proxy_password = o_strdup(str_value);
+          } else {
+            request->proxy_password = NULL;
+          }
+          break;
+        case U_OPT_PROXY_AUTH:
+          str_value = va_arg(vl, const char *);
+          o_free(request->proxy_user);
+          if (!o_strnullempty(str_value)) {
+            request->proxy_user = o_strdup(str_value);
+          } else {
+            request->proxy_user = NULL;
+          }
+          str_value = va_arg(vl, const char *);
+          o_free(request->proxy_password);
+          if (!o_strnullempty(str_value)) {
+            request->proxy_password = o_strdup(str_value);
+          } else {
+            request->proxy_password = NULL;
           }
           break;
         case U_OPT_URL_PARAMETER:
@@ -899,7 +941,17 @@ char * ulfius_export_request_http(const struct _u_request * request) {
         }
         o_free(auth_basic);
       }
-      
+      if (!u_map_has_key_case(request->map_header, "Proxy-Authorization") && request->proxy_user != NULL && request->proxy_password != NULL) {
+        auth_basic = msprintf("%s:%s", request->proxy_user, request->proxy_password);
+        if (o_base64_encode_alloc((const unsigned char *)auth_basic, o_strlen(auth_basic), &dat)) {
+          out = mstrcatf(out, "Proxy-Authorization: Basic %.*s\r\n", (int)dat.size, dat.data);
+          o_free(dat.data);
+        } else {
+          y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error o_base64_encode_alloc");
+        }
+        o_free(auth_basic);
+      }
+
       if (request->binary_body_length) {
         out = mstrcatf(out, "\r\n");
         out = mstrcatf(out, "%.*s\r\n", (int)request->binary_body_length, request->binary_body);
