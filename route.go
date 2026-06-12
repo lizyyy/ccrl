@@ -75,6 +75,11 @@ func (r *Route) wrapRequestResponse(httpWriter http.ResponseWriter, httpRequest 
 	wrappedResponse := NewResponse(httpWriter)
 	wrappedResponse.requestAccept = httpRequest.Header.Get(HEADER_Accept)
 	wrappedResponse.routeProduces = r.Produces
+	// A HEAD request served by a GET route reuses the GET status code and headers
+	// but must not write a response body (see HeadFromGetEnabled).
+	if httpRequest.Method == http.MethodHead && r.Method == http.MethodGet {
+		wrappedResponse.noBody = true
+	}
 	return wrappedRequest, wrappedResponse
 }
 
@@ -191,3 +196,14 @@ func (r *Route) EnableContentEncoding(enabled bool) {
 // - the path of the incoming request is trimmed of its slash suffux.
 // Value of true matches the behavior of <= 3.9.0
 var TrimRightSlashEnabled = true
+
+// HeadFromGetEnabled controls whether an incoming HEAD request may be served by
+// a GET Route registered on the same path when no explicit HEAD Route matches.
+// This is convenient for endpoints that only register GET but still receive HEAD
+// probes, e.g. load balancer health checks. When enabled:
+//   - an explicit HEAD Route always takes precedence (it matches before the fallback);
+//   - the GET Route's filters, status code and response headers are reused;
+//   - the response body is suppressed, since a HEAD response must not have a body.
+//
+// Default is false (opt-in) to preserve the existing 405 Method Not Allowed behavior.
+var HeadFromGetEnabled = false

@@ -260,6 +260,11 @@ func (c *Container) dispatch(httpWriter http.ResponseWriter, httpRequest *http.R
 		if route != nil && route.contentEncodingEnabled != nil {
 			contentEncodingEnabled = *route.contentEncodingEnabled
 		}
+		// A HEAD request served by a GET Route (see HeadFromGetEnabled) has no body,
+		// so there is nothing to compress; avoid installing a compressor for it.
+		if route != nil && httpRequest.Method == http.MethodHead && route.Method == http.MethodGet {
+			contentEncodingEnabled = false
+		}
 		if contentEncodingEnabled {
 			doCompress, encoding := wantsCompressedResponse(httpRequest, httpWriter)
 			if doCompress {

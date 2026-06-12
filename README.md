@@ -96,6 +96,7 @@ There are several hooks to customize the behavior of the go-restful package.
 - Compression
 - Encoders for other serializers
 - Use the package variable `TrimRightSlashEnabled` (default true) to control the behavior of matching routes that end with a slash `/`
+- Use the package variable `HeadFromGetEnabled` (default false) to let a HEAD request be served by a GET route on the same path when no explicit HEAD route exists (reuses the GET status code and headers, without a body). Explicit HEAD routes always take precedence.
 
 ## Resources
 

@@ -1,5 +1,9 @@
 # Change history of go-restful
 
+## [Unreleased]
+
+- add package variable `HeadFromGetEnabled` (default false) to optionally serve HEAD requests using a GET route on the same path when no explicit HEAD route exists; the GET status code and headers are reused but no body is written, and explicit HEAD routes take precedence
+
 ## [v3.13.0] - 2025-08-14
 
 - optimize performance of path matching in CurlyRouter ( thanks @wenhuang, Wen Huang)

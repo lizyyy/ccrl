@@ -28,6 +28,7 @@ type Response struct {
 	prettyPrint   bool          // controls the indentation feature of XML and JSON serialization. It is initialized using var PrettyPrintResponses.
 	err           error         // err property is kept when WriteError is called
 	hijacker      http.Hijacker // if underlying ResponseWriter supports it
+	noBody        bool          // if true then Write discards the body (a HEAD request served by a GET route)
 }
 
 // NewResponse creates a new response based on a http ResponseWriter.
@@ -236,6 +237,13 @@ func (r Response) StatusCode() int {
 // Write writes the data to the connection as part of an HTTP reply.
 // Write is part of http.ResponseWriter interface.
 func (r *Response) Write(bytes []byte) (int, error) {
+	// When a HEAD request is served by a GET route the body must be suppressed.
+	// Report the bytes as written so the route function proceeds normally and
+	// ContentLength() reflects what the equivalent GET response would produce.
+	if r.noBody {
+		r.contentLength += len(bytes)
+		return len(bytes), nil
+	}
 	written, err := r.ResponseWriter.Write(bytes)
 	r.contentLength += written
 	return written, err

@@ -95,6 +95,16 @@ func (r RouterJSR311) detectRoute(routes []Route, httpRequest *http.Request) (*R
 			candidates = append(candidates, each)
 		}
 	}
+	// If no Route handles the request method and the request is a HEAD, optionally
+	// fall back to GET Routes on the same path (see HeadFromGetEnabled). An explicit
+	// HEAD Route would already have matched in the loop above, so it keeps priority.
+	if len(candidates) == 0 && HeadFromGetEnabled && httpRequest.Method == http.MethodHead {
+		for _, each := range previous {
+			if each.Method == http.MethodGet {
+				candidates = append(candidates, each)
+			}
+		}
+	}
 	if len(candidates) == 0 {
 		if trace {
 			traceLogger.Printf("no Route found (in %d routes) that matches HTTP method %s\n", len(previous), httpRequest.Method)
