@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::error;
+
 // ── types ─────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,9 +142,9 @@ async fn fetch_regions(host: &str, insecure: bool) -> Result<Vec<RegionInfo>, re
 // ── latency probing ───────────────────────────────────────────────────────────
 
 /// TCP-connect to host:port and return the round-trip time.
-/// Returns 10 s on timeout or connection error so that unreachable regions
-/// never win the auto-select.
-async fn probe_latency(host: &str, port: u16) -> Duration {
+/// Returns `None` on timeout or connection error so that unreachable regions
+/// can be excluded from auto-select entirely.
+async fn probe_latency(host: &str, port: u16) -> Option<Duration> {
     let addr = format!("{host}:{port}");
     let start = Instant::now();
     match tokio::time::timeout(
@@ -151,13 +153,14 @@ async fn probe_latency(host: &str, port: u16) -> Duration {
     )
     .await
     {
-        Ok(Ok(_)) => start.elapsed(),
-        _ => Duration::from_secs(10),
+        Ok(Ok(_)) => Some(start.elapsed()),
+        _ => None,
     }
 }
 
-/// Probe all regions in parallel and return the server address of the nearest.
-async fn auto_select(bootstrap_host: &str, insecure: bool) -> String {
+/// Probe all regions in parallel and return the server address of the nearest
+/// reachable one. Unreachable regions are excluded from consideration.
+async fn auto_select(bootstrap_host: &str, insecure: bool) -> error::Result<String> {
     let regions = load_regions(bootstrap_host, insecure).await;
 
     eprint!("  Selecting nearest region…");
@@ -175,19 +178,36 @@ async fn auto_select(bootstrap_host: &str, insecure: bool) -> String {
 
     // Print all results on one line
     for (r, d) in regions.iter().zip(latencies.iter()) {
-        eprint!(" {} {}ms ·", r.id, d.as_millis());
+        match d {
+            Some(dur) => eprint!(" {} {}ms ·", r.id, dur.as_millis()),
+            None => eprint!(" {} ✗ ·", r.id),
+        }
     }
 
-    let (best, best_ms) = regions
+    // Filter to reachable regions only
+    let reachable: Vec<_> = regions
         .iter()
         .zip(latencies.iter())
+        .filter_map(|(r, d)| d.map(|dur| (r, dur)))
+        .collect();
+
+    if reachable.is_empty() {
+        eprintln!(" → no reachable regions");
+        return Err(error::Error::Connection(
+            "all regions are unreachable (TCP probe timed out or refused for every edge) — \
+             check your network connection or specify a server with --server"
+                .into(),
+        ));
+    }
+
+    let (best, best_dur) = reachable
+        .iter()
         .min_by_key(|(_, d)| d.as_millis())
-        .map(|(r, d)| (r, d.as_millis()))
-        .expect("region list is never empty");
+        .expect("reachable list is non-empty");
 
-    eprintln!(" → {} ({}) {}ms", best.id, best.location, best_ms);
+    eprintln!(" → {} ({}) {}ms", best.id, best.location, best_dur.as_millis());
 
-    format!("{}:{}", best.host, best.control_port)
+    Ok(format!("{}:{}", best.host, best.control_port))
 }
 
 // ── public API ────────────────────────────────────────────────────────────────
@@ -208,11 +228,11 @@ pub fn server_for_region(region_id: &str) -> Option<String> {
         .map(|r| format!("{}:{}", r.host, r.control_port))
 }
 
-/// Probe all regions and return the server address of the nearest one.
+/// Probe all regions and return the server address of the nearest reachable one.
 ///
 /// This is the same logic as `auto_select` but exposed for use by the setup
 /// wizard (which doesn't have a bootstrap host from config yet).
-pub async fn auto_select_nearest() -> String {
+pub async fn auto_select_nearest() -> error::Result<String> {
     // Use built-in regions directly — during setup there's no config to read.
     let regions = builtin_regions();
 
@@ -230,19 +250,36 @@ pub async fn auto_select_nearest() -> String {
     let latencies = futures_util::future::join_all(probes).await;
 
     for (r, d) in regions.iter().zip(latencies.iter()) {
-        eprint!(" {} {}ms ·", r.id, d.as_millis());
+        match d {
+            Some(dur) => eprint!(" {} {}ms ·", r.id, dur.as_millis()),
+            None => eprint!(" {} ✗ ·", r.id),
+        }
     }
 
-    let (best, best_ms) = regions
+    // Filter to reachable regions only
+    let reachable: Vec<_> = regions
         .iter()
         .zip(latencies.iter())
+        .filter_map(|(r, d)| d.map(|dur| (r, dur)))
+        .collect();
+
+    if reachable.is_empty() {
+        eprintln!(" → no reachable regions");
+        return Err(error::Error::Connection(
+            "all regions are unreachable (TCP probe timed out or refused for every edge) — \
+             check your network connection or specify a server with --server"
+                .into(),
+        ));
+    }
+
+    let (best, best_dur) = reachable
+        .iter()
         .min_by_key(|(_, d)| d.as_millis())
-        .map(|(r, d)| (r, d.as_millis()))
-        .expect("region list is never empty");
+        .expect("reachable list is non-empty");
 
-    eprintln!(" → {} ({}) {}ms", best.id, best.location, best_ms);
+    eprintln!(" → {} ({}) {}ms", best.id, best.location, best_dur.as_millis());
 
-    format!("{}:{}", best.host, best.control_port)
+    Ok(format!("{}:{}", best.host, best.control_port))
 }
 
 /// Resolve the control-plane server address to connect to.
@@ -253,12 +290,13 @@ pub async fn auto_select_nearest() -> String {
 /// - `insecure`: whether to skip TLS verification for the region API fetch
 ///
 /// Returns a `"host:port"` string ready to pass to `control::connect`.
+/// Returns `Err` if auto-select is requested but no region is reachable.
 pub async fn resolve_server(
     config_server: &str,
     region_flag: Option<&str>,
     config_region: Option<&str>,
     insecure: bool,
-) -> String {
+) -> error::Result<String> {
     let effective = region_flag.or(config_region);
 
     match effective {
@@ -268,20 +306,20 @@ pub async fn resolve_server(
             let regions = load_regions(host, insecure).await;
             if let Some(info) = regions.iter().find(|ri| ri.id == r) {
                 eprintln!("  Region: {} ({})", info.name, info.location);
-                return format!("{}:{}", info.host, info.control_port);
+                return Ok(format!("{}:{}", info.host, info.control_port));
             }
             // Unknown ID — warn and fall back to auto-select
             eprintln!("  Unknown region '{r}', falling back to auto-select");
             auto_select(host, insecure).await
         }
 
-        // "auto" or any other value: probe and pick nearest
+        // "auto" or any other value: probe and pick nearest reachable
         Some(_) => {
             let host = extract_host(config_server);
             auto_select(host, insecure).await
         }
 
         // No preference: return config.server unchanged (backward compat)
-        None => config_server.to_string(),
+        None => Ok(config_server.to_string()),
     }
 }
