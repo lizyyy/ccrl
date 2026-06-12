@@ -91,6 +91,25 @@ class BulkInsertTest(TestBase):
         op.bulk_insert(t1, [])
         context.assert_()
 
+    def test_bulk_insert_no_rows_as_sql(self):
+        context, t1 = self._table_fixture("default", True)
+
+        op.bulk_insert(t1, [])
+        context.assert_()
+
+    def test_bulk_insert_no_rows_as_sql_mssql(self):
+        context, t1 = self._table_fixture("mssql", True)
+
+        op.bulk_insert(t1, [])
+        # must not emit SET IDENTITY_INSERT ON/OFF when there are no rows
+        context.assert_()
+
+    def test_bulk_insert_no_rows_mssql(self):
+        context, t1 = self._table_fixture("mssql", False)
+
+        op.bulk_insert(t1, [])
+        context.assert_()
+
     def test_bulk_insert_pg(self):
         context = self._test_bulk_insert("postgresql+psycopg2", False)
         context.assert_(

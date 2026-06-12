@@ -203,6 +203,8 @@ class MSSQLImpl(DefaultImpl):
         self, table: Union[TableClause, Table], rows: List[dict], **kw: Any
     ) -> None:
         if self.as_sql:
+            if not rows:
+                return
             self._exec(
                 "SET IDENTITY_INSERT %s ON"
                 % self.dialect.identifier_preparer.format_table(table)
