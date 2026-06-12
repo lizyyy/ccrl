@@ -65,6 +65,18 @@ endif
 if buildmode == 'amalgamated'
   subdir('single-include')
 
+  install_headers(single_header, subdir: 'CLI')
+
+  pkg = import('pkgconfig', required: false)
+  if pkg.found()
+    pkg.generate(
+      name         : 'CLI11',
+      description  : 'CLI11 is a command line parser for C++11 and beyond that provides a rich feature set with a simple and intuitive interface.',
+      url          : 'https://github.com/CLIUtils/CLI11',
+      install_dir  : get_option('datadir') / 'pkgconfig',
+    )
+  endif
+
   cli11_dep = declare_dependency(
     sources: single_header,
     include_directories : include_directories(meson.current_build_dir() / 'single-include'),
@@ -107,6 +119,7 @@ elif buildmode == 'precompiled'
   install_headers(cli11_headers, subdir: 'CLI')
 
   cli11_dep = declare_dependency(
+    compile_args        : cli11_cflags,
     link_with           : libcli11,
     include_directories : cli11_inc,
   )
