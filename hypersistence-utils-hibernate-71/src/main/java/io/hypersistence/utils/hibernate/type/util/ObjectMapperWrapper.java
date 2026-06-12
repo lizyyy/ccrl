@@ -48,7 +48,7 @@ public class ObjectMapperWrapper implements Serializable {
 
     public static final ObjectMapperWrapper INSTANCE = new ObjectMapperWrapper();
 
-    private ObjectMapper objectMapper;
+    private volatile ObjectMapper objectMapper;
 
     private ObjectMapperSupplier objectMapperSupplier;
 
@@ -71,13 +71,20 @@ public class ObjectMapperWrapper implements Serializable {
     }
 
     public ObjectMapper getObjectMapper() {
-        if(objectMapper == null && objectMapperSupplier != null) {
-            objectMapper = objectMapperSupplier.get();
+        ObjectMapper localMapper = objectMapper;
+        if(localMapper == null && objectMapperSupplier != null) {
+            synchronized (this) {
+                localMapper = objectMapper;
+                if(localMapper == null) {
+                    localMapper = objectMapperSupplier.get();
+                    objectMapper = localMapper;
+                }
+            }
         }
-        if(objectMapper == null) {
+        if(localMapper == null) {
             throw new HibernateException("The provided ObjectMapper is null!");
         }
-        return objectMapper;
+        return localMapper;
     }
 
     public void setObjectMapper(ObjectMapper objectMapper) {
