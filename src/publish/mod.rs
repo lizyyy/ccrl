@@ -444,6 +444,30 @@ fn publish_zmq(spec: &str, item: &TnValue) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+pub fn parse_patch_content(content: &str) -> Result<Content, Box<dyn Error>> {
+    let json_str = if let Some(name) = content.strip_prefix('@') {
+        let mut f = match fs::File::open(name) {
+            Ok(f) => f,
+            Err(e) => return Err(format!("can't read file {}: {}", name, e).into()),
+        };
+
+        let mut s = String::new();
+        f.read_to_string(&mut s)?;
+        s
+    } else {
+        content.to_string()
+    };
+
+    let v: serde_json::Value = serde_json::from_str(&json_str)?;
+
+    let arr = match v {
+        serde_json::Value::Array(arr) => arr,
+        _ => return Err("patch content must be a JSON array".into()),
+    };
+
+    Ok(Content::Patch(arr))
+}
+
 pub enum Content {
     Value(String),
     Patch(Vec<serde_json::Value>),
@@ -630,4 +654,102 @@ pub fn run(config: &Config) -> Result<(), Box<dyn Error>> {
     println!("Published");
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn parse_patch_content_inline_array() {
+        let content = r#"[{"op":"add","path":"/foo","value":"bar"}]"#;
+        let result = parse_patch_content(content).unwrap();
+        match result {
+            Content::Patch(arr) => {
+                assert_eq!(arr.len(), 1);
+                assert_eq!(arr[0]["op"], "add");
+                assert_eq!(arr[0]["path"], "/foo");
+                assert_eq!(arr[0]["value"], "bar");
+            }
+            _ => panic!("expected Content::Patch"),
+        }
+    }
+
+    #[test]
+    fn parse_patch_content_from_file() {
+        let mut tmp = tempfile::NamedTempFile::new().unwrap();
+        write!(
+            tmp,
+            r#"[{{"op":"replace","path":"/status","value":200}},{{"op":"remove","path":"/old"}}]"#
+        )
+        .unwrap();
+
+        let arg = format!("@{}", tmp.path().display());
+        let result = parse_patch_content(&arg).unwrap();
+        match result {
+            Content::Patch(arr) => {
+                assert_eq!(arr.len(), 2);
+                assert_eq!(arr[0]["op"], "replace");
+                assert_eq!(arr[1]["op"], "remove");
+            }
+            _ => panic!("expected Content::Patch"),
+        }
+    }
+
+    #[test]
+    fn parse_patch_content_invalid_json() {
+        let result = parse_patch_content("not valid json");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_patch_content_non_array_json() {
+        let result = parse_patch_content(r#"{"op":"add","path":"/foo"}"#);
+        assert!(result.is_err());
+        let err = result.err().unwrap().to_string();
+        assert!(
+            err.contains("JSON array"),
+            "unexpected error message: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn parse_patch_content_nonexistent_file() {
+        let result = parse_patch_content("@/nonexistent/path/to/file.json");
+        assert!(result.is_err());
+        let err = result.err().unwrap().to_string();
+        assert!(
+            err.contains("can't read file"),
+            "unexpected error message: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn parse_patch_content_file_with_invalid_json() {
+        let mut tmp = tempfile::NamedTempFile::new().unwrap();
+        write!(tmp, "this is not json").unwrap();
+
+        let arg = format!("@{}", tmp.path().display());
+        let result = parse_patch_content(&arg);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn parse_patch_content_file_with_non_array() {
+        let mut tmp = tempfile::NamedTempFile::new().unwrap();
+        write!(tmp, r#"{{"key":"value"}}"#).unwrap();
+
+        let arg = format!("@{}", tmp.path().display());
+        let result = parse_patch_content(&arg);
+        assert!(result.is_err());
+        let err = result.err().unwrap().to_string();
+        assert!(
+            err.contains("JSON array"),
+            "unexpected error message: {}",
+            err
+        );
+    }
 }

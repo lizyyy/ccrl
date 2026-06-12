@@ -23,7 +23,7 @@
 
 use clap::{Arg, ArgAction, Command};
 use pushpin::core::version;
-use pushpin::publish::{run, Action, AuthType, Config, Content, Message};
+use pushpin::publish::{parse_patch_content, run, Action, AuthType, Config, Content, Message};
 use std::env;
 use std::error::Error;
 use std::process;
@@ -65,14 +65,7 @@ fn process_args_and_run(args: Args) -> Result<(), Box<dyn Error>> {
         };
 
         let content = if args.patch {
-            let v: serde_json::Value = serde_json::from_str(&content)?;
-
-            let arr = match v {
-                serde_json::Value::Array(arr) => arr,
-                _ => return Err("patch content must be a JSON array".into()),
-            };
-
-            Content::Patch(arr)
+            parse_patch_content(&content)?
         } else {
             Content::Value(content)
         };
