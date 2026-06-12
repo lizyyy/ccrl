@@ -101,6 +101,14 @@ class BaseScriptRunner(metaclass=abc.ABCMeta):
                              msg="...[long arguments truncated]")
         self.log("[lua_runner] dispatch cmd_id={}".format(cmd_id))
 
+        if self._is_stopped:
+            self.log(
+                "[lua_runner] runner is stopped, ignoring late result "
+                "for cmd_id=%s" % cmd_id,
+                min_level=2,
+            )
+            return
+
         self.log(
             "[lua_runner] arguments are for command %s, waiting for result of %s" % (cmd_id, self._waiting_for_result_id),
             min_level=3,

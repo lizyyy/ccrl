@@ -2340,6 +2340,13 @@ class SplashCoroutineRunner(BaseScriptRunner):
 
     @stop_on_error
     def dispatch(self, cmd_id, *args):
+        if self._exited:
+            self.log(
+                "[lua_runner] runner is cleared, ignoring late result "
+                "for cmd_id=%s" % cmd_id,
+                min_level=2,
+            )
+            return
         super(SplashCoroutineRunner, self).dispatch(cmd_id, *args)
 
     def clear(self):
