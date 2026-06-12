@@ -188,6 +188,7 @@ static void _dns_server_http2_process_stream(struct dns_server_conn_tls_client *
 		stream_conn->head.server_flags = tls_client->tcp.head.server_flags;
 		stream_conn->head.dns_group = tls_client->tcp.head.dns_group;
 		stream_conn->head.ipset_nftset_rule = tls_client->tcp.head.ipset_nftset_rule;
+		stream_conn->head.allow_client = tls_client->tcp.head.allow_client;
 
 		/* We need to increment refcnt because _dns_server_recv (via request) will eventually release it */
 		_dns_server_conn_get(&stream_conn->head);

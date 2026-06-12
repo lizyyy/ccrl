@@ -326,6 +326,7 @@ int _dns_server_tls_accept(struct dns_server_conn_tls_server *tls_server, struct
 	tls_client->tcp.head.server_flags = tls_server->head.server_flags;
 	tls_client->tcp.head.dns_group = tls_server->head.dns_group;
 	tls_client->tcp.head.ipset_nftset_rule = tls_server->head.ipset_nftset_rule;
+	tls_client->tcp.head.allow_client = tls_server->head.allow_client;
 	tls_client->tcp.conn_idle_timeout = dns_conf.tcp_idle_time;
 
 	atomic_set(&tls_client->tcp.head.refcnt, 0);

@@ -146,6 +146,7 @@ struct dns_server_conn_head {
 	const char *dns_group;
 	uint32_t server_flags;
 	struct nftset_ipset_rules *ipset_nftset_rule;
+	radix_tree_t *allow_client;
 };
 
 struct dns_server_post_context {

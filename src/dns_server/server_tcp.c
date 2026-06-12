@@ -114,6 +114,7 @@ int _dns_server_tcp_accept(struct dns_server_conn_tcp_server *tcpserver, struct 
 	tcpclient->head.server_flags = tcpserver->head.server_flags;
 	tcpclient->head.dns_group = tcpserver->head.dns_group;
 	tcpclient->head.ipset_nftset_rule = tcpserver->head.ipset_nftset_rule;
+	tcpclient->head.allow_client = tcpserver->head.allow_client;
 	tcpclient->conn_idle_timeout = dns_conf.tcp_idle_time;
 
 	memcpy(&tcpclient->addr, &addr, addr_len);

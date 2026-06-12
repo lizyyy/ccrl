@@ -228,6 +228,7 @@ int _dns_server_set_flags(struct dns_server_conn_head *head, struct dns_bind_ip 
 	head->server_flags = bind_ip->flags;
 	head->dns_group = bind_ip->group;
 	head->ipset_nftset_rule = &bind_ip->nftset_ipset_rule;
+	head->allow_client = bind_ip->allow_client;
 	atomic_set(&head->refcnt, 0);
 	list_add(&head->list, &server.conn_list);
 

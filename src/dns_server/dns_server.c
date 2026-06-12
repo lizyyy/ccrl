@@ -471,6 +471,27 @@ int _dns_server_recv(struct dns_server_conn_head *conn, unsigned char *inpacket,
 	_dns_server_request_set_id(request, packet->head.id);
 	stats_inc(&dns_stats.request.from_client_count);
 
+	if (conn->allow_client != NULL) {
+		uint8_t netaddr[DNS_RR_AAAA_LEN] = {0};
+		int netaddr_len = sizeof(netaddr);
+		prefix_t prefix;
+		radix_node_t *allow_node = NULL;
+
+		if (get_raw_addr_by_sockaddr(from, from_len, netaddr, &netaddr_len) == 0 &&
+			prefix_from_blob(netaddr, netaddr_len, netaddr_len * 8, &prefix) != NULL) {
+			allow_node = radix_search_best(conn->allow_client, &prefix);
+		}
+
+		if (allow_node == NULL) {
+			tlog(TLOG_INFO, "client %s not in allow list, refused.", name);
+			request->rcode = DNS_RC_REFUSED;
+			request->no_cache = 1;
+			request->send_tick = get_tick_count();
+			ret = 0;
+			goto errout;
+		}
+	}
+
 	if (_dns_server_parser_request(request, packet) != 0) {
 		tlog(TLOG_DEBUG, "parser request failed.");
 		ret = RECV_ERROR_INVALID_PACKET;

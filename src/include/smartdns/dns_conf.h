@@ -29,7 +29,6 @@
 #include "smartdns/lib/list.h"
 #include "smartdns/lib/radix.h"
 #include "smartdns/proxy.h"
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -583,6 +582,7 @@ struct dns_bind_ip {
 	const char *group;
 	struct nftset_ipset_rules nftset_ipset_rule;
 	char alpn[DNS_MAX_ALPN_LEN];
+	radix_tree_t *allow_client;
 };
 
 struct dns_domain_set_rule {

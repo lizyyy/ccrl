@@ -217,6 +217,7 @@ static int _config_bind_ip(int argc, char *argv[], DNS_BIND_TYPE type)
 		{"nftset", required_argument, NULL, 256},
 		{"alpn", required_argument, NULL, 257},
 		{"ddr", no_argument, NULL, 258},
+		{"allow-client", required_argument, NULL, 259},
 		{NULL, no_argument, NULL, 0}
 	};
 	/* clang-format on */
@@ -253,6 +254,7 @@ static int _config_bind_ip(int argc, char *argv[], DNS_BIND_TYPE type)
 	bind_ip = &dns_conf.bind_ip[index];
 	bind_ip->type = type;
 	bind_ip->flags = 0;
+	bind_ip->allow_client = NULL;
 	safe_strncpy(bind_ip->ip, ip, DNS_MAX_IPLEN);
 	/* get current group */
 	if (_config_current_group()) {
@@ -352,6 +354,32 @@ static int _config_bind_ip(int argc, char *argv[], DNS_BIND_TYPE type)
 			server_flag |= BIND_FLAG_DDR;
 			break;
 		}
+		case 259: {
+			prefix_t prefix;
+			const char *errmsg = NULL;
+			radix_node_t *node = NULL;
+
+			if (prefix_pton(optarg, -1, &prefix, &errmsg) == NULL) {
+				tlog(TLOG_ERROR, "bind: invalid allow-client address: %s, %s", optarg, errmsg ? errmsg : "");
+				break;
+			}
+
+			if (bind_ip->allow_client == NULL) {
+				bind_ip->allow_client = New_Radix();
+				if (bind_ip->allow_client == NULL) {
+					tlog(TLOG_ERROR, "bind: create allow-client radix tree failed.");
+					break;
+				}
+			}
+
+			node = radix_lookup(bind_ip->allow_client, &prefix);
+			if (node == NULL) {
+				tlog(TLOG_ERROR, "bind: add allow-client %s failed.", optarg);
+				break;
+			}
+			node->data = (void *)1;
+			break;
+		}
 		default:
 			if (optind > optind_last) {
 				tlog(TLOG_WARN, "unknown bind option: %s at '%s:%d'.", argv[optind - 1], conf_get_conf_file(),
@@ -406,6 +434,11 @@ void dns_server_bind_destroy(void)
 
 		if (bind_ip->nftset_ipset_rule.nftset_ip6) {
 			_dns_rule_put(&bind_ip->nftset_ipset_rule.nftset_ip6->head);
+		}
+
+		if (bind_ip->allow_client) {
+			Destroy_Radix(bind_ip->allow_client, NULL, NULL);
+			bind_ip->allow_client = NULL;
 		}
 	}
 	memset(dns_conf.bind_ip, 0, sizeof(dns_conf.bind_ip));
