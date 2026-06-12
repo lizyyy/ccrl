@@ -378,18 +378,40 @@ namespace restbed
     multimap< string, string > Uri::get_query_parameters( void ) const
     {
         multimap< string, string > parameters;
-        
-        auto query = String::split( get_query( ), '&' );
-        
-        for ( const auto& parameter : query )
+
+        const auto query = get_query( );
+
+        // Tokenise on '&' directly rather than via String::split: that shared
+        // helper silently discards empty tokens, and relying on it to suppress
+        // empty segments here is fragile. Splitting in place keeps the empty/bare
+        // key handling below correct regardless of how String::split evolves.
+        for ( string::size_type start = 0; start <= query.length( ); )
         {
-            auto index = parameter.find_first_of( '=' );
-            auto name = decode_parameter( parameter.substr( 0, index ) );
-            string value = ( index not_eq string::npos ) ? decode_parameter( parameter.substr( index + 1, parameter.length( ) ) ) : "";
-            
-            parameters.insert( make_pair( name, value ) );
+            auto end = query.find( '&', start );
+
+            if ( end == string::npos )
+            {
+                end = query.length( );
+            }
+
+            // Skip empty segments such as "a&&b" or a leading/trailing '&'; they
+            // carry no key. A bare key like "flag" is a non-empty segment and is
+            // still recorded with an empty value (present, value empty), the same
+            // as an explicit "flag=".
+            if ( end not_eq start )
+            {
+                const auto segment = query.substr( start, end - start );
+                const auto separator = segment.find_first_of( '=' );
+
+                auto name = decode_parameter( segment.substr( 0, separator ) );
+                string value = ( separator not_eq string::npos ) ? decode_parameter( segment.substr( separator + 1 ) ) : "";
+
+                parameters.insert( make_pair( name, value ) );
+            }
+
+            start = end + 1;
         }
-        
+
         return parameters;
     }
     
