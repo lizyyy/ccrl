@@ -36,22 +36,25 @@ def parse_opts(jupyter=False, argv=None):
     op.add_option("--no-js-cross-domain-access",
         action="store_false",
         dest="js_cross_domain_enabled",
-        default=not defaults.JS_CROSS_DOMAIN_ENABLED,
-        help="disable support for cross domain access when executing custom javascript" + _bool_default[not defaults.JS_CROSS_DOMAIN_ENABLED])
+        help="disable support for cross domain access when executing custom javascript"
+             + _bool_default[not defaults.JS_CROSS_DOMAIN_ENABLED])
     op.add_option("--js-cross-domain-access",
         action="store_true",
         dest="js_cross_domain_enabled",
-        default=defaults.JS_CROSS_DOMAIN_ENABLED,
         help="enable support for cross domain access when executing custom javascript "
-             "(WARNING: it could break rendering for some of the websites)" + _bool_default[defaults.JS_CROSS_DOMAIN_ENABLED])
+             "(WARNING: it could break rendering for some of the websites)"
+             + _bool_default[defaults.JS_CROSS_DOMAIN_ENABLED])
+    op.set_default('js_cross_domain_enabled', defaults.JS_CROSS_DOMAIN_ENABLED)
     op.add_option('--allowed-schemes', default=",".join(defaults.ALLOWED_SCHEMES),
         help="comma-separated list of allowed URI schemes (default: %default)")
     op.add_option("--filters-path",
         help="path to a folder with network request filters")
     op.add_option('--xvfb-screen-size',
         help="screen size for xvfb (default: %default)", default=defaults.VIEWPORT_SIZE)
-    op.add_option("--disable-private-mode", action="store_true", default=not defaults.PRIVATE_MODE,
-        help="disable private mode (WARNING: data may leak between requests)" + _bool_default[not defaults.PRIVATE_MODE])
+    op.add_option("--disable-private-mode", action="store_true",
+        help="disable private mode (WARNING: data may leak between requests)"
+             + _bool_default[not defaults.PRIVATE_MODE])
+    op.set_default('disable_private_mode', not defaults.PRIVATE_MODE)
     op.add_option("--disable-xvfb", action="store_true", default=False,
         help="disable Xvfb auto start")
     op.add_option("--disable-lua-sandbox", action="store_true", default=False,
