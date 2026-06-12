@@ -21,6 +21,9 @@ class WebkitRenderScript(BaseRenderScript):
             verbosity=verbosity,
             network_manager=network_manager,
             splash_proxy_factory=splash_proxy_factory,
+            disable_browser_caches=getattr(
+                network_manager, 'disable_browser_caches', False
+            ),
         )
 
 

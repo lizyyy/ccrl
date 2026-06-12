@@ -71,11 +71,12 @@ class WebkitBrowserTab(BrowserTab):
 
     def __init__(self, render_options, verbosity,
                  network_manager, splash_proxy_factory,
-                 visible=False):
+                 visible=False, disable_browser_caches=False):
         """ Create a new browser tab. """
         super().__init__(render_options, verbosity)
         self.network_manager = network_manager
         self.visible = visible
+        self.disable_browser_caches = disable_browser_caches
         self._closing_normally = False
         self._callback_proxies_to_cancel = weakref.WeakSet()
         self._js_console = None
@@ -88,6 +89,17 @@ class WebkitBrowserTab(BrowserTab):
     def _init_webpage(self, verbosity, network_manager, splash_proxy_factory,
                       render_options):
         """ Create and initialize QWebPage and QWebView """
+        if self.disable_browser_caches:
+            # Explicitly purge WebKit's in-memory resource cache so that
+            # cached sub-resources (images, scripts, stylesheets) are not
+            # served from the internal cache without going through
+            # QNetworkAccessManager.  Without this call the per-request
+            # CacheLoadControlAttribute=AlwaysNetwork set in
+            # network_manager._wrap_request is never consulted for
+            # resources that WebKit short-circuits from its memory cache,
+            # leading to missing entries in HAR output.
+            QWebSettings.clearMemoryCaches()
+
         self.web_page = WebkitWebPage(verbosity)
         self.web_page.setNetworkAccessManager(network_manager)
         self.web_page.splash_proxy_factory = splash_proxy_factory

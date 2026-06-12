@@ -193,18 +193,69 @@ class AllowedSchemesTest(BaseRenderTest):
     # run just this test using
     # pytest -s --verbosity=6 ./splash/tests/test_request_filters.py -k test_disable_browser_caches
     def test_disable_browser_caches(self):
-        # entries if run with caches enabled
-        # in this case we should have  [[content,content],[content,no content]]
+        # ---- caches enabled (default) ----
+        # WebKit's memory cache serves the img.gif sub-resource on the 2nd
+        # fetch, so the request never reaches QNetworkAccessManager and
+        # no HAR entry is recorded for it.
+        # Expected: [[html, img], [html, None]]
         ce = self.run_with_extra_args([])
-        self.assertIsNotNone(ce[0][0])
-        self.assertIsNotNone(ce[0][1])
-        self.assertIsNotNone(ce[1][0])
-        self.assertIsNone(ce[1][1])
+        self.assertIsNotNone(ce[0][0], "1st fetch: HTML page missing from HAR")
+        self.assertIsNotNone(ce[0][1], "1st fetch: img.gif missing from HAR")
+        self.assertIsNotNone(ce[1][0], "2nd fetch: HTML page missing from HAR")
+        self.assertIsNone(
+            ce[1][1],
+            "2nd fetch: img.gif should be served from WebKit cache "
+            "and absent from HAR when caches are enabled",
+        )
 
-        # entries if run with caches disabled 
-        # in this case we should have  [[content,content],[content,content]]
+        # ---- caches disabled ----
+        # QWebSettings.clearMemoryCaches() is called before each render,
+        # so WebKit's memory cache is empty and every sub-resource must
+        # be re-fetched through the network (and therefore recorded in HAR).
+        # Expected: [[html, img], [html, img]]
         cd = self.run_with_extra_args(['--disable-browser-caches'])
-        self.assertIsNotNone(cd[0][0])
-        self.assertIsNotNone(cd[0][1])
-        self.assertIsNotNone(cd[1][0])
-        self.assertIsNotNone(cd[1][1])
+        self.assertIsNotNone(cd[0][0], "1st fetch: HTML page missing from HAR")
+        self.assertIsNotNone(cd[0][1], "1st fetch: img.gif missing from HAR")
+        self.assertIsNotNone(cd[1][0], "2nd fetch: HTML page missing from HAR")
+        self.assertIsNotNone(
+            cd[1][1],
+            "2nd fetch: img.gif should be re-fetched and present in HAR "
+            "when --disable-browser-caches is set",
+        )
+        # Verify the response body is actually present (not just the entry)
+        img_entry = cd[1][1]
+        self.assertIn('response', img_entry)
+        self.assertIn('content', img_entry['response'])
+        self.assertGreater(
+            img_entry['response']['content'].get('size', 0), 0,
+            "2nd fetch: img.gif response body should have content",
+        )
+
+    def test_disable_browser_caches_multiple_renders(self):
+        """Render the same page 3 times with --disable-browser-caches and
+        verify that the sub-resource appears in HAR for every render."""
+        with SplashServer(extra_args=['--disable-browser-caches']) as splash:
+            test_url = self.mockurl('subresources-with-caching')
+            render_url = splash.url('render.har')
+
+            for i in range(1, 4):
+                r = requests.get(render_url, params={
+                    'url': test_url, 'response_body': 1,
+                })
+                self.assertStatusCode(r, 200)
+                har = r.json()
+                html_entry = self.findHAREntry(
+                    har, r"^.*subresources-with-caching$"
+                )
+                img_entry = self.findHAREntry(
+                    har, r"^.*subresources-with-caching/img.gif$"
+                )
+                self.assertIsNotNone(
+                    html_entry,
+                    f"Render {i}: HTML page missing from HAR",
+                )
+                self.assertIsNotNone(
+                    img_entry,
+                    f"Render {i}: img.gif missing from HAR "
+                    f"(--disable-browser-caches should force re-fetch)",
+                )
