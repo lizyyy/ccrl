@@ -2,6 +2,7 @@ package org.jsmart.zerocode.core.report;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.jsmart.zerocode.core.di.provider.ObjectMapperProvider;
+import org.jsmart.zerocode.core.domain.builders.ZeroCodeReportStepBuilder;
 import org.jsmart.zerocode.core.domain.reports.ZeroCodeReportStep;
 import org.jsmart.zerocode.core.domain.reports.csv.ZeroCodeCsvReport;
 import org.junit.Before;
@@ -178,6 +179,140 @@ public class ZeroCodeReportGeneratorImplTest {
         assertThat(uniqueSteps.get(1).getCorrelationId(),is("testCorrelationId2"));
         assertThat(uniqueSteps.get(2).getCorrelationId(),is("testCorrelationId3"));
 
+    }
+
+    // -------------------------------------------------------------------------
+    // getUniqueSteps() — order / retry-dedup tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void getUniqueSteps_passFirstThenFails_keepsPass() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                new ZeroCodeReportStep("c1", RESULT_PASS),
+                new ZeroCodeReportStep("c1", RESULT_FAIL),
+                new ZeroCodeReportStep("c1", RESULT_FAIL)
+        );
+
+        List<ZeroCodeReportStep> result = zeroCodeReportGenerator.getUniqueSteps(steps);
+
+        assertEquals(1, result.size());
+        assertEquals(RESULT_PASS, result.get(0).getResult());
+    }
+
+    @Test
+    public void getUniqueSteps_failsThenPassAtEnd_keepsPass() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                new ZeroCodeReportStep("c1", RESULT_FAIL),
+                new ZeroCodeReportStep("c1", RESULT_FAIL),
+                new ZeroCodeReportStep("c1", RESULT_PASS)
+        );
+
+        List<ZeroCodeReportStep> result = zeroCodeReportGenerator.getUniqueSteps(steps);
+
+        assertEquals(1, result.size());
+        assertEquals(RESULT_PASS, result.get(0).getResult());
+    }
+
+    @Test
+    public void getUniqueSteps_failPassFail_passSurvivesSubsequentFailure() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                new ZeroCodeReportStep("c1", RESULT_FAIL),
+                new ZeroCodeReportStep("c1", RESULT_PASS),
+                new ZeroCodeReportStep("c1", RESULT_FAIL)
+        );
+
+        List<ZeroCodeReportStep> result = zeroCodeReportGenerator.getUniqueSteps(steps);
+
+        assertEquals(1, result.size());
+        assertEquals(RESULT_PASS, result.get(0).getResult());
+    }
+
+    @Test
+    public void getUniqueSteps_allFails_keepsLastFailureForDiagnostics() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                ZeroCodeReportStepBuilder.newInstance()
+                        .correlationId("c1").result(RESULT_FAIL).response("error-attempt-1").build(),
+                ZeroCodeReportStepBuilder.newInstance()
+                        .correlationId("c1").result(RESULT_FAIL).response("error-attempt-2").build(),
+                ZeroCodeReportStepBuilder.newInstance()
+                        .correlationId("c1").result(RESULT_FAIL).response("error-attempt-3").build()
+        );
+
+        List<ZeroCodeReportStep> result = zeroCodeReportGenerator.getUniqueSteps(steps);
+
+        assertEquals(1, result.size());
+        assertEquals(RESULT_FAIL, result.get(0).getResult());
+        // The last (most diagnostic) failure must be the one retained
+        assertEquals("error-attempt-3", result.get(0).getResponse());
+    }
+
+    @Test
+    public void getUniqueSteps_interleavedCorrelationIds_preservesFirstAppearanceOrder() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                new ZeroCodeReportStep("c1", RESULT_FAIL),
+                new ZeroCodeReportStep("c2", RESULT_PASS),
+                new ZeroCodeReportStep("c3", RESULT_FAIL),
+                new ZeroCodeReportStep("c1", RESULT_PASS),   // retry of c1 → success
+                new ZeroCodeReportStep("c2", RESULT_FAIL),   // retry of c2 (should not overwrite PASS)
+                new ZeroCodeReportStep("c3", RESULT_FAIL)    // retry of c3 → still fails
+        );
+
+        List<ZeroCodeReportStep> result = zeroCodeReportGenerator.getUniqueSteps(steps);
+
+        assertEquals(3, result.size());
+
+        // Insertion order: c1 first seen at index 0, c2 at 1, c3 at 2
+        assertThat(result.get(0).getCorrelationId(), is("c1"));
+        assertThat(result.get(1).getCorrelationId(), is("c2"));
+        assertThat(result.get(2).getCorrelationId(), is("c3"));
+
+        // c1: FAIL then PASS → PASS
+        assertEquals(RESULT_PASS, result.get(0).getResult());
+        // c2: PASS then FAIL → PASS (success survives)
+        assertEquals(RESULT_PASS, result.get(1).getResult());
+        // c3: FAIL then FAIL → FAIL (last fail kept)
+        assertEquals(RESULT_FAIL, result.get(2).getResult());
+    }
+
+    @Test
+    public void getUniqueSteps_emptyList_returnsEmpty() {
+        List<ZeroCodeReportStep> result = zeroCodeReportGenerator.getUniqueSteps(new ArrayList<>());
+        assertEquals(0, result.size());
+    }
+
+    @Test
+    public void getUniqueSteps_singleStep_returnsAsIs() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                new ZeroCodeReportStep("c1", RESULT_FAIL)
+        );
+
+        List<ZeroCodeReportStep> result = zeroCodeReportGenerator.getUniqueSteps(steps);
+
+        assertEquals(1, result.size());
+        assertEquals("c1", result.get(0).getCorrelationId());
+        assertEquals(RESULT_FAIL, result.get(0).getResult());
+    }
+
+    @Test
+    public void getUniqueSteps_multipleDistinctIdsNoRetries_allKeptInOrder() {
+        List<ZeroCodeReportStep> steps = Arrays.asList(
+                new ZeroCodeReportStep("c1", RESULT_PASS),
+                new ZeroCodeReportStep("c2", RESULT_FAIL),
+                new ZeroCodeReportStep("c3", RESULT_PASS),
+                new ZeroCodeReportStep("c4", RESULT_FAIL)
+        );
+
+        List<ZeroCodeReportStep> result = zeroCodeReportGenerator.getUniqueSteps(steps);
+
+        assertEquals(4, result.size());
+        assertThat(result.get(0).getCorrelationId(), is("c1"));
+        assertThat(result.get(1).getCorrelationId(), is("c2"));
+        assertThat(result.get(2).getCorrelationId(), is("c3"));
+        assertThat(result.get(3).getCorrelationId(), is("c4"));
+        assertEquals(RESULT_PASS, result.get(0).getResult());
+        assertEquals(RESULT_FAIL, result.get(1).getResult());
+        assertEquals(RESULT_PASS, result.get(2).getResult());
+        assertEquals(RESULT_FAIL, result.get(3).getResult());
     }
 
     @Test

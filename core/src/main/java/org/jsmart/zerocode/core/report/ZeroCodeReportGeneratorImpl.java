@@ -91,16 +91,32 @@ public class ZeroCodeReportGeneratorImpl implements ZeroCodeReportGenerator {
      * Gets unique steps from a scenario. In case of retries, the steps have same correlation id and if
      * one of the retries is successful, we include it in the result(not the one which failed).
      * In a normal case(without retry), both PASS and FAIL will be included as usual.
+     * <p>
+     * Merge strategy:
+     *   1. If either the existing or the incoming step is PASS, the PASS step wins
+     *      (retry eventually succeeded — report should reflect success).
+     *   2. If both are non-PASS, the incoming (latest) step wins so the report
+     *      retains the most diagnostic failure information.
+     *   3. Insertion order (first-seen correlation id) is preserved via LinkedHashMap.
      *
-     * @param steps
-     * @return
+     * @param steps the ordered list of report steps (may contain duplicates from retries)
+     * @return de-duplicated list, one entry per correlation id, in first-appearance order
      */
     List<ZeroCodeReportStep> getUniqueSteps(List<ZeroCodeReportStep> steps) {
         Map<String, ZeroCodeReportStep> result = new LinkedHashMap<>();
-        steps.forEach(step -> {
+        for (ZeroCodeReportStep step : steps) {
             result.merge(step.getCorrelationId(), step,
-                    (s1, s2) -> RESULT_PASS.equals(s1.getResult()) ? s1 : s2);
-        });
+                    (existing, incoming) -> {
+                        if (RESULT_PASS.equals(existing.getResult())) {
+                            return existing;
+                        }
+                        if (RESULT_PASS.equals(incoming.getResult())) {
+                            return incoming;
+                        }
+                        // Both non-PASS: keep the latest (most diagnostic) one
+                        return incoming;
+                    });
+        }
         return new ArrayList<>(result.values());
     }
 
