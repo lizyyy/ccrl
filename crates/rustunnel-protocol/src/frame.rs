@@ -116,6 +116,11 @@ pub enum ControlFrame {
         /// The assigned P2P tunnel name (P2P publisher only).
         #[serde(skip_serializing_if = "Option::is_none")]
         p2p_tunnel_name: Option<String>,
+        /// Non-fatal warnings about ignored configuration (e.g. group or
+        /// health_check requested but load_balancing disabled on the server).
+        /// Clients should surface these prominently to the operator.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        warnings: Vec<String>,
     },
     TunnelError {
         request_id: String,

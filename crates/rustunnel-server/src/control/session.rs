@@ -507,10 +507,17 @@ where
             //   - The client did not request a group.
             //   - The client requested a group but didn't supply a key hash
             //     (we never autogenerate one — the whole point is mutual auth).
+            // ── Load-balancing kill-switch ─────────────────────────────────
+            // When `[load_balancing] enabled = false` the server still accepts
+            // the group/health_check fields on the wire but ignores them —
+            // every tunnel registers as solo. We collect human-readable
+            // warnings so the client can surface the misconfiguration to the
+            // operator instead of silently degrading.
             //
             // For the disabled-flag path we log so operators can see when
             // grouped clients are being downgraded (matches the warning the
             // *client* will eventually emit on a Phase-6 server-version probe).
+            let mut registration_warnings: Vec<String> = Vec::new();
             let group_spec = match (
                 config.load_balancing.enabled,
                 group.as_ref(),
@@ -527,6 +534,17 @@ where
                         "client requested load-balancing group but [load_balancing] is disabled on this region; \
                          registering as solo tunnel"
                     );
+                    registration_warnings.push(format!(
+                        "group \"{name}\" ignored: load_balancing is disabled on this server; \
+                         tunnel registered as solo (no pooling or failover)"
+                    ));
+                    if health_check.is_some() {
+                        registration_warnings.push(
+                            "health_check ignored: load_balancing is disabled on this server; \
+                             no health probes will be run"
+                                .into(),
+                        );
+                    }
                     None
                 }
                 (true, Some(name), None) => {
@@ -535,6 +553,10 @@ where
                         "client requested load-balancing group without a key hash; \
                          registering as solo tunnel"
                     );
+                    registration_warnings.push(format!(
+                        "group \"{name}\" ignored: no group_key supplied; \
+                         tunnel registered as solo"
+                    ));
                     None
                 }
                 _ => None,
@@ -675,6 +697,7 @@ where
                                     public_url,
                                     assigned_port: None,
                                     p2p_tunnel_name: None,
+                                    warnings: registration_warnings.clone(),
                                 },
                             )
                             .await?;
@@ -722,6 +745,7 @@ where
                                 public_url,
                                 assigned_port: Some(port),
                                 p2p_tunnel_name: None,
+                                warnings: registration_warnings.clone(),
                             },
                         )
                         .await?;
@@ -768,6 +792,7 @@ where
                                 public_url,
                                 assigned_port: Some(port),
                                 p2p_tunnel_name: None,
+                                warnings: registration_warnings.clone(),
                             },
                         )
                         .await?;
@@ -854,6 +879,7 @@ where
                                     public_url,
                                     assigned_port: None,
                                     p2p_tunnel_name: Some(name),
+                                    warnings: registration_warnings.clone(),
                                 },
                             )
                             .await?;

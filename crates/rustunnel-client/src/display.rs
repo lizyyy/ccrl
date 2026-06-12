@@ -14,6 +14,9 @@ pub struct TunnelDisplay {
     pub proto: String,
     pub local: String,
     pub public_url: String,
+    /// Non-fatal warnings (e.g. group/health_check ignored). Shown as yellow
+    /// "⚠" lines directly below the tunnel entry in the startup box.
+    pub warnings: Vec<String>,
 }
 
 /// Print the startup box with all active tunnel URLs.
@@ -54,6 +57,20 @@ pub fn print_startup_box(tunnels: &[TunnelDisplay]) {
             style("│").cyan()
         );
         println!("{}   {}  {}", style("│").cyan(), url, style("│").cyan());
+        // Render any configuration warnings as yellow "⚠" lines so the
+        // operator immediately sees that group/health_check config was
+        // ignored (e.g. load_balancing disabled on the server).
+        for w in &t.warnings {
+            let warn_icon = style("⚠").yellow().bold();
+            let warn_text = style(w).yellow();
+            println!(
+                "{}   {} {}  {}",
+                style("│").cyan(),
+                warn_icon,
+                warn_text,
+                style("│").cyan()
+            );
+        }
     }
 
     println!(

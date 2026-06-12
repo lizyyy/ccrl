@@ -66,6 +66,13 @@ pub enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
+    /// Non-fatal configuration warning: the server (or client version gate)
+    /// ignored group/health_check config because load balancing is not active.
+    /// Emitted before the corresponding `tunnel_ready` event.
+    ConfigWarning {
+        tunnel_name: String,
+        message: String,
+    },
     /// The connection dropped; the client will retry after `delay_secs`.
     Reconnecting {
         attempt: u32,

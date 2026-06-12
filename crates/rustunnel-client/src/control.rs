@@ -320,12 +320,18 @@ pub async fn connect(config: &ClientConfig, tunnels: &[TunnelDef]) -> Result<()>
     sp.set_message("Registering tunnels…");
 
     // 3. Register tunnels —————————————————————————————————————————————————
-    let mut registered: Vec<(TunnelDef, String)> = Vec::new();
+    // Each entry: (tunnel_def, public_url, warnings).
+    // Warnings come from two sources:
+    //   1. Client-side: server is too old to support LB fields at all.
+    //   2. Server-side: server received the fields but chose to ignore them
+    //      (e.g. [load_balancing] enabled = false). The server returns these
+    //      in TunnelRegistered.warnings so the operator sees them immediately.
+    let mut registered: Vec<(TunnelDef, String, Vec<String>)> = Vec::new();
 
     for tunnel in tunnels {
         // P2P subscribers don't register a tunnel — they send P2pConnect instead.
         if tunnel.p2p_target.is_some() {
-            registered.push((tunnel.clone(), String::new()));
+            registered.push((tunnel.clone(), String::new(), Vec::new()));
             continue;
         }
 
@@ -341,6 +347,7 @@ pub async fn connect(config: &ClientConfig, tunnels: &[TunnelDef]) -> Result<()>
         // behaviour symmetric: configured group + old edge → same as
         // ungrouped + new edge. We warn loudly so the misconfig doesn't
         // silently degrade.
+        let mut client_warnings: Vec<String> = Vec::new();
         let (effective_group, effective_group_key_hash, effective_health_check) =
             if server_supports_lb {
                 let group_key_hash = tunnel.group_key.as_ref().map(|raw| {
@@ -354,19 +361,33 @@ pub async fn connect(config: &ClientConfig, tunnels: &[TunnelDef]) -> Result<()>
                 (tunnel.group.clone(), group_key_hash, health_check_wire)
             } else {
                 if tunnel.group.is_some() || tunnel.group_key.is_some() {
+                    let msg = format!(
+                        "group{} ignored: server does not support load balancing \
+                         (requires edge 0.7+); tunnel registered as solo (no pooling or failover)",
+                        tunnel
+                            .group
+                            .as_ref()
+                            .map(|g| format!(" \"{g}\""))
+                            .unwrap_or_default()
+                    );
                     warn!(
                         subdomain = ?tunnel.subdomain,
                         group = ?tunnel.group,
                         "server does not support load balancing — registering as a solo tunnel; \
                          bump your edge to 0.7+ to enable group dispatch"
                     );
+                    client_warnings.push(msg);
                 }
                 if tunnel.health_check.is_some() {
+                    let msg = "health_check ignored: server does not support health probes \
+                               (requires edge 0.7+); no health probes will be run"
+                        .to_string();
                     warn!(
                         subdomain = ?tunnel.subdomain,
                         "server does not support health probes — disabling client-side probe loop \
                          for this tunnel; bump your edge to 0.7+ to enable failover routing"
                     );
+                    client_warnings.push(msg);
                 }
                 (None, None, None)
             };
@@ -391,13 +412,19 @@ pub async fn connect(config: &ClientConfig, tunnels: &[TunnelDef]) -> Result<()>
             ControlFrame::TunnelRegistered {
                 public_url,
                 tunnel_id,
+                warnings: server_warnings,
                 ..
             } => {
                 info!(%public_url, %tunnel_id, "tunnel registered");
                 // Store tunnel_id on the TunnelDef for later use (P2P NAT info).
                 let mut tdef = tunnel.clone();
                 tdef.registered_tunnel_id = Some(tunnel_id);
-                registered.push((tdef, public_url));
+                // Merge client-side warnings (server too old) with server-side
+                // warnings (LB disabled / missing key hash) so the display
+                // layer can surface all of them at once.
+                let mut all_warnings = client_warnings;
+                all_warnings.extend(server_warnings);
+                registered.push((tdef, public_url, all_warnings));
             }
             ControlFrame::TunnelError { message, .. } => {
                 sp.finish_and_clear();
@@ -415,7 +442,7 @@ pub async fn connect(config: &ClientConfig, tunnels: &[TunnelDef]) -> Result<()>
     sp.finish_and_clear();
 
     // 3b. P2P publisher: probe NAT and report to server ──────────────────
-    for (tunnel, _url) in &registered {
+    for (tunnel, _url, _warns) in &registered {
         if let (Some(_name), Some(tid)) = (&tunnel.p2p_name, tunnel.registered_tunnel_id) {
             info!("P2P publisher: probing NAT type via STUN...");
             let stun_result = crate::stun::probe_nat(&[]).await;
@@ -519,7 +546,7 @@ pub async fn connect(config: &ClientConfig, tunnels: &[TunnelDef]) -> Result<()>
         if output::take_reconnect_pending() {
             output::emit(&output::Event::Reconnected);
         }
-        for (t, url) in &registered {
+        for (t, url, warnings) in &registered {
             // P2P subscribers don't register a tunnel and have no URL of
             // their own — report the target they are wired to instead.
             let url = if url.is_empty() {
@@ -530,6 +557,19 @@ pub async fn connect(config: &ClientConfig, tunnels: &[TunnelDef]) -> Result<()>
             } else {
                 url.clone()
             };
+            // Surface any warnings (ignored group/health_check config) before
+            // the tunnel_ready event so operators see them in the NDJSON
+            // stream.
+            for w in warnings {
+                output::emit(&output::Event::ConfigWarning {
+                    tunnel_name: t
+                        .subdomain
+                        .clone()
+                        .or_else(|| t.p2p_name.clone())
+                        .unwrap_or_else(|| t.proto.clone()),
+                    message: w.clone(),
+                });
+            }
             output::emit(&output::Event::tunnel_ready(
                 &t.proto,
                 &url,
@@ -542,11 +582,12 @@ pub async fn connect(config: &ClientConfig, tunnels: &[TunnelDef]) -> Result<()>
     } else {
         let display_tunnels: Vec<TunnelDisplay> = registered
             .iter()
-            .map(|(t, url)| TunnelDisplay {
+            .map(|(t, url, warnings)| TunnelDisplay {
                 name: t.subdomain.clone().unwrap_or_else(|| "tunnel".into()),
                 proto: t.proto.clone(),
                 local: format!("{}:{}", t.local_host, t.local_port),
                 public_url: url.clone(),
+                warnings: warnings.clone(),
             })
             .collect();
         display::print_startup_box(&display_tunnels);
@@ -565,7 +606,7 @@ pub async fn connect(config: &ClientConfig, tunnels: &[TunnelDef]) -> Result<()>
     let (outbound_frame_tx, outbound_frame_rx) =
         mpsc::channel::<rustunnel_protocol::ControlFrame>(32);
     if server_supports_lb {
-        for (tunnel, _url) in &registered {
+        for (tunnel, _url, _warns) in &registered {
             let Some(cfg) = &tunnel.health_check else {
                 continue;
             };
@@ -613,7 +654,7 @@ pub async fn connect(config: &ClientConfig, tunnels: &[TunnelDef]) -> Result<()>
 async fn main_loop(
     ctrl_ws: &mut CtrlWs,
     mut stream_rx: mpsc::Receiver<(Uuid, YamuxStream)>,
-    registered: &[(TunnelDef, String)],
+    registered: &[(TunnelDef, String, Vec<String>)],
     server: &str,
     session_id: Uuid,
     insecure: bool,
@@ -1014,10 +1055,10 @@ fn health_check_to_wire(
 /// matching `protocol`.  Returns a raw string so that `TcpStream::connect`
 /// can perform DNS resolution (e.g. for `localhost`).
 fn find_local_addr(
-    registered: &[(TunnelDef, String)],
+    registered: &[(TunnelDef, String, Vec<String>)],
     protocol: &TunnelProtocol,
 ) -> Option<String> {
-    for (def, _) in registered {
+    for (def, _, _) in registered {
         let matches = match protocol {
             TunnelProtocol::Http | TunnelProtocol::Https => {
                 def.proto == "http" || def.proto == "https"
