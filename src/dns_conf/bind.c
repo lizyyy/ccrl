@@ -184,6 +184,49 @@ static int _bind_is_ip_valid(const char *ip)
 	return 0;
 }
 
+static void _config_bind_ip_acl_allow_client_free(radix_node_t *node, void *cbctx)
+{
+	/* node->data is a self-referencing sentinel, nothing to free here. */
+	(void)node;
+	(void)cbctx;
+}
+
+static int _config_bind_ip_add_allow_client(struct dns_bind_ip *bind_ip, const char *cidr)
+{
+	radix_node_t *node = NULL;
+	prefix_t prefix;
+	const char *errmsg = NULL;
+
+	if (cidr == NULL || cidr[0] == '\0') {
+		tlog(TLOG_ERROR, "bind allow-client is empty.");
+		return -1;
+	}
+
+	if (prefix_pton(cidr, -1, &prefix, &errmsg) == NULL) {
+		tlog(TLOG_ERROR, "bind allow-client invalid: %s", cidr);
+		return -1;
+	}
+
+	if (bind_ip->acl_allow_client == NULL) {
+		bind_ip->acl_allow_client = New_Radix();
+		if (bind_ip->acl_allow_client == NULL) {
+			tlog(TLOG_ERROR, "create allow-client list failed.");
+			return -1;
+		}
+	}
+
+	node = radix_lookup(bind_ip->acl_allow_client, &prefix);
+	if (node == NULL) {
+		tlog(TLOG_ERROR, "add allow-client %s failed.", cidr);
+		return -1;
+	}
+
+	/* non-NULL data marks this prefix as an explicitly allowed client */
+	node->data = node;
+
+	return 0;
+}
+
 static int _config_bind_ip(int argc, char *argv[], DNS_BIND_TYPE type)
 {
 	int index = dns_conf.bind_ip_num;
@@ -217,6 +260,7 @@ static int _config_bind_ip(int argc, char *argv[], DNS_BIND_TYPE type)
 		{"nftset", required_argument, NULL, 256},
 		{"alpn", required_argument, NULL, 257},
 		{"ddr", no_argument, NULL, 258},
+		{"allow-client", required_argument, NULL, 259},
 		{NULL, no_argument, NULL, 0}
 	};
 	/* clang-format on */
@@ -352,6 +396,12 @@ static int _config_bind_ip(int argc, char *argv[], DNS_BIND_TYPE type)
 			server_flag |= BIND_FLAG_DDR;
 			break;
 		}
+		case 259: {
+			if (_config_bind_ip_add_allow_client(bind_ip, optarg) != 0) {
+				goto errout;
+			}
+			break;
+		}
 		default:
 			if (optind > optind_last) {
 				tlog(TLOG_WARN, "unknown bind option: %s at '%s:%d'.", argv[optind - 1], conf_get_conf_file(),
@@ -406,6 +456,11 @@ void dns_server_bind_destroy(void)
 
 		if (bind_ip->nftset_ipset_rule.nftset_ip6) {
 			_dns_rule_put(&bind_ip->nftset_ipset_rule.nftset_ip6->head);
+		}
+
+		if (bind_ip->acl_allow_client) {
+			Destroy_Radix(bind_ip->acl_allow_client, _config_bind_ip_acl_allow_client_free, NULL);
+			bind_ip->acl_allow_client = NULL;
 		}
 	}
 	memset(dns_conf.bind_ip, 0, sizeof(dns_conf.bind_ip));

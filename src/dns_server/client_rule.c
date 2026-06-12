@@ -19,8 +19,50 @@
 #include "client_rule.h"
 #include "request.h"
 
+/*
+ * Check the per-bind allow-client access list.
+ * Returns 0 if the client is allowed (or no list is configured), -1 if it must be refused.
+ */
+static int _dns_server_acl_allow_client(struct dns_request *request)
+{
+	prefix_t prefix;
+	radix_node_t *node = NULL;
+	uint8_t netaddr[DNS_RR_AAAA_LEN] = {0};
+	int netaddr_len = sizeof(netaddr);
+
+	if (request->conn == NULL || request->conn->acl_allow_client == NULL) {
+		/* no allow-client list configured, keep default behavior (allow any client) */
+		return 0;
+	}
+
+	if (get_raw_addr_by_sockaddr((struct sockaddr_storage *)&request->addr, request->addr_len, netaddr,
+								 &netaddr_len) != 0) {
+		/* unknown client address, fail closed */
+		return -1;
+	}
+
+	if (prefix_from_blob(netaddr, netaddr_len, netaddr_len * 8, &prefix) == NULL) {
+		return -1;
+	}
+
+	node = radix_search_best(request->conn->acl_allow_client, &prefix);
+	if (node != NULL && node->data != NULL) {
+		return 0;
+	}
+
+	return -1;
+}
+
 int _dns_server_request_set_client_rules(struct dns_request *request, struct dns_client_rules *client_rule)
 {
+	if (_dns_server_acl_allow_client(request) != 0) {
+		tlog(TLOG_DEBUG, "client not in allow-client list, refused.");
+		request->send_tick = get_tick_count();
+		request->rcode = DNS_RC_REFUSED;
+		request->no_cache = 1;
+		return -1;
+	}
+
 	if (client_rule == NULL) {
 		if (_dns_server_has_bind_flag(request, BIND_FLAG_ACL) == 0 || dns_conf.acl_enable) {
 			request->send_tick = get_tick_count();

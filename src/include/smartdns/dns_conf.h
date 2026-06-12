@@ -583,6 +583,8 @@ struct dns_bind_ip {
 	const char *group;
 	struct nftset_ipset_rules nftset_ipset_rule;
 	char alpn[DNS_MAX_ALPN_LEN];
+	/* allow-client access list (NULL means allow any client) */
+	radix_tree_t *acl_allow_client;
 };
 
 struct dns_domain_set_rule {

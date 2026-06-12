@@ -368,3 +368,63 @@ log-level debug
     ret = system(cmd.c_str());
     ASSERT_EQ(ret, 0);
 }
+
+TEST(Bind, allow_client)
+{
+	smartdns::Server server;
+
+	server.Start(R"""(bind [::]:60053 -allow-client 127.0.0.0/8
+address /a.com/1.2.3.4
+)""");
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("a.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAnswer()[0].GetName(), "a.com");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.2.3.4");
+}
+
+TEST(Bind, allow_client_refused)
+{
+	smartdns::Server server;
+
+	server.Start(R"""(bind [::]:60053 -allow-client 10.0.0.0/8
+address /a.com/1.2.3.4
+)""");
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("a.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	EXPECT_EQ(client.GetStatus(), "REFUSED");
+	ASSERT_EQ(client.GetAnswerNum(), 0);
+}
+
+TEST(Bind, allow_client_multi)
+{
+	smartdns::Server server;
+
+	server.Start(R"""(bind [::]:60053 -allow-client 10.0.0.0/8 -allow-client fd00::/8 -allow-client 127.0.0.1
+address /a.com/1.2.3.4
+)""");
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("a.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.2.3.4");
+}
+
+TEST(Bind, allow_client_default_allow_all)
+{
+	smartdns::Server server;
+
+	server.Start(R"""(bind [::]:60053
+address /a.com/1.2.3.4
+)""");
+	smartdns::Client client;
+	ASSERT_TRUE(client.Query("a.com", 60053));
+	std::cout << client.GetResult() << std::endl;
+	ASSERT_EQ(client.GetAnswerNum(), 1);
+	EXPECT_EQ(client.GetStatus(), "NOERROR");
+	EXPECT_EQ(client.GetAnswer()[0].GetData(), "1.2.3.4");
+}
