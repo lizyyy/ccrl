@@ -9,6 +9,7 @@ import java.io.IOException;
 
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.core.Is.is;
+import static org.hamcrest.core.IsNot.not;
 import static org.skyscreamer.jsonassert.JSONAssert.assertEquals;
 import static org.skyscreamer.jsonassert.JSONCompareMode.LENIENT;
 
@@ -193,5 +194,135 @@ public class ConsumerLocalConfigsWrapTest {
         assertThat(javaPojo.getConsumerLocalConfigs().getShowRecordsConsumed(), is(false));
 
 
+    }
+
+    // --- equals / hashCode contract tests for seek configs ---
+
+    private ConsumerLocalConfigs baseConfigs() {
+        return new ConsumerLocalConfigs(
+                "RAW", "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, null, null);
+    }
+
+    @Test
+    public void testEquals_differentSeekTimestamp_areNotEqual() {
+        ConsumerLocalConfigs c1 = new ConsumerLocalConfigs(
+                "RAW", "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, null,
+                new SeekTimestamp("2024-01-29T19:35:21.959340", "yyyy-MM-dd'T'HH:mm:ss.ssssss"));
+        ConsumerLocalConfigs c2 = new ConsumerLocalConfigs(
+                "RAW", "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, null,
+                new SeekTimestamp("2025-06-01T00:00:00.000000", "yyyy-MM-dd'T'HH:mm:ss.ssssss"));
+
+        assertThat(c1, is(not(c2)));
+        org.junit.Assert.assertNotEquals(c1.hashCode(), c2.hashCode());
+    }
+
+    @Test
+    public void testEquals_differentSeekTimestampFormat_areNotEqual() {
+        ConsumerLocalConfigs c1 = new ConsumerLocalConfigs(
+                "RAW", "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, null,
+                new SeekTimestamp("2024-01-29T19:35:21", "yyyy-MM-dd'T'HH:mm:ss"));
+        ConsumerLocalConfigs c2 = new ConsumerLocalConfigs(
+                "RAW", "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, null,
+                new SeekTimestamp("2024-01-29T19:35:21", "yyyy-MM-dd'T'HH:mm:ss.ssssss"));
+
+        assertThat(c1, is(not(c2)));
+        org.junit.Assert.assertNotEquals(c1.hashCode(), c2.hashCode());
+    }
+
+    @Test
+    public void testEquals_seekTimestampVsNull_areNotEqual() {
+        ConsumerLocalConfigs withTimestamp = new ConsumerLocalConfigs(
+                "RAW", "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, null,
+                new SeekTimestamp("2024-01-29T19:35:21", "yyyy-MM-dd'T'HH:mm:ss"));
+        ConsumerLocalConfigs withoutTimestamp = baseConfigs();
+
+        assertThat(withTimestamp, is(not(withoutTimestamp)));
+    }
+
+    @Test
+    public void testEquals_differentSeekEpoch_areNotEqual() {
+        ConsumerLocalConfigs c1 = new ConsumerLocalConfigs(
+                "RAW", "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, "1706940293669", null);
+        ConsumerLocalConfigs c2 = new ConsumerLocalConfigs(
+                "RAW", "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, "9999999999999", null);
+
+        assertThat(c1, is(not(c2)));
+        org.junit.Assert.assertNotEquals(c1.hashCode(), c2.hashCode());
+    }
+
+    @Test
+    public void testEquals_sameSeekTimestamp_areEqual() {
+        ConsumerLocalConfigs c1 = new ConsumerLocalConfigs(
+                "RAW", "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, null,
+                new SeekTimestamp("2024-01-29T19:35:21", "yyyy-MM-dd'T'HH:mm:ss"));
+        ConsumerLocalConfigs c2 = new ConsumerLocalConfigs(
+                "RAW", "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, null,
+                new SeekTimestamp("2024-01-29T19:35:21", "yyyy-MM-dd'T'HH:mm:ss"));
+
+        assertThat(c1, is(c2));
+        org.junit.Assert.assertEquals(c1.hashCode(), c2.hashCode());
+    }
+
+    @Test
+    public void testEquals_differentProtoClassType_areNotEqual() {
+        ConsumerLocalConfigs c1 = new ConsumerLocalConfigs(
+                "RAW", "com.example.MsgA",
+                "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, null, null);
+        ConsumerLocalConfigs c2 = new ConsumerLocalConfigs(
+                "RAW", "com.example.MsgB",
+                "RAW:/target/ttt",
+                true, null, true, 3, 50L,
+                false, "$.JSON.Path",
+                null, null, null);
+
+        assertThat(c1, is(not(c2)));
+        org.junit.Assert.assertNotEquals(c1.hashCode(), c2.hashCode());
+    }
+
+    @Test
+    public void testSeekTimestamp_equalsAndHashCode_valueSemantics() {
+        SeekTimestamp a = new SeekTimestamp("2024-01-29T19:35:21", "yyyy-MM-dd'T'HH:mm:ss");
+        SeekTimestamp b = new SeekTimestamp("2024-01-29T19:35:21", "yyyy-MM-dd'T'HH:mm:ss");
+        SeekTimestamp c = new SeekTimestamp("2025-12-31T23:59:59", "yyyy-MM-dd'T'HH:mm:ss");
+
+        // Same values → equal, same hashCode
+        org.junit.Assert.assertEquals(a, b);
+        org.junit.Assert.assertEquals(a.hashCode(), b.hashCode());
+
+        // Different values → not equal
+        org.junit.Assert.assertNotEquals(a, c);
     }
 }

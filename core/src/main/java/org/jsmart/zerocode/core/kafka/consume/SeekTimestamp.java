@@ -5,6 +5,8 @@ import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
+import java.util.Objects;
+
 @JsonInclude(JsonInclude.Include.NON_EMPTY)
 public class SeekTimestamp {
 
@@ -26,6 +28,20 @@ public class SeekTimestamp {
 
     public String getFormat() {
         return format;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (o == null || getClass() != o.getClass()) return false;
+        SeekTimestamp that = (SeekTimestamp) o;
+        return Objects.equals(timestamp, that.timestamp) &&
+                Objects.equals(format, that.format);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(timestamp, format);
     }
 
     @Override

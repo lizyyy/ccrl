@@ -159,13 +159,14 @@ public class ConsumerLocalConfigs {
                 Objects.equals(filterByJsonPath, that.filterByJsonPath) &&
                 Objects.equals(cacheByTopic, that.cacheByTopic) &&
                 Objects.equals(seek, that.seek) &&
-                Objects.equals(seekEpoch, that.seekEpoch);
+                Objects.equals(seekEpoch, that.seekEpoch) &&
+                Objects.equals(seekTimestamp, that.seekTimestamp);
     }
 
     @Override
     public int hashCode() {
 
-        return Objects.hash(recordType, fileDumpTo, commitAsync, commitSync, showRecordsConsumed, maxNoOfRetryPollsOrTimeouts, pollingTime, cacheByTopic, filterByJsonPath, seek);
+        return Objects.hash(recordType, protoClassType, fileDumpTo, commitAsync, commitSync, showRecordsConsumed, maxNoOfRetryPollsOrTimeouts, pollingTime, cacheByTopic, filterByJsonPath, seek, seekEpoch, seekTimestamp);
     }
 
     @Override
