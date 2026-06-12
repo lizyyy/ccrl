@@ -162,19 +162,28 @@ The last version form is for specifying [other releases](https://nodejs.org/down
 
 ## Removing Versions
 
-Remove some cached versions:
+There are separate commands for removing the _cached downloads_ and for removing the _active_ (installed) Node.js. `n rm` and `n prune` only affect the cache; `n uninstall` only affects the active installation. To remove Node.js entirely, you need both.
+
+Remove some cached downloads (does not affect the active Node.js):
 
     n rm 0.9.4 v0.10.0
 
-Removing all cached versions except the installed version:
+Remove all cached downloads except the currently active version:
 
     n prune
 
-Remove the installed Node.js (does not affect the cached versions). This can be useful
+Remove the active Node.js installation (does not affect the cached downloads). This prompts for confirmation. It can be useful
 to revert to the system version of node (if in a different location), or if you no longer
 wish to use node and npm, or are switching to a different way of managing them.
 
     n uninstall
+
+To fully remove both the active installation and the cached downloads, run both:
+
+    n uninstall
+    n rm <version>
+
+Note: `make uninstall` is unrelated — it removes only the `n` script itself (e.g. `/usr/local/bin/n`), not Node.js or the cache.
 
 ## Using Downloaded Node.js Versions Without Reinstalling
 
