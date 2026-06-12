@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING, List, Optional
 
 from httpx import QueryParams
 
+from ..exceptions import AnalyticsCatalogError
 from ..types import (
     AnalyticsBucket,
     AnalyticsBucketDeleteResponse,
@@ -57,14 +58,20 @@ class SyncStorageAnalyticsClient:
         try:
             from pyiceberg.catalog.rest import RestCatalog
         except ImportError as err:
-            raise Exception(
-                "pyiceberg is required for storage analytics catalog support"
+            raise AnalyticsCatalogError(
+                "The pyiceberg package is required for storage analytics catalog support. "
+                "Install it with:  pip install 'supabase[iceberg]'"
             ) from err
 
         catalog_uri = self._request._base_url
         s3_endpoint = self._request._base_url.parent.joinpath("s3")
         service_key = self._request.headers.get("apiKey")
-        assert service_key, "apiKey must be passed in the headers."
+        if not service_key:
+            raise AnalyticsCatalogError(
+                "An apiKey must be provided in the storage client headers to use "
+                "the analytics catalog. Initialise the client with "
+                "{'apiKey': '<your-key>'} in the headers argument."
+            )
         return RestCatalog(
             catalog_name,
             warehouse=catalog_name,

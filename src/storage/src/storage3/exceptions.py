@@ -5,6 +5,14 @@ from pydantic import BaseModel
 from .utils import StorageException
 
 
+class AnalyticsCatalogError(Exception):
+    """Error raised when the analytics catalog cannot be initialised.
+
+    This covers missing optional dependencies (``pyiceberg``) and
+    misconfigured credentials (missing ``apiKey`` in headers).
+    """
+
+
 class VectorBucketException(Exception):
     def __init__(self, msg: str) -> None:
         self.msg = msg
