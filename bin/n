@@ -1532,16 +1532,16 @@ function show_diagnostics() {
   printf "\nProxy\n"
   # disable "var is referenced but not assigned": https://github.com/koalaman/shellcheck/wiki/SC2154
   # shellcheck disable=SC2154
-  [[ -n "${http_proxy}" ]] && echo "http_proxy: ${http_proxy}"
+  [[ -n "${http_proxy}" ]] && echo "http_proxy: $(display_masked_url "${http_proxy}")"
   # shellcheck disable=SC2154
-  [[ -n "${https_proxy}" ]] && echo "https_proxy: ${https_proxy}"
+  [[ -n "${https_proxy}" ]] && echo "https_proxy: $(display_masked_url "${https_proxy}")"
   if command -v curl &> /dev/null; then
     # curl supports lower case and upper case!
     # shellcheck disable=SC2154
-    [[ -n "${all_proxy}" ]] && echo "all_proxy: ${all_proxy}"
-    [[ -n "${ALL_PROXY}" ]] && echo "ALL_PROXY: ${ALL_PROXY}"
-    [[ -n "${HTTP_PROXY}" ]] && echo "HTTP_PROXY: ${HTTP_PROXY}"
-    [[ -n "${HTTPS_PROXY}" ]] && echo "HTTPS_PROXY: ${HTTPS_PROXY}"
+    [[ -n "${all_proxy}" ]] && echo "all_proxy: $(display_masked_url "${all_proxy}")"
+    [[ -n "${ALL_PROXY}" ]] && echo "ALL_PROXY: $(display_masked_url "${ALL_PROXY}")"
+    [[ -n "${HTTP_PROXY}" ]] && echo "HTTP_PROXY: $(display_masked_url "${HTTP_PROXY}")"
+    [[ -n "${HTTPS_PROXY}" ]] && echo "HTTPS_PROXY: $(display_masked_url "${HTTPS_PROXY}")"
     if [[ -e "${CURL_HOME}/.curlrc" ]]; then
        echo "have \$CURL_HOME/.curlrc"
     elif [[ -e "${HOME}/.curlrc" ]]; then
