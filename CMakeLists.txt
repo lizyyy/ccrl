@@ -350,6 +350,15 @@ endif ()
 configure_file(${INC_DIR}/ulfius-cfg.h.in ${PROJECT_BINARY_DIR}/ulfius-cfg.h)
 set (CMAKE_EXTRA_INCLUDE_FILES ${PROJECT_BINARY_DIR})
 
+# build machine-readable capability summary
+# Downstream services or packaging scripts can parse this JSON (e.g. with jq)
+# to confirm which components (JSON, curl, TLS, websocket, ...) are enabled,
+# rather than scraping the human-oriented status log below.
+include(UlfiusCapabilities)
+ulfius_write_capabilities_summary(
+    TEMPLATE    "${U_CMAKE_MODULE_PATH}/ulfius-capabilities.json.in"
+    OUTPUT_FILE "${PROJECT_BINARY_DIR}/ulfius-capabilities.json")
+
 # tests
 
 option(BUILD_ULFIUS_TESTING "Build the testing tree." OFF) # because we do not use include(CTest)
@@ -483,6 +492,7 @@ if (INSTALL_HEADER)
                 cmake-modules/FindMHD.cmake
                 "${PROJECT_BINARY_DIR}/UlfiusConfig.cmake"
                 "${PROJECT_BINARY_DIR}/UlfiusConfigVersion.cmake"
+                "${PROJECT_BINARY_DIR}/ulfius-capabilities.json"
             DESTINATION "${ULFIUS_INSTALL_CMAKEDIR}")
 endif ()
 
@@ -579,3 +589,4 @@ message(STATUS "Build TAR.GZ package:           ${BUILD_TGZ}")
 message(STATUS "Build DEB package:              ${BUILD_DEB}")
 message(STATUS "Build RPM package:              ${BUILD_RPM}")
 message(STATUS "Build documentation:            ${BUILD_ULFIUS_DOCUMENTATION}")
+message(STATUS "Capability summary (JSON):      ${PROJECT_BINARY_DIR}/ulfius-capabilities.json")

@@ -7,6 +7,13 @@ set(ULFIUS_WEBSOCKET    @WITH_WEBSOCKET@)
 set(ULFIUS_YDER         @WITH_YDER@)
 set(ULFIUS_JANSSON      @WITH_JANSSON@)
 set(ULFIUS_CURL         @WITH_CURL@)
+set(ULFIUS_WEBSOCKET_MESSAGE_LIST @WITH_WEBSOCKET_MESSAGE_LIST@)
+
+# Path to the machine-readable capability summary installed next to this file.
+# Downstream services / packaging scripts can read it (e.g. with jq) to confirm
+# which components were actually enabled when Ulfius was built. Captured here
+# before CMAKE_CURRENT_LIST_DIR is reassigned below.
+set(ULFIUS_CAPABILITIES_SUMMARY "${CMAKE_CURRENT_LIST_DIR}/ulfius-capabilities.json")
 
 set(CMAKE_CURRENT_LIST_DIR ${_original_cmake_module_path})
 

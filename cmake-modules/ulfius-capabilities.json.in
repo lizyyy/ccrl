@@ -1,0 +1,41 @@
+{
+  "schema": "ulfius-capabilities/v1",
+  "name": "@ULFIUS_CAP_NAME@",
+  "version": "@ULFIUS_CAP_VERSION@",
+  "version_number": @ULFIUS_CAP_VERSION_NUMBER@,
+  "capabilities": {
+    "json": {
+      "enabled": @ULFIUS_CAP_JANSSON_ENABLED@,
+      "provider": "jansson",
+      "version": @ULFIUS_CAP_JANSSON_VERSION@
+    },
+    "outgoing_request": {
+      "enabled": @ULFIUS_CAP_CURL_ENABLED@,
+      "provider": "curl",
+      "version": @ULFIUS_CAP_CURL_VERSION@
+    },
+    "tls": {
+      "enabled": @ULFIUS_CAP_GNUTLS_ENABLED@,
+      "provider": "gnutls",
+      "version": @ULFIUS_CAP_GNUTLS_VERSION@
+    },
+    "websocket": {
+      "enabled": @ULFIUS_CAP_WEBSOCKET_ENABLED@,
+      "provider": "libmicrohttpd",
+      "version": @ULFIUS_CAP_MHD_VERSION@
+    },
+    "websocket_message_list": {
+      "enabled": @ULFIUS_CAP_WS_MESSAGE_LIST_ENABLED@
+    },
+    "logging": {
+      "enabled": @ULFIUS_CAP_YDER_ENABLED@,
+      "provider": "yder",
+      "version": @ULFIUS_CAP_YDER_VERSION@
+    }
+  },
+  "build": {
+    "shared_library": @ULFIUS_CAP_BUILD_SHARED@,
+    "static_library": @ULFIUS_CAP_BUILD_STATIC@,
+    "uwsc_tool": @ULFIUS_CAP_BUILD_UWSC@
+  }
+}
