@@ -43,6 +43,7 @@ type RouteBuilder struct {
 	extensions             map[string]interface{}
 	deprecated             bool
 	contentEncodingEnabled *bool
+	maxBodySize            *int64
 }
 
 // Do evaluates each argument with the RouteBuilder itself.
@@ -291,6 +292,16 @@ func (b *RouteBuilder) ContentEncodingEnabled(enabled bool) *RouteBuilder {
 	return b
 }
 
+// MaxBodySize sets the maximum allowed size (in bytes) for the request body
+// read by Request.ReadEntity on this specific route. This overrides the
+// container-level value set by Container.SetMaxBodySize.
+// A value of 0 means no limit is enforced.
+// A nil value (the default) means the container-level setting is used.
+func (b *RouteBuilder) MaxBodySize(maxBytes int64) *RouteBuilder {
+	b.maxBodySize = &maxBytes
+	return b
+}
+
 // If no specific Route path then set to rootPath
 // If no specific Produces then set to rootProduces
 // If no specific Consumes then set to rootConsumes
@@ -348,6 +359,7 @@ func (b *RouteBuilder) Build() Route {
 		Deprecated:                       b.deprecated,
 		contentEncodingEnabled:           b.contentEncodingEnabled,
 		allowedMethodsWithoutContentType: b.allowedMethodsWithoutContentType,
+		maxBodySize:                      b.maxBodySize,
 	}
 	// set WriteSample if one specified
 	if len(b.writeSamples) == 1 {

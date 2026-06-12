@@ -30,6 +30,7 @@ type Container struct {
 	serviceErrorHandleFunc ServiceErrorHandleFunction
 	router                 RouteSelector // default is a CurlyRouter (RouterJSR311 is a slower alternative)
 	contentEncodingEnabled bool          // default is false
+	maxBodySize            int64         // default is 0 (unlimited); maximum body size in bytes for ReadEntity
 }
 
 // NewContainer creates a new Container using a new ServeMux and default router (CurlyRouter)
@@ -82,6 +83,17 @@ func (c *Container) Router(aRouter RouteSelector) {
 // EnableContentEncoding (default=false) allows for GZIP or DEFLATE encoding of responses.
 func (c *Container) EnableContentEncoding(enabled bool) {
 	c.contentEncodingEnabled = enabled
+}
+
+// SetMaxBodySize sets the maximum allowed size (in bytes) for the request body
+// read by Request.ReadEntity. A value of 0 (the default) means no limit is enforced.
+// The limit is applied after decompression of the request body, so it protects
+// against decompression bombs (e.g. a small gzip payload that expands to a huge body).
+// When the limit is exceeded, ReadEntity returns a ServiceError with HTTP 413
+// (Request Entity Too Large).
+// Individual Routes can override this value using RouteBuilder.MaxBodySize.
+func (c *Container) SetMaxBodySize(maxBytes int64) {
+	c.maxBodySize = maxBytes
 }
 
 // Add a WebService to the Container. It will detect duplicate root paths and exit in that case.
@@ -280,6 +292,14 @@ func (c *Container) dispatch(httpWriter http.ResponseWriter, httpRequest *http.R
 	}
 	pathParams := pathProcessor.ExtractParameters(route, webService, httpRequest.URL.Path)
 	wrappedRequest, wrappedResponse := route.wrapRequestResponse(writer, httpRequest, pathParams)
+
+	// apply body size limit: route-level override takes precedence over container-level
+	if route.maxBodySize != nil {
+		wrappedRequest.SetMaxBodySize(*route.maxBodySize)
+	} else {
+		wrappedRequest.SetMaxBodySize(c.maxBodySize)
+	}
+
 	// pass through filters (if any)
 	if size := len(c.containerFilters) + len(webService.filters) + len(route.Filters); size > 0 {
 		// compose filter chain

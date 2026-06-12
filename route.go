@@ -52,6 +52,11 @@ type Route struct {
 	//Overrides the container.contentEncodingEnabled
 	contentEncodingEnabled *bool
 
+	// maxBodySize overrides the container's maxBodySize for this specific route.
+	// A nil value means the container-level setting is used.
+	// A value of 0 means unlimited.
+	maxBodySize *int64
+
 	// indicate route path has custom verb
 	hasCustomVerb bool
 

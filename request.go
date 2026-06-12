@@ -7,6 +7,7 @@ package restful
 import (
 	"compress/zlib"
 	"net/http"
+	"strings"
 )
 
 var defaultRequestContentType string
@@ -17,6 +18,7 @@ type Request struct {
 	pathParameters map[string]string
 	attributes     map[string]interface{} // for storing request-scoped values
 	selectedRoute  *Route                 // is nil when no route was matched
+	maxBodySize    int64                  // maximum allowed body size in bytes for ReadEntity; 0 means unlimited
 }
 
 func NewRequest(httpRequest *http.Request) *Request {
@@ -90,6 +92,12 @@ func (r *Request) ReadEntity(entityPointer interface{}) (err error) {
 		r.Request.Body = zlibReader
 	}
 
+	// apply body size limit after decompression so the limit applies to the
+	// uncompressed payload, protecting against decompression bombs (zip bombs).
+	if r.maxBodySize > 0 {
+		r.Request.Body = http.MaxBytesReader(nil, r.Request.Body, r.maxBodySize)
+	}
+
 	// lookup the EntityReader, use defaultRequestContentType if needed and provided
 	entityReader, ok := entityAccessRegistry.accessorAt(contentType)
 	if !ok {
@@ -100,7 +108,33 @@ func (r *Request) ReadEntity(entityPointer interface{}) (err error) {
 			return NewError(http.StatusBadRequest, "Unable to unmarshal content of type:"+contentType)
 		}
 	}
-	return entityReader.Read(r, entityPointer)
+	err = entityReader.Read(r, entityPointer)
+	if err != nil && isRequestBodyTooLargeError(err) {
+		return NewError(http.StatusRequestEntityTooLarge,
+			"request body is too large")
+	}
+	return err
+}
+
+// isRequestBodyTooLargeError returns true if the error is caused by the body
+// exceeding the configured maximum size (http.MaxBytesReader).
+func isRequestBodyTooLargeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	// http.MaxBytesReader returns an error whose message contains
+	// "request body too large". This works across Go versions.
+	return strings.Contains(err.Error(), "request body too large")
+}
+
+// SetMaxBodySize sets the maximum allowed size (in bytes) for the request body
+// read by ReadEntity. A value of 0 (the default) means no limit is enforced.
+// The limit is applied after decompression, so it protects against
+// decompression bombs (e.g. a small gzip payload that decompresses to a huge body).
+// When the limit is exceeded, ReadEntity returns a ServiceError with HTTP 413
+// (Request Entity Too Large).
+func (r *Request) SetMaxBodySize(maxBytes int64) {
+	r.maxBodySize = maxBytes
 }
 
 // SetAttribute adds or replaces the attribute with the given value.
