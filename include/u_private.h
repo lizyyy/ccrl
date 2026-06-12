@@ -58,6 +58,20 @@
 struct _u_endpoint ** ulfius_endpoint_match(const char * method, const char * url, struct _u_endpoint * endpoint_list);
 
 /**
+ * ulfius_check_allowed_methods
+ * Check if the URL path matches any endpoint regardless of HTTP method
+ * If a path match is found, return a comma-separated string of all unique allowed HTTP methods
+ * If the wildcard method '*' is encountered, return a string containing all standard HTTP methods
+ * If no path match is found, return NULL
+ * returned value must be o_free'd after use
+ * @param method the HTTP method of the incoming request (unused for matching, only for context)
+ * @param url the URL path to check
+ * @param endpoint_list the list of registered endpoints
+ * @return comma-separated string of allowed methods, or NULL if no path match
+ */
+char * ulfius_check_allowed_methods(const char * method, const char * url, struct _u_endpoint * endpoint_list);
+
+/**
  * ulfius_parse_url
  * fills map with the keys/values defined in the url that are described in the endpoint format url
  * return U_OK on success

@@ -347,6 +347,7 @@ struct _u_instance {
   int                           use_client_cert_auth; /* !< Internal variable use to indicate if the instance uses client certificate authentication, Do not change this value, available only if websocket support is enabled */
 #endif
   int                           allowed_post_processor; /* !< Specifies which content-type are allowed to process in the request->map_post_body parameters list, default value is U_POST_PROCESS_URL_ENCODED|U_POST_PROCESS_MULTIPART_FORMDATA, to disable all, use U_POST_PROCESS_NONE */
+  int                           method_not_allowed_enabled; /* !< If set to 1, when a request path matches an existing endpoint but the HTTP method does not, return 405 Method Not Allowed with an Allow header listing the valid methods, default 0 (disabled) */
 };
 
 /**
@@ -628,6 +629,20 @@ int ulfius_remove_endpoint(struct _u_instance * u_instance, const struct _u_endp
 int ulfius_set_default_endpoint(struct _u_instance * u_instance,
                                          int (* callback_function)(const struct _u_request * request, struct _u_response * response, void * user_data),
                                          void * user_data);
+
+/**
+ * ulfius_set_method_not_allowed
+ * Enable or disable 405 Method Not Allowed responses
+ * When enabled (method_not_allowed = 1), if a request URL path matches an existing
+ * endpoint but the HTTP method does not match, the server will return 405 Method Not Allowed
+ * with an Allow header listing the valid methods, instead of the default 404 Not Found
+ * When disabled (default), the server behaves as before: unmatched requests fall through
+ * to the default endpoint or return 404
+ * @param u_instance pointer to a struct _u_instance that describe its port and bind address
+ * @param method_not_allowed 1 to enable 405 responses, 0 to disable (default)
+ * @return U_OK on success
+ */
+int ulfius_set_method_not_allowed(struct _u_instance * u_instance, int method_not_allowed);
 
 /**
  * Remove a struct _u_endpoint * from the specified u_instance
@@ -2116,6 +2131,7 @@ int ulfius_set_websocket_request(struct _u_request * request,
 #define ULFIUS_HTTP_HEADER_CONTENT "Content-Type"
 #define ULFIUS_HTTP_NOT_FOUND_BODY "Resource not found"
 #define ULFIUS_HTTP_ERROR_BODY     "Server Error"
+#define ULFIUS_HTTP_METHOD_NOT_ALLOWED_BODY "Method Not Allowed"
 
 #define ULFIUS_COOKIE_ATTRIBUTE_EXPIRES  "Expires"
 #define ULFIUS_COOKIE_ATTRIBUTE_MAX_AGE  "Max-Age"

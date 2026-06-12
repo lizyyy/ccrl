@@ -614,6 +614,30 @@ static int ulfius_webservice_dispatcher (void * cls,
 #else
     mhd_response_flag = MHD_RESPMEM_MUST_FREE;
 #endif
+    // Check for 405 Method Not Allowed: path matches but method does not
+    if ((current_endpoint_list == NULL || current_endpoint_list[0] == NULL) &&
+        ((struct _u_instance *)cls)->method_not_allowed_enabled) {
+      char * allow_methods = ulfius_check_allowed_methods(method, con_info->request->url_path, endpoint_list);
+      if (allow_methods != NULL) {
+        response_buffer = o_strdup(ULFIUS_HTTP_METHOD_NOT_ALLOWED_BODY);
+        if (response_buffer == NULL) {
+          y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error allocating memory for response_buffer");
+          mhd_ret = MHD_NO;
+        } else {
+          response_buffer_len = o_strlen(ULFIUS_HTTP_METHOD_NOT_ALLOWED_BODY);
+          mhd_response = MHD_CREATE_RESPONSE_FROM_BUFFER_PIMPED (response_buffer_len, response_buffer, mhd_response_flag);
+          if (mhd_response != NULL) {
+            MHD_add_response_header(mhd_response, "Allow", allow_methods);
+            mhd_ret = MHD_queue_response(connection, MHD_HTTP_METHOD_NOT_ALLOWED, mhd_response);
+            MHD_destroy_response(mhd_response);
+            mhd_response = NULL;
+          } else {
+            mhd_ret = MHD_NO;
+          }
+        }
+        o_free(allow_methods);
+      }
+    }
     if (current_endpoint_list[0] != NULL) {
       response = o_malloc(sizeof(struct _u_response));
       if (response == NULL) {
@@ -1040,7 +1064,7 @@ static int ulfius_webservice_dispatcher (void * cls,
           response = NULL;
         }
       }
-    } else {
+    } else if (mhd_ret == MHD_NO) {
       response_buffer = o_strdup(ULFIUS_HTTP_NOT_FOUND_BODY);
       if (response_buffer == NULL) {
         y_log_message(Y_LOG_LEVEL_ERROR, "Ulfius - Error allocating memory for response_buffer");
@@ -1642,6 +1666,15 @@ int ulfius_set_upload_file_callback_function(struct _u_instance * u_instance,
   }
 }
 
+int ulfius_set_method_not_allowed(struct _u_instance * u_instance, int method_not_allowed) {
+  if (u_instance != NULL) {
+    u_instance->method_not_allowed_enabled = method_not_allowed ? 1 : 0;
+    return U_OK;
+  } else {
+    return U_ERROR_PARAMS;
+  }
+}
+
 void ulfius_clean_instance(struct _u_instance * u_instance) {
   if (u_instance != NULL) {
     ulfius_clean_endpoint_list(u_instance->endpoint_list);
@@ -1744,6 +1777,7 @@ UNUSED(network_type);
     u_instance->websocket_handler = NULL;
 #endif
     u_instance->allowed_post_processor = U_POST_PROCESS_URL_ENCODED|U_POST_PROCESS_MULTIPART_FORMDATA;
+    u_instance->method_not_allowed_enabled = 0;
     return U_OK;
   } else {
     return U_ERROR_PARAMS;

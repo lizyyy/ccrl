@@ -1337,6 +1337,29 @@ START_TEST(test_url_encode_decode)
 }
 END_TEST
 
+START_TEST(test_ulfius_method_not_allowed_flag)
+{
+  struct _u_instance u_instance;
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  // Default should be disabled
+  ck_assert_int_eq(u_instance.method_not_allowed_enabled, 0);
+  // Enable
+  ck_assert_int_eq(ulfius_set_method_not_allowed(&u_instance, 1), U_OK);
+  ck_assert_int_eq(u_instance.method_not_allowed_enabled, 1);
+  // Disable
+  ck_assert_int_eq(ulfius_set_method_not_allowed(&u_instance, 0), U_OK);
+  ck_assert_int_eq(u_instance.method_not_allowed_enabled, 0);
+  // Non-zero value normalizes to 1
+  ck_assert_int_eq(ulfius_set_method_not_allowed(&u_instance, 42), U_OK);
+  ck_assert_int_eq(u_instance.method_not_allowed_enabled, 1);
+  // NULL instance returns error
+  ck_assert_int_eq(ulfius_set_method_not_allowed(NULL, 1), U_ERROR_PARAMS);
+
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
 static Suite *ulfius_suite(void)
 {
 	Suite *s;
@@ -1354,6 +1377,7 @@ static Suite *ulfius_suite(void)
 	tcase_add_test(tc_core, test_ulfius_set_response_properties);
 	tcase_add_test(tc_core, test_endpoint);
 	tcase_add_test(tc_core, test_endpoint_weirder);
+	tcase_add_test(tc_core, test_ulfius_method_not_allowed_flag);
 	tcase_add_test(tc_core, test_ulfius_start_instance);
 	tcase_add_test(tc_core, test_url_encode_decode);
 	tcase_set_timeout(tc_core, 30);

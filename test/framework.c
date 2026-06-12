@@ -6104,6 +6104,254 @@ START_TEST(test_ulfius_endpoint_multiple_with_ignore)
 }
 END_TEST
 
+START_TEST(test_ulfius_method_not_allowed_basic)
+{
+  struct _u_instance u_instance;
+  struct _u_request request;
+  struct _u_response response;
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_set_method_not_allowed(&u_instance, 1), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", NULL, "/resource", 0, &callback_function_empty, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  // GET matches -> 200
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "GET", U_OPT_HTTP_URL, "http://localhost:8080/resource", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // POST does not match method -> 405
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "POST", U_OPT_HTTP_URL, "http://localhost:8080/resource", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 405);
+  ck_assert(u_map_has_key(response.map_header, "Allow"));
+  ck_assert_str_eq(u_map_get(response.map_header, "Allow"), "GET");
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // DELETE does not match method -> 405
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "DELETE", U_OPT_HTTP_URL, "http://localhost:8080/resource", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 405);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // Non-existent path -> 404
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "GET", U_OPT_HTTP_URL, "http://localhost:8080/nope", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 404);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
+START_TEST(test_ulfius_method_not_allowed_multi_method)
+{
+  struct _u_instance u_instance;
+  struct _u_request request;
+  struct _u_response response;
+  const char * allow;
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_set_method_not_allowed(&u_instance, 1), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", NULL, "/item", 0, &callback_function_empty, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "POST", NULL, "/item", 0, &callback_function_empty, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "PUT", NULL, "/item", 0, &callback_function_empty, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  // GET, POST, PUT are registered -> 200
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "GET", U_OPT_HTTP_URL, "http://localhost:8080/item", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // DELETE not registered -> 405 with Allow listing GET, POST, PUT
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "DELETE", U_OPT_HTTP_URL, "http://localhost:8080/item", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 405);
+  allow = u_map_get(response.map_header, "Allow");
+  ck_assert(allow != NULL);
+  // Verify all three methods are present in the Allow header
+  ck_assert(strstr(allow, "GET") != NULL);
+  ck_assert(strstr(allow, "POST") != NULL);
+  ck_assert(strstr(allow, "PUT") != NULL);
+  // DELETE should not appear
+  ck_assert(strstr(allow, "DELETE") == NULL);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
+START_TEST(test_ulfius_method_not_allowed_wildcard_route)
+{
+  struct _u_instance u_instance;
+  struct _u_request request;
+  struct _u_response response;
+  const char * allow;
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_set_method_not_allowed(&u_instance, 1), U_OK);
+  // Register a GET endpoint and a wildcard-method endpoint on different paths
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", NULL, "/api/data", 0, &callback_function_empty, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "*", NULL, "/api/catchall", 0, &callback_function_empty, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", NULL, "/api/:id/*", 0, &callback_function_empty, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  // Wildcard method endpoint accepts any method -> 200
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "DELETE", U_OPT_HTTP_URL, "http://localhost:8080/api/catchall", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // GET on /api/data -> 200
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "GET", U_OPT_HTTP_URL, "http://localhost:8080/api/data", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // POST on /api/data -> 405 with Allow: GET
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "POST", U_OPT_HTTP_URL, "http://localhost:8080/api/data", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 405);
+  ck_assert_str_eq(u_map_get(response.map_header, "Allow"), "GET");
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // GET on wildcard URL pattern /api/:id/* -> 200
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "GET", U_OPT_HTTP_URL, "http://localhost:8080/api/42/extra", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // POST on wildcard URL pattern /api/:id/* -> 405 with Allow: GET
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "POST", U_OPT_HTTP_URL, "http://localhost:8080/api/42/extra", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 405);
+  allow = u_map_get(response.map_header, "Allow");
+  ck_assert(allow != NULL);
+  ck_assert(strstr(allow, "GET") != NULL);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
+START_TEST(test_ulfius_method_not_allowed_with_default_endpoint)
+{
+  struct _u_instance u_instance;
+  struct _u_request request;
+  struct _u_response response;
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_set_method_not_allowed(&u_instance, 1), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", NULL, "/resource", 0, &callback_function_empty, NULL), U_OK);
+  ck_assert_int_eq(ulfius_set_default_endpoint(&u_instance, &callback_function_default_because_ignore, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  // GET /resource -> 200 (normal endpoint match)
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "GET", U_OPT_HTTP_URL, "http://localhost:8080/resource", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // POST /resource -> 405 (path matches, method does not; NOT default endpoint)
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "POST", U_OPT_HTTP_URL, "http://localhost:8080/resource", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 405);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // GET /unknown -> default_endpoint fires -> 205 (callback_function_default_because_ignore returns 205)
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "GET", U_OPT_HTTP_URL, "http://localhost:8080/unknown", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 205);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  // POST /unknown -> default_endpoint fires -> 205 (no path match at all, so default is used)
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "POST", U_OPT_HTTP_URL, "http://localhost:8080/unknown", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 205);
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
+START_TEST(test_ulfius_method_not_allowed_disabled)
+{
+  struct _u_instance u_instance;
+  struct _u_request request;
+  struct _u_response response;
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  // method_not_allowed is disabled by default
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", NULL, "/resource", 0, &callback_function_empty, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  // POST /resource -> 404 (method_not_allowed disabled, default behavior)
+  ulfius_init_request(&request);
+  ck_assert_int_eq(ulfius_set_request_properties(&request, U_OPT_HTTP_VERB, "POST", U_OPT_HTTP_URL, "http://localhost:8080/resource", U_OPT_NONE), U_OK);
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 404);
+  // No Allow header when disabled
+  ck_assert(!u_map_has_key(response.map_header, "Allow"));
+  ulfius_clean_request(&request);
+  ulfius_clean_response(&response);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
 START_TEST(test_ulfius_endpoint_stream)
 {
   struct _u_instance u_instance;
@@ -7123,6 +7371,11 @@ static Suite *ulfius_suite(void)
   tcase_add_test(tc_core, test_ulfius_endpoint_multiple_with_complete);
   tcase_add_test(tc_core, test_ulfius_endpoint_multiple_with_continue);
   tcase_add_test(tc_core, test_ulfius_endpoint_multiple_with_ignore);
+  tcase_add_test(tc_core, test_ulfius_method_not_allowed_basic);
+  tcase_add_test(tc_core, test_ulfius_method_not_allowed_multi_method);
+  tcase_add_test(tc_core, test_ulfius_method_not_allowed_wildcard_route);
+  tcase_add_test(tc_core, test_ulfius_method_not_allowed_with_default_endpoint);
+  tcase_add_test(tc_core, test_ulfius_method_not_allowed_disabled);
   tcase_add_test(tc_core, test_ulfius_endpoint_stream);
   tcase_add_test(tc_core, test_ulfius_endpoint_ignored);
   tcase_add_test(tc_core, test_ulfius_utf8_not_ignored);

@@ -189,6 +189,100 @@ struct _u_endpoint ** ulfius_endpoint_match(const char * method, const char * ur
 }
 
 /**
+ * ulfius_check_allowed_methods
+ * Check if the URL path matches any endpoint regardless of HTTP method.
+ * If a path match is found, return a comma-separated string of all unique allowed HTTP methods.
+ * If the wildcard method '*' is encountered, return all standard HTTP methods.
+ * If no path match is found, return NULL.
+ * returned value must be o_free'd after use
+ */
+char * ulfius_check_allowed_methods(const char * method, const char * url, struct _u_endpoint * endpoint_list) {
+  char ** splitted_url, ** splitted_url_format;
+  int i, j, has_wildcard = 0;
+  const char * all_methods[] = {"GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH"};
+  int all_methods_count = 9;
+  const char * found_methods[32];
+  int found_count = 0;
+  char * allow_header = NULL;
+  size_t allow_len = 0;
+  int already_in;
+
+  UNUSED(method);
+
+  if (url == NULL || endpoint_list == NULL) {
+    return NULL;
+  }
+
+  splitted_url = ulfius_split_url(url, NULL);
+  if (splitted_url == NULL) {
+    return NULL;
+  }
+
+  for (i = 0; !ulfius_equals_endpoints(&(endpoint_list[i]), ulfius_empty_endpoint()); i++) {
+    if (endpoint_list[i].http_method == NULL) {
+      continue;
+    }
+    splitted_url_format = ulfius_split_url(endpoint_list[i].url_prefix, endpoint_list[i].url_format);
+    if (splitted_url_format != NULL &&
+        ulfius_url_format_match((const char **)splitted_url, (const char **)splitted_url_format)) {
+      if (endpoint_list[i].http_method[0] == '*') {
+        has_wildcard = 1;
+      } else {
+        /* Add method to found_methods if not already present */
+        already_in = 0;
+        for (j = 0; j < found_count; j++) {
+          if (0 == o_strcasecmp(found_methods[j], endpoint_list[i].http_method)) {
+            already_in = 1;
+            break;
+          }
+        }
+        if (!already_in && found_count < 32) {
+          found_methods[found_count++] = endpoint_list[i].http_method;
+        }
+      }
+    }
+    u_map_clean_enum(splitted_url_format);
+    splitted_url_format = NULL;
+  }
+  u_map_clean_enum(splitted_url);
+  splitted_url = NULL;
+
+  if (has_wildcard) {
+    /* Wildcard method: list all standard HTTP methods */
+    for (j = 0; j < all_methods_count; j++) {
+      if (allow_header == NULL) {
+        allow_header = o_strdup(all_methods[j]);
+        allow_len = o_strlen(all_methods[j]);
+      } else {
+        char * new_header = msprintf("%s, %s", allow_header, all_methods[j]);
+        if (new_header != NULL) {
+          o_free(allow_header);
+          allow_header = new_header;
+          allow_len = o_strlen(allow_header);
+        }
+      }
+    }
+  } else if (found_count > 0) {
+    for (j = 0; j < found_count; j++) {
+      if (allow_header == NULL) {
+        allow_header = o_strdup(found_methods[j]);
+        allow_len = o_strlen(found_methods[j]);
+      } else {
+        char * new_header = msprintf("%s, %s", allow_header, found_methods[j]);
+        if (new_header != NULL) {
+          o_free(allow_header);
+          allow_header = new_header;
+          allow_len = o_strlen(allow_header);
+        }
+      }
+    }
+  }
+  /* If allow_header is NULL, no path match was found */
+  (void)allow_len;
+  return allow_header;
+}
+
+/**
  * ulfius_parse_url
  * fills map with the keys/values defined in the url that are described in the endpoint format url
  * return U_OK on success
