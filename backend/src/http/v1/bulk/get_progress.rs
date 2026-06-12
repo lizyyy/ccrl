@@ -72,6 +72,26 @@ struct Response {
 	job_status: ValidStatus,
 }
 
+/// Derive the job status and finish time from the aggregated task-result counts.
+///
+/// A job is `Running` until the number of processed tasks reaches
+/// `total_records`, after which it is `Completed`. `finished_at` is the creation
+/// time of the most recent task result. It is only reported for a completed job
+/// and is `None` when the job has no task results at all (for example an empty
+/// historical job with `total_records == 0`), so this never assumes that a task
+/// result exists.
+fn derive_job_status(
+	total_processed: i32,
+	total_records: i32,
+	last_result_at: Option<DateTime<Utc>>,
+) -> (ValidStatus, Option<DateTime<Utc>>) {
+	if total_processed < total_records {
+		(ValidStatus::Running, None)
+	} else {
+		(ValidStatus::Completed, last_result_at)
+	}
+}
+
 async fn http_handler(job_id: i32, conn_pool: PgPool) -> Result<impl warp::Reply, warp::Rejection> {
 	let job_rec = sqlx::query_as!(
 		JobRecord,
@@ -104,31 +124,19 @@ async fn http_handler(job_id: i32, conn_pool: PgPool) -> Result<impl warp::Reply
 	.await
 	.map_err(ReacherResponseError::from)?;
 
-	let (job_status, finished_at) = if (agg_info
+	let total_processed = agg_info
 		.total_processed
-		.expect("sql COUNT() returns an int. qed.") as i32)
-		< job_rec.total_records
-	{
-		(ValidStatus::Running, None)
-	} else {
-		(
-			ValidStatus::Completed,
-			Some(
-				agg_info
-					.finished_at
-					.expect("always at least one task in the job. qed."),
-			),
-		)
-	};
+		.expect("sql COUNT() returns an int. qed.") as i32;
+
+	let (job_status, finished_at) =
+		derive_job_status(total_processed, job_rec.total_records, agg_info.finished_at);
 
 	Ok(warp::reply::json(&Response {
 		job_id: job_rec.id,
 		created_at: job_rec.created_at,
 		finished_at,
 		total_records: job_rec.total_records,
-		total_processed: agg_info
-			.total_processed
-			.expect("sql COUNT returns an int. qed.") as i32,
+		total_processed,
 		summary: ResponseSummary {
 			total_safe: agg_info.safe_count.expect("sql COUNT returns an int. qed.") as i32,
 			total_risky: agg_info
@@ -154,4 +162,68 @@ pub fn v1_get_bulk_job_progress(
 		.and_then(http_handler)
 		// View access logs by setting `RUST_LOG=reacher`.
 		.with(warp::log(LOG_TARGET))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{derive_job_status, ValidStatus};
+	use sqlx::types::chrono::Utc;
+
+	/// Regression test: a job record that exists but has no task results (for
+	/// example an empty historical job with `total_records == 0`) used to panic
+	/// because the code assumed there was "always at least one task in the job"
+	/// and called `.expect()` on the missing `finished_at`. It must now report a
+	/// stable, completed-with-no-finish-time response instead.
+	#[test]
+	fn empty_job_with_no_results_does_not_panic() {
+		let (status, finished_at) = derive_job_status(0, 0, None);
+
+		assert_eq!(status, ValidStatus::Completed);
+		assert_eq!(finished_at, None);
+	}
+
+	/// A job that has been submitted but has no results processed yet is still
+	/// running, and exposes no finish time.
+	#[test]
+	fn submitted_job_with_no_results_is_running() {
+		let (status, finished_at) = derive_job_status(0, 5, None);
+
+		assert_eq!(status, ValidStatus::Running);
+		assert_eq!(finished_at, None);
+	}
+
+	/// A partially processed job is running, and `finished_at` is suppressed even
+	/// though some task results (and therefore a `last_result_at`) already exist.
+	/// This preserves the existing running-job field semantics.
+	#[test]
+	fn partially_processed_job_is_running_without_finish_time() {
+		let last_result_at = Utc::now();
+
+		let (status, finished_at) = derive_job_status(3, 5, Some(last_result_at));
+
+		assert_eq!(status, ValidStatus::Running);
+		assert_eq!(finished_at, None);
+	}
+
+	/// A fully processed job is completed and reports the timestamp of the most
+	/// recent task result, preserving the existing completed-job field semantics.
+	#[test]
+	fn fully_processed_job_is_completed_with_finish_time() {
+		let last_result_at = Utc::now();
+
+		let (status, finished_at) = derive_job_status(5, 5, Some(last_result_at));
+
+		assert_eq!(status, ValidStatus::Completed);
+		assert_eq!(finished_at, Some(last_result_at));
+	}
+
+	/// Defensive: even if a job is considered completed but somehow has no
+	/// `last_result_at`, it returns `None` rather than panicking.
+	#[test]
+	fn completed_job_without_finish_time_does_not_panic() {
+		let (status, finished_at) = derive_job_status(5, 5, None);
+
+		assert_eq!(status, ValidStatus::Completed);
+		assert_eq!(finished_at, None);
+	}
 }
