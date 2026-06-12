@@ -14,6 +14,9 @@ function unset_n_env(){
   unset N_MAX_REMOTE_MATCHES
   unset N_PRESERVE_NPM
   unset N_PRESERVE_COREPACK
+  unset N_ARCH
+  unset N_USE_XZ
+  unset N_SOURCE_FOR_TESTING
   unset HTTP_USER
   unset HTTP_PASSWORD
   unset GREP_OPTIONS

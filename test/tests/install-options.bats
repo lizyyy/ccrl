@@ -82,7 +82,3 @@ function teardown() {
   output="$("${N_PREFIX}/bin/npm" --version)"
   assert [ "$output" != "${ARGON_NPM_VERSION}" ]
 }
-
-
-
-# ToDo: --arch

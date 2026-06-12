@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+
+# Test helper for architecture selection tests.
+# Provides functions to source n internals and mock uname for cross-platform testing.
+
+N_SCRIPT="${BATS_TEST_DIRNAME}/../../bin/n"
+
+# Source n functions (skips main argument handling via guard).
+# Call once per test or in setup.
+load_n_functions() {
+  N_SOURCE_FOR_TESTING=1 source "${N_SCRIPT}"
+}
+
+# Create mock uname in directory $1.
+# Arguments:
+#   $1 - directory to create mock scripts in
+#   $2 - output for `uname -a`
+#   $3 - output for `uname -m` (optional; if omitted, falls through to real uname)
+mock_uname() {
+  local dir="$1"
+  local uname_a="$2"
+  local uname_m="${3:-}"
+  mkdir -p "${dir}"
+  printf '%s\n' "${uname_a}" > "${dir}/mock_uname_a"
+  if [[ -n "${uname_m}" ]]; then
+    printf '%s\n' "${uname_m}" > "${dir}/mock_uname_m"
+  fi
+  cat > "${dir}/uname" << 'MOCK_SCRIPT'
+#!/bin/sh
+case "$1" in
+  -a) cat "$(dirname "$0")/mock_uname_a" ;;
+  -m)
+    if [ -f "$(dirname "$0")/mock_uname_m" ]; then
+      cat "$(dirname "$0")/mock_uname_m"
+    else
+      /usr/bin/uname -m
+    fi
+    ;;
+  *)  /usr/bin/uname "$@" ;;
+esac
+MOCK_SCRIPT
+  chmod +x "${dir}/uname"
+}
+
+# Run n with N_TEST_DISPLAY_TARBALL_PLATFORM to get platform info.
+# Usage: get_platform_info [n-args...]
+# Outputs lines: platform: <value>, file_field: <value>, arch: <value>
+# The output is available via $output (bats captures stdout).
+get_platform_info() {
+  run env N_TEST_DISPLAY_TARBALL_PLATFORM=1 "${N_SCRIPT}" "$@"
+}
+
+# Run n with mocked uname and N_TEST_DISPLAY_TARBALL_PLATFORM.
+# Usage: get_platform_info_mock <mock_dir> <uname_a> <uname_m> [n-args...]
+get_platform_info_mock() {
+  local mock_dir="$1"; shift
+  local uname_a="$1"; shift
+  local uname_m="$1"; shift
+  mock_uname "${mock_dir}" "${uname_a}" "${uname_m}"
+  run env N_TEST_DISPLAY_TARBALL_PLATFORM=1 PATH="${mock_dir}:${PATH}" "${N_SCRIPT}" "$@"
+}

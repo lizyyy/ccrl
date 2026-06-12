@@ -1678,8 +1678,8 @@ function show_diagnostics() {
 }
 
 #
-# Handle arguments.
-#
+# Handle arguments (skipped when sourced for testing)
+if [[ -z "${N_SOURCE_FOR_TESTING}" ]]; then
 
 # First pass. Process the options so they can come before or after commands,
 # particularly for `n lsr --all` and `n install --arch x686`
@@ -1728,6 +1728,14 @@ fi
 
 set -- "${unprocessed_args[@]}"
 
+if [[ -n "${N_TEST_DISPLAY_TARBALL_PLATFORM}" ]]; then
+  [[ -n "$1" ]] && update_arch_settings_for_version "$1"
+  echo "platform: $(display_tarball_platform)"
+  echo "file_field: $(display_compatible_file_field)"
+  echo "arch: ${ARCH}"
+  exit
+fi
+
 if test $# -eq 0; then
   test -z "$(display_versions_paths)" && err_no_installed_print_help
   menu_select_cache_versions
@@ -1751,3 +1759,5 @@ else
     *) install "$1"; exit ;;
   esac
 fi
+
+fi  # N_SOURCE_FOR_TESTING
