@@ -181,7 +181,8 @@ typedef enum {
   U_OPT_STATUS                        = 29, ///< HTTP response status code (200, 404, 500, etc), expected option value type: long
   U_OPT_AUTH_REALM                    = 30, ///< realm to send to the client response on authenticationb failed, expected option value type: const char *
   U_OPT_SHARED_DATA                   = 31, ///< any data shared between callback functions, must be allocated and freed by the callback functions, expected option value type: void *
-  U_OPT_HTTP_URL_APPEND               = 32  ///< append char * value to the current url, expected option value type: const char *
+  U_OPT_HTTP_URL_APPEND               = 32, ///< append char * value to the current url, expected option value type: const char *
+  U_OPT_MAX_REDIRECT                  = 33  ///< maximum number of redirects to follow when follow_redirect is enabled, used by ulfius_send_http_request, default -1 (libcurl default), expected option value type: int
 } u_option;
 
 /**
@@ -244,6 +245,7 @@ struct _u_request {
   int                  check_proxy_certificate; /* !< check proxy certificate and hostname, default true, used by ulfius_send_http_request, requires libcurl >= 7.52 */
   int                  check_proxy_certificate_flag; /* !< check certificate peer and or proxy hostname if check_proxy_certificate is enabled, values available are U_SSL_VERIFY_PEER, U_SSL_VERIFY_HOSTNAME or both, default value is both (U_SSL_VERIFY_PEER|U_SSL_VERIFY_HOSTNAME), used by ulfius_send_http_request, requires libcurl >= 7.52 */
   int                  follow_redirect; /* !< follow url redirections, used by ulfius_send_http_request */
+  int                  max_redirect; /* !< maximum number of redirects to follow when follow_redirect is enabled, used by ulfius_send_http_request, default -1 (libcurl default) */
   char *               ca_path; /* !< specify a path to CA certificates instead of system path, used by ulfius_send_http_request */
   unsigned long        timeout; /* !< connection timeout used by ulfius_send_http_request, default is 0 */
   struct sockaddr *    client_address; /* !< IP address of the client */

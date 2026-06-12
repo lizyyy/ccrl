@@ -296,6 +296,7 @@ int ulfius_init_request(struct _u_request * request) {
     request->check_proxy_certificate = 1;
     request->check_proxy_certificate_flag = U_SSL_VERIFY_PEER|U_SSL_VERIFY_HOSTNAME;
     request->follow_redirect = 0;
+    request->max_redirect = -1;
     request->ca_path = NULL;
     request->client_address = NULL;
     request->binary_body = NULL;
@@ -393,6 +394,7 @@ int ulfius_copy_request(struct _u_request * dest, const struct _u_request * sour
     dest->check_proxy_certificate = source->check_proxy_certificate;
     dest->check_proxy_certificate_flag = source->check_proxy_certificate_flag;
     dest->follow_redirect = source->follow_redirect;
+    dest->max_redirect = source->max_redirect;
     dest->ca_path = o_strdup(source->ca_path);
     dest->timeout = source->timeout;
     dest->auth_basic_user = o_strdup(source->auth_basic_user);
@@ -555,6 +557,9 @@ int ulfius_set_request_properties(struct _u_request * request, ...) {
           break;
         case U_OPT_FOLLOW_REDIRECT:
           request->follow_redirect = va_arg(vl, int);
+          break;
+        case U_OPT_MAX_REDIRECT:
+          request->max_redirect = va_arg(vl, int);
           break;
         case U_OPT_CA_PATH:
           str_value = va_arg(vl, const char *);

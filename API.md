@@ -596,6 +596,7 @@ The request variable is defined as:
  * check_proxy_certificate_flag:   check certificate peer and or proxy hostname if check_proxy_certificate is enabled, values available are U_SSL_VERIFY_PEER, U_SSL_VERIFY_HOSTNAME or both
                                    default value is both (U_SSL_VERIFY_PEER|U_SSL_VERIFY_HOSTNAME), used by ulfius_send_http_request, requires libcurl >= 7.52
  * follow_redirect:                follow url redirections, used by ulfius_send_http_request
+ * max_redirect:                   maximum number of redirects to follow when follow_redirect is enabled, default -1 (libcurl default), used by ulfius_send_http_request
  * ca_path                         specify a path to CA certificates instead of system path, used by ulfius_send_http_request
  * timeout                         connection timeout used by ulfius_send_http_request, default is 0
  * client_address:                 IP address of the client
@@ -631,6 +632,7 @@ struct _u_request {
   int                  check_proxy_certificate;
   int                  check_proxy_certificate_flag;
   int                  follow_redirect;
+  int                  max_redirect;
   char *               ca_path;
   unsigned long        timeout;
   struct sockaddr *    client_address;
@@ -709,6 +711,7 @@ Options available:
 | U_OPT_CHECK_PROXY_CERTIFICATE | check proxy certificate and hostname, default true, used by ulfius_send_http_request, requires libcurl >= 7.52, expected option value type: int |
 | U_OPT_CHECK_PROXY_CERTIFICATE_FLAG | check certificate peer and or proxy hostname if check_proxy_certificate is enabled, values available are U_SSL_VERIFY_PEER, U_SSL_VERIFY_HOSTNAME or both, default value is both (U_SSL_VERIFY_PEER\|U_SSL_VERIFY_HOSTNAME), used by ulfius_send_http_request, requires libcurl >= 7.52, expected option value type: int |
 | U_OPT_FOLLOW_REDIRECT | follow URL redirections, used by ulfius_send_http_request, expected option value type: int |
+| U_OPT_MAX_REDIRECT | maximum number of redirects to follow when follow_redirect is enabled, default -1 (libcurl default), used by ulfius_send_http_request, expected option value type: int |
 | U_OPT_CA_PATH | specify a path to CA certificates instead of system path, used by ulfius_send_http_request, expected option value type: const char * |
 | U_OPT_TIMEOUT | connection timeout used by ulfius_send_http_request, default is 0 _or_ Timeout in seconds to close the connection because of inactivity between the client and the server, expected option value type: unsigned long |
 | U_OPT_AUTH_BASIC_USER | basic authentication username, expected option value type: const char * |

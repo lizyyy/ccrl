@@ -5079,6 +5079,37 @@ int callback_function_redirect_last(const struct _u_request * request, struct _u
   return U_CALLBACK_CONTINUE;
 }
 
+int callback_function_redirect_hop1(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(request);
+  UNUSED(user_data);
+  u_map_put(response->map_header, "Location", "/hop2");
+  ulfius_set_string_body_response(response, 302, "hop1");
+  return U_CALLBACK_CONTINUE;
+}
+
+int callback_function_redirect_hop2(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(request);
+  UNUSED(user_data);
+  u_map_put(response->map_header, "Location", "/hop3");
+  ulfius_set_string_body_response(response, 302, "hop2");
+  return U_CALLBACK_CONTINUE;
+}
+
+int callback_function_redirect_hop3(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(request);
+  UNUSED(user_data);
+  u_map_put(response->map_header, "Location", "/final");
+  ulfius_set_string_body_response(response, 302, "hop3");
+  return U_CALLBACK_CONTINUE;
+}
+
+int callback_function_redirect_final(const struct _u_request * request, struct _u_response * response, void * user_data) {
+  UNUSED(request);
+  UNUSED(user_data);
+  ulfius_set_string_body_response(response, 200, BODY_REDIRECTED);
+  return U_CALLBACK_CONTINUE;
+}
+
 int callback_function_continue(const struct _u_request * request, struct _u_response * response, void * user_data) {
   UNUSED(request);
   UNUSED(response);
@@ -6401,6 +6432,57 @@ START_TEST(test_ulfius_follow_redirect)
 }
 END_TEST
 
+START_TEST(test_ulfius_max_redirect)
+{
+  struct _u_instance u_instance;
+  struct _u_request request;
+  struct _u_response response;
+
+  ck_assert_int_eq(ulfius_init_instance(&u_instance, 8080, NULL, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "hop1", "*", 0, &callback_function_redirect_hop1, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "hop2", "*", 0, &callback_function_redirect_hop2, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "hop3", "*", 0, &callback_function_redirect_hop3, NULL), U_OK);
+  ck_assert_int_eq(ulfius_add_endpoint_by_val(&u_instance, "GET", "final", "*", 0, &callback_function_redirect_final, NULL), U_OK);
+  ck_assert_int_eq(ulfius_start_framework(&u_instance), U_OK);
+
+  /* Test 1: follow_redirect=1, max_redirect=5 (enough for 3 hops) -> should reach /final with 200 */
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/hop1");
+  request.follow_redirect = 1;
+  request.max_redirect = 5;
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, BODY_REDIRECTED, o_strlen(BODY_REDIRECTED)), 0);
+  ulfius_clean_response(&response);
+  ulfius_clean_request(&request);
+
+  /* Test 2: follow_redirect=1, max_redirect=1 (not enough for 3 hops) -> should fail with U_ERROR_LIBCURL */
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/hop1");
+  request.follow_redirect = 1;
+  request.max_redirect = 1;
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_ERROR_LIBCURL);
+  ulfius_clean_response(&response);
+  ulfius_clean_request(&request);
+
+  /* Test 3: follow_redirect=1, max_redirect not set (default -1, libcurl default) -> should reach /final with 200 */
+  ulfius_init_request(&request);
+  request.http_url = o_strdup("http://localhost:8080/hop1");
+  request.follow_redirect = 1;
+  ulfius_init_response(&response);
+  ck_assert_int_eq(ulfius_send_http_request(&request, &response), U_OK);
+  ck_assert_int_eq(response.status, 200);
+  ck_assert_int_eq(o_strncmp((const char *)response.binary_body, BODY_REDIRECTED, o_strlen(BODY_REDIRECTED)), 0);
+  ulfius_clean_response(&response);
+  ulfius_clean_request(&request);
+
+  ulfius_stop_framework(&u_instance);
+  ulfius_clean_instance(&u_instance);
+}
+END_TEST
+
 START_TEST(test_ulfius_shared_data)
 {
   struct _u_instance u_instance;
@@ -7132,6 +7214,7 @@ static Suite *ulfius_suite(void)
   tcase_add_test(tc_core, test_ulfius_send_smtp);
   tcase_add_test(tc_core, test_ulfius_send_rich_smtp);
   tcase_add_test(tc_core, test_ulfius_follow_redirect);
+  tcase_add_test(tc_core, test_ulfius_max_redirect);
   tcase_add_test(tc_core, test_ulfius_shared_data);
 #if MHD_VERSION != 0x01000000
   tcase_add_test(tc_core, test_ulfius_malformed_requests);
