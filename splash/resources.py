@@ -340,7 +340,7 @@ class ExecuteLuaScriptResource(BaseRenderResource):
     def _get_render(self, request, options):
         engine = options.get_engine(self.browser_engines_enabled)
         if engine != 'webkit':
-            raise BadOption("engine=chromium is not supported yet")
+            options.raise_error("engine", "engine=chromium is not supported for this endpoint")
 
         params = dict(
             proxy=options.get_proxy(),
@@ -383,7 +383,7 @@ class RenderJsonResource(BaseRenderResource):
     def _get_render(self, request, options):
         engine = options.get_engine(self.browser_engines_enabled)
         if engine != 'webkit':
-            raise BadOption("engine=chromium is not supported yet")
+            options.raise_error("engine", "engine=chromium is not supported for this endpoint")
 
         params = options.get_common_params(self.js_profiles_path)
         params.update(options.get_jpeg_params())
@@ -399,7 +399,7 @@ class RenderHarResource(BaseRenderResource):
     def _get_render(self, request, options):
         engine = options.get_engine(self.browser_engines_enabled)
         if engine != 'webkit':
-            raise BadOption("engine=chromium is not supported yet")
+            options.raise_error("engine", "engine=chromium is not supported for this endpoint")
 
         params = options.get_common_params(self.js_profiles_path)
         params['request_body'] = options.get_request_body()

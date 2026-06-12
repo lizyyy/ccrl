@@ -1184,3 +1184,70 @@ class DisabledEnginesTest(BaseRenderTest):
 
             resp = self._request_html(splash, {'url': url, 'engine': 'chromium'})
             self.assertStatusCode(resp, 200)
+
+    def _request_endpoint(self, splash, endpoint, params):
+        return requests.get(splash.url(endpoint), params=params, timeout=3.0)
+
+    def test_unsupported_endpoints_webkit_disabled(self):
+        """When webkit is disabled, render.json/render.har/execute should
+        return a consistent bad-argument error for engine=chromium
+        (not a different 'disabled' error)."""
+        with SplashServer(extra_args=['--browser-engines', 'chromium']) as splash:
+            url = self.mockurl('getrequest') + '?code=200'
+            for endpoint in ['render.json', 'render.har', 'execute']:
+                resp = self._request_endpoint(
+                    splash, endpoint,
+                    {'url': url, 'engine': 'chromium',
+                     'lua_source': 'function main(splash) return "ok" end'}
+                )
+                self.assertBadArgument(resp, 'engine')
+
+
+class ChromiumUnsupportedTest(BaseRenderTest):
+    """Test that engine=chromium on unsupported endpoints returns
+    a clear, structured client error (400 BadOption on 'engine')."""
+
+    def test_render_json_chromium_unsupported(self):
+        url = self.mockurl('getrequest') + '?code=200'
+        r = self.request({'url': url, 'engine': 'chromium'},
+                         endpoint='render.json')
+        self.assertBadArgument(r, 'engine')
+
+    def test_render_har_chromium_unsupported(self):
+        url = self.mockurl('getrequest') + '?code=200'
+        r = self.request({'url': url, 'engine': 'chromium'},
+                         endpoint='render.har')
+        self.assertBadArgument(r, 'engine')
+
+    def test_execute_chromium_unsupported(self):
+        url = self.mockurl('getrequest') + '?code=200'
+        r = self.request(
+            {'url': url, 'engine': 'chromium',
+             'lua_source': 'function main(splash) return "ok" end'},
+            endpoint='execute'
+        )
+        self.assertBadArgument(r, 'engine')
+
+    def test_render_json_webkit_still_works(self):
+        """Sanity check: webkit on render.json still works."""
+        url = self.mockurl('getrequest') + '?code=200'
+        r = self.request({'url': url, 'engine': 'webkit'},
+                         endpoint='render.json')
+        self.assertStatusCode(r, 200)
+
+    def test_render_har_webkit_still_works(self):
+        """Sanity check: webkit on render.har still works."""
+        url = self.mockurl('getrequest') + '?code=200'
+        r = self.request({'url': url, 'engine': 'webkit'},
+                         endpoint='render.har')
+        self.assertStatusCode(r, 200)
+
+    def test_execute_webkit_still_works(self):
+        """Sanity check: webkit on execute still works."""
+        url = self.mockurl('getrequest') + '?code=200'
+        r = self.request(
+            {'url': url, 'engine': 'webkit',
+             'lua_source': 'function main(splash) return "ok" end'},
+            endpoint='execute'
+        )
+        self.assertStatusCode(r, 200)
