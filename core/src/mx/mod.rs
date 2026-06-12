@@ -138,12 +138,12 @@ pub fn is_hotmail(mx_host: &str) -> bool {
 
 /// Check if an address is a Hotmail B2B email address.
 pub fn is_hotmail_b2b(mx_host: &str) -> bool {
-	is_hotmail(mx_host) && !mx_host.ends_with(".olc.protection.outlook.com.")
+	is_hotmail(mx_host) && !mx_host.to_lowercase().ends_with(".olc.protection.outlook.com.")
 }
 
 /// Check if an address is a Hotmail B2C email address.
 pub fn is_hotmail_b2c(mx_host: &str) -> bool {
-	is_hotmail(mx_host) && mx_host.ends_with(".olc.protection.outlook.com.")
+	is_hotmail(mx_host) && mx_host.to_lowercase().ends_with(".olc.protection.outlook.com.")
 }
 
 /// Check if the MX host is behind Mimecast.
@@ -162,4 +162,70 @@ pub fn is_proofpoint(mx_host: &str) -> bool {
 /// - mx-eu.mail.am0.yahoodns.net.
 pub fn is_yahoo(mx_host: &str) -> bool {
 	mx_host.to_lowercase().ends_with(".yahoodns.net.")
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	// DNS MX records are case-insensitive, so a resolver may return the
+	// exchange host in any case. The classification must therefore be
+	// case-insensitive too, otherwise a mixed-case Microsoft 365/Hotmail host
+	// would be routed to the wrong verification method.
+
+	#[test]
+	fn test_is_hotmail_b2c_lowercase() {
+		let host = "outlook-com.olc.protection.outlook.com.";
+		assert!(is_hotmail(host));
+		assert!(is_hotmail_b2c(host));
+		assert!(!is_hotmail_b2b(host));
+	}
+
+	#[test]
+	fn test_is_hotmail_b2c_mixed_case() {
+		let host = "Hotmail-com.OLC.Protection.Outlook.Com.";
+		assert!(is_hotmail(host));
+		assert!(is_hotmail_b2c(host));
+		assert!(!is_hotmail_b2b(host));
+	}
+
+	#[test]
+	fn test_is_hotmail_b2c_uppercase() {
+		let host = "EUR.OLC.PROTECTION.OUTLOOK.COM.";
+		assert!(is_hotmail(host));
+		assert!(is_hotmail_b2c(host));
+		assert!(!is_hotmail_b2b(host));
+	}
+
+	#[test]
+	fn test_is_hotmail_b2b_lowercase() {
+		let host = "example-com.mail.protection.outlook.com.";
+		assert!(is_hotmail(host));
+		assert!(is_hotmail_b2b(host));
+		assert!(!is_hotmail_b2c(host));
+	}
+
+	#[test]
+	fn test_is_hotmail_b2b_mixed_case() {
+		let host = "Example-com.Mail.Protection.Outlook.Com.";
+		assert!(is_hotmail(host));
+		assert!(is_hotmail_b2b(host));
+		assert!(!is_hotmail_b2c(host));
+	}
+
+	#[test]
+	fn test_is_hotmail_b2b_uppercase() {
+		let host = "EXAMPLE-COM.MAIL.PROTECTION.OUTLOOK.COM.";
+		assert!(is_hotmail(host));
+		assert!(is_hotmail_b2b(host));
+		assert!(!is_hotmail_b2c(host));
+	}
+
+	#[test]
+	fn test_non_hotmail_is_neither_b2b_nor_b2c() {
+		let host = "aspmx.l.google.com.";
+		assert!(!is_hotmail(host));
+		assert!(!is_hotmail_b2b(host));
+		assert!(!is_hotmail_b2c(host));
+	}
 }
