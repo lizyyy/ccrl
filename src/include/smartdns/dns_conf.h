@@ -190,6 +190,11 @@ enum response_mode_type {
 	DNS_RESPONSE_MODE_FASTEST_RESPONSE,
 };
 
+enum dns_audit_format {
+	DNS_AUDIT_FORMAT_DEFAULT = 0,
+	DNS_AUDIT_FORMAT_JSON,
+};
+
 struct dns_rule {
 	atomic_t refcnt;
 	enum domain_rule rule;
@@ -749,6 +754,7 @@ struct dns_config {
 	int audit_file_mode;
 	int audit_console;
 	int audit_syslog;
+	int audit_format;
 
 	char server_name[DNS_MAX_SERVER_NAME_LEN];
 	struct dns_conf_domain_rule domain_rule;
