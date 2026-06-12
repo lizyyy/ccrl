@@ -176,6 +176,12 @@ wish to use node and npm, or are switching to a different way of managing them.
 
     n uninstall
 
+`n uninstall` asks for confirmation before deleting anything. For non-interactive use, such
+as package manager scripts or container cleanup, pass `--yes` (`-y`) to skip the prompt
+without resorting to `echo y | n uninstall`:
+
+    n uninstall --yes
+
 ## Using Downloaded Node.js Versions Without Reinstalling
 
 There are three commands for working directly with your downloaded versions of Node.js, without reinstalling.

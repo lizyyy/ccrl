@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] (date goes here)
 
+### Added
+
+- `-y, --yes` option to skip the confirmation prompt for `uninstall`, for non-interactive use in package manager scripts and container cleanup
+
 ## [10.2.0] (2025-05-21)
 
 ### Added
