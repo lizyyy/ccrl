@@ -154,6 +154,9 @@ export interface Config {
     /** @default false */
     web?: boolean;
 
+    /** @default false */
+    update?: boolean;
+
     comments?: {
       /** @default false */
       submit?: boolean;

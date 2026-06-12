@@ -81,6 +81,10 @@
       "type": "boolean",
       "default": false
     },
+    "update": {
+      "type": "boolean",
+      "default": false
+    },
     "comments": {
       "type": "object",
       "additionalProperties": false,

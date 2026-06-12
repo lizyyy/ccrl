@@ -31,6 +31,7 @@ To add [GitHub releases][3] in your release-it flow, there are two options:
 | `github.proxy`           | If the release is performed behind a proxy, set this to string of the proxy URL |
 | `github.skipChecks`      | Skip checks on `GITHUB_TOKEN` environment variable and user permissions         |
 | `github.web`             | Explicitly override checking if the `GITHUB_TOKEN` is set                       |
+| `github.update`          | Update the latest existing GitHub release instead of creating a new one         |
 | `github.comments.submit` | Submit a comment to each merged PR and closed issue part of the release         |
 | `github.comments.issue`  | The text to add to the associated closed issues                                 |
 | `github.comments.pr`     | The text to add to the associated merged pull requests                          |
@@ -200,6 +201,17 @@ GitHub repositories and organizations can enable [release immutability][12], whi
 once it's published. Because assets can't be added after a release is locked, release-it publishes a release with assets
 in two steps: it creates a draft, uploads the assets, then publishes it. Releases without assets are published in a
 single step.
+
+This draft-create-upload-publish flow is automatic and only applies when **creating a new release with assets**. The
+following configurations affect this behavior:
+
+- **`draft: true` + assets**: The release is created as a draft, assets are uploaded, but the release is **not**
+  published (it stays as a draft). This is useful for reviewing assets before manually publishing.
+- **`update: true`**: The draft flow is **not** used. The existing release is updated via the API, and assets are
+  uploaded afterward. This is safe because the release already exists and its tag is already set.
+- **`web: true`**: All API calls are bypassed entirely. The GitHub web interface is opened (or a URL is printed in CI)
+  with pre-populated fields. Assets are **not** uploaded — a warning is logged if `github.assets` is configured. Manual
+  asset upload is possible through the web interface.
 
 ## Pre-release
 
