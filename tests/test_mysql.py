@@ -22,6 +22,7 @@ from alembic import autogenerate
 from alembic import op
 from alembic import testing
 from alembic import util
+from alembic.util import sqla_compat
 from alembic.autogenerate import api
 from alembic.autogenerate.compare.constraints import _compare_nullable
 from alembic.migration import MigrationContext
@@ -493,6 +494,16 @@ class MySQLOpTest(TestBase):
         context = op_fixture("mysql")
         op.drop_constraint("MyCheck", "MyTable", type_="check")
         context.assert_("ALTER TABLE `MyTable` DROP CHECK `MyCheck`")
+
+    def test_drop_constraint_if_exists_fk(self):
+        context = op_fixture("mysql")
+        if sqla_compat.sqla_2:
+            op.drop_constraint(
+                "fk1", "t1", type_="foreignkey", if_exists=True
+            )
+            context.assert_(
+                "ALTER TABLE t1 DROP FOREIGN KEY IF EXISTS fk1"
+            )
 
     def test_drop_unknown(self):
         op_fixture("mysql")

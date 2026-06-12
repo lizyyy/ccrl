@@ -181,8 +181,8 @@ class BatchOperationsImpl:
     def add_constraint(self, const: Constraint) -> None:
         self.batch.append(("add_constraint", (const,), {}))
 
-    def drop_constraint(self, const: Constraint) -> None:
-        self.batch.append(("drop_constraint", (const,), {}))
+    def drop_constraint(self, const: Constraint, **kw: Any) -> None:
+        self.batch.append(("drop_constraint", (const,), kw))
 
     def rename_table(self, *arg, **kw):
         self.batch.append(("rename_table", arg, kw))

@@ -240,6 +240,8 @@ class DropConstraintOp(MigrateOperation):
         operations: BatchOperations,
         constraint_name: str,
         type_: Optional[str] = None,
+        *,
+        if_exists: Optional[bool] = None,
     ) -> None:
         """Issue a "drop constraint" instruction using the
         current batch migration context.
@@ -257,6 +259,7 @@ class DropConstraintOp(MigrateOperation):
             operations.impl.table_name,
             type_=type_,
             schema=operations.impl.schema,
+            if_exists=if_exists,
         )
         return operations.invoke(op)
 

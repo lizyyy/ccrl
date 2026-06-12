@@ -1944,7 +1944,11 @@ class BatchOperations(AbstractOperations):
             ...
 
         def drop_constraint(
-            self, constraint_name: str, type_: Optional[str] = None
+            self,
+            constraint_name: str,
+            type_: Optional[str] = None,
+            *,
+            if_exists: Optional[bool] = None,
         ) -> None:
             """Issue a "drop constraint" instruction using the
             current batch migration context.

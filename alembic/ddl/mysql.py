@@ -204,7 +204,7 @@ class MySQLImpl(DefaultImpl):
         if isinstance(const, schema.CheckConstraint) and _is_type_bound(const):
             return
 
-        super().drop_constraint(const)
+        super().drop_constraint(const, **kw)
 
     def _is_mysql_allowed_functional_default(
         self,

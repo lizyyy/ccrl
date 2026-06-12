@@ -1117,6 +1117,25 @@ class BatchAPITest(TestBase):
             [mock.call.drop_constraint(self.mock_schema.Constraint())],
         )
 
+    def test_drop_constraint_if_exists(self):
+        from alembic.util import sqla_compat
+
+        if not sqla_compat.sqla_2:
+            return
+
+        with self._fixture() as batch:
+            batch.drop_constraint("uq1", if_exists=True)
+
+        eq_(self.mock_schema.Constraint.mock_calls, [mock.call(name="uq1")])
+        eq_(
+            batch.impl.operations.impl.mock_calls,
+            [
+                mock.call.drop_constraint(
+                    self.mock_schema.Constraint(), if_exists=True
+                )
+            ],
+        )
+
 
 class CopyFromTest(TestBase):
     def _fixture(self):
