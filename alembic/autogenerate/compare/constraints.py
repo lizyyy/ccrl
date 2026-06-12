@@ -642,6 +642,11 @@ def _compare_foreign_keys(
         fk
         for fk in metadata_table.constraints
         if isinstance(fk, sa_schema.ForeignKeyConstraint)
+        and autogen_context.run_name_filters(
+            fk.referred_table.name,
+            "table",
+            {"schema_name": fk.referred_table.schema},
+        )
     }
 
     conn_fks_list = [
@@ -653,6 +658,11 @@ def _compare_foreign_keys(
             fk["name"],
             "foreign_key_constraint",
             {"table_name": tname, "schema_name": schema},
+        )
+        and autogen_context.run_name_filters(
+            fk["referred_table"],
+            "table",
+            {"schema_name": fk["referred_schema"]},
         )
     ]
 

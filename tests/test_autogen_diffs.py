@@ -2272,9 +2272,8 @@ class AutogenPlaceholderTableTest(AutogenFixtureTest, TestBase):
         # The fix creates placeholder tables for reflected FKs that
         # reference filtered tables, allowing the comparison to proceed
         diffs = self._fixture(m1, m2, name_filters=include_name)
-        # We expect one diff: drop the FK constraint
-        eq_(len(diffs), 1)
-        eq_(diffs[0][0], "remove_fk")
+        # FK referencing an excluded table should be silently skipped
+        eq_(diffs, [])
 
     def test_fk_to_filtered_table_composite(self):
         """Test FK to a table filtered out by include_name - composite FK."""
@@ -2318,8 +2317,7 @@ class AutogenPlaceholderTableTest(AutogenFixtureTest, TestBase):
 
         # Should not raise NoReferencedTableError
         diffs = self._fixture(m1, m2, name_filters=include_name)
-        eq_(len(diffs), 1)
-        eq_(diffs[0][0], "remove_fk")
+        eq_(diffs, [])
 
     def test_fk_to_filtered_table_with_include_object(self):
         """Test FK filtering with include_object can access referred_table."""
@@ -2443,19 +2441,13 @@ class AutogenPlaceholderTableTest(AutogenFixtureTest, TestBase):
                 )
             return True
 
-        # Should create placeholder with correct types and not crash
+        # FK to excluded table is silently skipped; include_object never
+        # sees it, so inspected_type_affinities stays empty
         diffs = self._fixture(
             m1, m2, name_filters=include_name, object_filters=include_object
         )
-        eq_(len(diffs), 1)
-        eq_(diffs[0][0], "remove_fk")
-
-        # Verify the placeholder table columns have correct type affinities
-        # BigInteger has Integer affinity, String has String affinity
-        eq_(
-            inspected_type_affinities,
-            {"id": Integer, "code": String},
-        )
+        eq_(diffs, [])
+        eq_(inspected_type_affinities, {})
 
     @exclusions.only_on("postgresql")
     def test_fk_to_filtered_table_cross_schema(self):
@@ -2503,10 +2495,11 @@ class AutogenPlaceholderTableTest(AutogenFixtureTest, TestBase):
             return True
 
         # Should not raise NoReferencedTableError
+        # FK to excluded table should be silently skipped
         diffs = self._fixture(
             m1, m2, include_schemas=True, name_filters=include_name
         )
-        assert all(diff[0] in ("remove_fk", "remove_table") for diff in diffs)
+        eq_(diffs, [])
 
     def test_multiple_fks_to_same_filtered_table(self):
         """Test multiple FKs referencing the same filtered table."""
@@ -2545,11 +2538,9 @@ class AutogenPlaceholderTableTest(AutogenFixtureTest, TestBase):
             return True
 
         # Should not raise NoReferencedTableError
-        # Should only create one placeholder table even with multiple FKs
+        # FKs to excluded table should be silently skipped
         diffs = self._fixture(m1, m2, name_filters=include_name)
-        eq_(len(diffs), 2)
-        eq_(diffs[0][0], "remove_fk")
-        eq_(diffs[1][0], "remove_fk")
+        eq_(diffs, [])
 
     def test_fk_to_different_columns_in_filtered_table(self):
         """Test multiple FKs referencing different columns in same filtered
@@ -2616,21 +2607,13 @@ class AutogenPlaceholderTableTest(AutogenFixtureTest, TestBase):
                     )
             return True
 
-        # Should not raise NoReferencedTableError
-        # Placeholder should accumulate all needed columns
+        # FKs to excluded table are silently skipped; include_object
+        # never sees them, so placeholder_columns stays empty
         diffs = self._fixture(
             m1, m2, name_filters=include_name, object_filters=include_object
         )
-        eq_(len(diffs), 3)
-        eq_(diffs[0][0], "remove_fk")
-        eq_(diffs[1][0], "remove_fk")
-        eq_(diffs[2][0], "remove_fk")
-
-        # Verify placeholder table has all three columns
-        eq_(
-            placeholder_columns,
-            {"id": Integer, "code": String, "version": Integer},
-        )
+        eq_(diffs, [])
+        eq_(placeholder_columns, {})
 
     def test_fk_chain_with_filtered_middle_table(self):
         """Test FK chain where middle table is filtered."""
@@ -2679,7 +2662,153 @@ class AutogenPlaceholderTableTest(AutogenFixtureTest, TestBase):
                 return False
             return True
 
-        # Should not raise NoReferencedTableError
+        # FK to excluded middle table should be silently skipped
         diffs = self._fixture(m1, m2, name_filters=include_name)
+        eq_(diffs, [])
+
+    def test_metadata_fk_to_filtered_table_no_add(self):
+        """Regression: metadata-side FK to an excluded table must not produce
+        an add_fk diff."""
+        m1 = MetaData()
+        m2 = MetaData()
+
+        Table(
+            "parent",
+            m1,
+            Column("id", Integer, primary_key=True),
+        )
+
+        # DB child has no FK
+        Table(
+            "child",
+            m1,
+            Column("id", Integer, primary_key=True),
+            Column("parent_id", Integer),
+        )
+
+        # Model child declares FK to excluded parent
+        Table(
+            "child",
+            m2,
+            Column("id", Integer, primary_key=True),
+            Column("parent_id", Integer),
+            ForeignKeyConstraint(["parent_id"], ["parent.id"]),
+        )
+
+        Table(
+            "parent",
+            m2,
+            Column("id", Integer, primary_key=True),
+        )
+
+        def include_name(name, type_, parent_names):
+            if type_ == "table" and name == "parent":
+                return False
+            return True
+
+        diffs = self._fixture(m1, m2, name_filters=include_name)
+        eq_(diffs, [])
+
+    def test_both_sides_fk_to_filtered_table_no_diff(self):
+        """Regression: when both DB and model have an FK to an excluded table,
+        no diff should be emitted."""
+        m1 = MetaData()
+        m2 = MetaData()
+
+        Table(
+            "parent",
+            m1,
+            Column("id", Integer, primary_key=True),
+        )
+
+        Table(
+            "child",
+            m1,
+            Column("id", Integer, primary_key=True),
+            Column("parent_id", Integer),
+            ForeignKeyConstraint(["parent_id"], ["parent.id"]),
+        )
+
+        Table(
+            "parent",
+            m2,
+            Column("id", Integer, primary_key=True),
+        )
+
+        Table(
+            "child",
+            m2,
+            Column("id", Integer, primary_key=True),
+            Column("parent_id", Integer),
+            ForeignKeyConstraint(["parent_id"], ["parent.id"]),
+        )
+
+        def include_name(name, type_, parent_names):
+            if type_ == "table" and name == "parent":
+                return False
+            return True
+
+        diffs = self._fixture(m1, m2, name_filters=include_name)
+        eq_(diffs, [])
+
+    def test_fk_to_included_table_still_detected(self):
+        """Sanity check: FKs to non-excluded tables still produce diffs."""
+        m1 = MetaData()
+        m2 = MetaData()
+
+        Table(
+            "parent",
+            m1,
+            Column("id", Integer, primary_key=True),
+        )
+
+        Table(
+            "other",
+            m1,
+            Column("id", Integer, primary_key=True),
+        )
+
+        Table(
+            "child",
+            m1,
+            Column("id", Integer, primary_key=True),
+            Column("parent_id", Integer),
+            Column("other_id", Integer),
+            ForeignKeyConstraint(["parent_id"], ["parent.id"]),
+            ForeignKeyConstraint(["other_id"], ["other.id"]),
+        )
+
+        Table(
+            "parent",
+            m2,
+            Column("id", Integer, primary_key=True),
+        )
+
+        Table(
+            "other",
+            m2,
+            Column("id", Integer, primary_key=True),
+        )
+
+        # Model child has no FKs
+        Table(
+            "child",
+            m2,
+            Column("id", Integer, primary_key=True),
+            Column("parent_id", Integer),
+            Column("other_id", Integer),
+        )
+
+        def include_name(name, type_, parent_names):
+            if type_ == "table" and name == "parent":
+                return False
+            return True
+
+        diffs = self._fixture(m1, m2, name_filters=include_name)
+        # FK to excluded "parent" should be skipped, but FK to
+        # included "other" should still be detected as remove_fk
         eq_(len(diffs), 1)
         eq_(diffs[0][0], "remove_fk")
+        fk = diffs[0][1]
+        eq_(list(fk.elements[0].target_fullname.split(".")[-2:]),
+            ["other", "id"])
