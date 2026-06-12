@@ -94,7 +94,7 @@ public class ExpectedErrors implements Serializable {
      */
     public boolean errorIsExpected(String error) {
         if (error == null) {
-            throw new IllegalArgumentException();
+            return false;
         }
         for (String s : this.errors) {
             if (error.contains(s)) {
