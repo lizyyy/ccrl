@@ -806,3 +806,108 @@ def test_client_list_v2_paginated(
         assert all(f.name.startswith(file.bucket_path) for f in result.objects)
         pages += 1
     assert pages == 4
+
+
+# ---------------------------------------------------------------------------
+# Unit tests for list_v2 wire-format (mocked HTTP, no server required)
+# ---------------------------------------------------------------------------
+import json as _json
+
+import httpx
+from yarl import URL
+
+
+def test_list_v2_sends_with_delimiter_as_camel_case() -> None:
+    """with_delimiter (snake_case) must be sent as withDelimiter (camelCase)."""
+    captured_body: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_body.update(_json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"hasNext": False, "folders": [], "objects": []},
+        )
+
+    transport = httpx.MockTransport(handler)
+    http_client = HttpxClient(transport=transport)
+    proxy = SyncBucketProxy(
+        id="test-bucket",
+        _base_url=URL("https://example.com/storage/v1"),
+        _headers=httpx.Headers({"Authorization": "Bearer test"}),
+        _client=http_client,
+    )
+
+    proxy.list_v2({"with_delimiter": True})
+
+    assert "withDelimiter" in captured_body, (
+        f"Expected 'withDelimiter' (camelCase) in wire body, got: {captured_body}"
+    )
+    assert "with_delimiter" not in captured_body, (
+        f"'with_delimiter' (snake_case) must not appear in wire body: {captured_body}"
+    )
+    assert captured_body["withDelimiter"] is True
+
+
+def test_list_v2_empty_options_sends_empty_body() -> None:
+    """Calling list_v2() without options must send an empty JSON body."""
+    captured_body: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_body.update(_json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"hasNext": False, "folders": [], "objects": []},
+        )
+
+    transport = httpx.MockTransport(handler)
+    http_client = HttpxClient(transport=transport)
+    proxy = SyncBucketProxy(
+        id="test-bucket",
+        _base_url=URL("https://example.com/storage/v1"),
+        _headers=httpx.Headers({"Authorization": "Bearer test"}),
+        _client=http_client,
+    )
+
+    proxy.list_v2()
+
+    assert captured_body == {}, f"Expected empty body, got: {captured_body}"
+
+
+def test_list_v2_full_options_sends_correct_wire_keys() -> None:
+    """All SearchV2Options fields must map to the correct wire-format keys."""
+    captured_body: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_body.update(_json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"hasNext": False, "folders": [], "objects": [], "nextCursor": None},
+        )
+
+    transport = httpx.MockTransport(handler)
+    http_client = HttpxClient(transport=transport)
+    proxy = SyncBucketProxy(
+        id="test-bucket",
+        _base_url=URL("https://example.com/storage/v1"),
+        _headers=httpx.Headers({"Authorization": "Bearer test"}),
+        _client=http_client,
+    )
+
+    proxy.list_v2(
+        {
+            "limit": 10,
+            "prefix": "folder/",
+            "cursor": "abc123",
+            "with_delimiter": True,
+            "sortBy": {"column": "name", "order": "asc"},
+        }
+    )
+
+    # Python snake_case key must be converted to camelCase
+    assert captured_body["withDelimiter"] is True
+    assert "with_delimiter" not in captured_body
+    # Other keys pass through unchanged
+    assert captured_body["limit"] == 10
+    assert captured_body["prefix"] == "folder/"
+    assert captured_body["cursor"] == "abc123"
+    assert captured_body["sortBy"] == {"column": "name", "order": "asc"}

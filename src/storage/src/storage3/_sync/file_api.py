@@ -448,7 +448,10 @@ class SyncBucketActionsMixin:
         self,
         options: Optional[SearchV2Options] = None,
     ) -> SearchV2Result:
-        body = {**options} if options else {}
+        body: dict[str, Any] = {**options} if options else {}
+        # The API expects camelCase keys; convert Python-style snake_case options.
+        if "with_delimiter" in body:
+            body["withDelimiter"] = body.pop("with_delimiter")
         response = self._request(
             "POST",
             ["object", "list-v2", self.id],
