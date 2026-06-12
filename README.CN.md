@@ -415,3 +415,99 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
             }
         }
     }
+
+RTMP 访问日志
+=============
+
+RTMP 访问日志通过 `access_log` 和 `log_format` 配置（语法与 nginx HTTP 日志
+一致）。`log_format` 只能写在 `rtmp {}` 这一层；`access_log` 还可以写在
+`server {}` / `application {}` 内。
+
+```nginx
+rtmp {
+    # log_format 定义在 rtmp{} 层
+    log_format with_bitrate
+        '$remote_addr [$time_local] $command "$app" "$name" '
+        'in=$bytes_received out=$bytes_sent '
+        'bitrate_in=$bitrate_in bitrate_out=$bitrate_out bitrate=$bitrate '
+        '($session_readable_time)';
+
+    server {
+        listen 1935;
+        application live {
+            live on;
+            access_log logs/rtmp_access.log with_bitrate;
+        }
+    }
+}
+```
+
+`access_log` 不指定格式名时，使用内置的 `combined` 格式。默认的 `combined`
+格式保持不变，**不包含**码率字段：
+
+```
+$remote_addr [$time_local] $command "$app" "$name" "$args" - $bytes_received $bytes_sent "$pageurl" "$flashver" ($session_readable_time)
+```
+
+`log_format` 可用变量
+---------------------
+
+| 变量                     | 说明                                                         |
+|--------------------------|--------------------------------------------------------------|
+| `$remote_addr`           | 客户端 IP。                                                   |
+| `$connection`            | 连接序号。                                                    |
+| `$app`                   | application 名称。                                            |
+| `$name`                  | 流名称。                                                      |
+| `$args`                  | 流的查询参数。                                                |
+| `$command`               | `NONE` / `PLAY` / `PUBLISH` / `PLAY+PUBLISH`。                |
+| `$flashver`              | 客户端 flashVer。                                             |
+| `$swfurl` `$tcurl` `$pageurl` | 客户端上报的各类 URL。                                  |
+| `$bytes_received`        | 收到的字节数。周期日志中为**本周期增量**。                    |
+| `$bytes_sent`            | 发送的字节数。周期日志中为**本周期增量**。                    |
+| `$bitrate_in`            | 入向码率，**比特/秒**（见下）。                              |
+| `$bitrate_out`           | 出向码率，**比特/秒**（见下）。                              |
+| `$bitrate`               | 总码率（`入 + 出`），**比特/秒**（见下）。                   |
+| `$time_local` `$msec`    | 本地时间 / 带毫秒的时间。                                     |
+| `$session_time`          | 会话时长（秒）。                                              |
+| `$session_readable_time` | 可读会话时长，如 `1d 2h 3m 4s`。                             |
+
+码率变量
+--------
+
+`$bitrate_in`、`$bitrate_out`、`$bitrate` 省去手工的
+`bytes * 8 / session_time` 计算。
+
+* **单位：** 整数**比特/秒（bps）**。需要 kbps 时除以 1000。
+* **口径：** 取**会话累计平均**——从开播到现在的总字节数 × 8 ÷ 已用秒数，
+  **不是**单个周期的瞬时码率。
+* **推流 / 拉流口径（方向）：** 由媒体方向决定哪个值才是流的码率。
+  * **推流端**（`PUBLISH`）：媒体是入向的，所以 `$bitrate_in` 是推流/入流
+    码率；`$bitrate_out` 接近 0（只有 ack）。
+  * **拉流端**（`PLAY`）：媒体是出向的，所以 `$bitrate_out` 是拉流/出流
+    码率；`$bitrate_in` 接近 0。
+  * `$bitrate`（总码率）与角色无关。
+
+> 注意：周期日志（`log_interval`）中，`$bytes_received` / `$bytes_sent` 是
+> 本周期的增量，而 `$bitrate*` 是从开播到现在的累计平均。这是有意为之：每条
+> 周期日志显示的是开播至今的平均码率，会逐渐收敛到编码器的真实码率。
+
+如何验证输出
+------------
+
+按上面加好 `with_bitrate` 格式和 `access_log ... with_bitrate;`，然后：
+
+* **短连接** —— 推流几秒后停止
+  （`ffmpeg -re -i in.mp4 -c copy -f flv rtmp://127.0.0.1/live/test`，再
+  Ctrl-C）。断开时写一条日志；`bitrate_in` 应接近源码率，并等于
+  `bytes_received * 8 / session_time`。
+* **长连接** —— 推流几分钟后停止。断开那条日志显示累计平均 `bitrate_in`，
+  接近编码器配置的码率。
+* **周期日志** —— 设置 `log_interval 5s;`。大约每 5 秒写一条；`bitrate_in`
+  会逐渐收敛并稳定在真实码率附近。可用
+  `bitrate_in ≈ (当前累计 in_bytes) * 8 / session_time` 核对——注意同一行的
+  `bytes_received` 只是这 5 秒的增量。
+* **拉流端** —— 用播放器拉这条流；在播放会话上 `bitrate_out` 接近流码率，
+  `bitrate_in` 接近 0。
+* **默认不变** —— 不指定格式名的 `access_log` 仍然输出原来的 `combined`
+  格式（没有码率字段）。
+

@@ -416,3 +416,105 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             }
         }
     }
+
+RTMP access log
+===============
+
+The RTMP access log is configured with `access_log` and `log_format` (same
+syntax as nginx HTTP logging). `log_format` is only valid at the `rtmp {}`
+level; `access_log` may also be set per `server {}` / `application {}`.
+
+```nginx
+rtmp {
+    # log_format is defined at the rtmp{} level
+    log_format with_bitrate
+        '$remote_addr [$time_local] $command "$app" "$name" '
+        'in=$bytes_received out=$bytes_sent '
+        'bitrate_in=$bitrate_in bitrate_out=$bitrate_out bitrate=$bitrate '
+        '($session_readable_time)';
+
+    server {
+        listen 1935;
+        application live {
+            live on;
+            access_log logs/rtmp_access.log with_bitrate;
+        }
+    }
+}
+```
+
+When `access_log` is used without a format name, the built-in `combined` format
+is applied. The default `combined` format is unchanged and does **not** include
+bitrate fields:
+
+```
+$remote_addr [$time_local] $command "$app" "$name" "$args" - $bytes_received $bytes_sent "$pageurl" "$flashver" ($session_readable_time)
+```
+
+Variables available in `log_format`
+-----------------------------------
+
+| Variable                 | Description                                                              |
+|--------------------------|--------------------------------------------------------------------------|
+| `$remote_addr`           | Client IP address.                                                       |
+| `$connection`            | Connection serial number.                                               |
+| `$app`                   | Application name.                                                        |
+| `$name`                  | Stream name.                                                             |
+| `$args`                  | Stream query string.                                                    |
+| `$command`               | `NONE` / `PLAY` / `PUBLISH` / `PLAY+PUBLISH`.                            |
+| `$flashver`              | Client flashVer string.                                                 |
+| `$swfurl` `$tcurl` `$pageurl` | Client-supplied URLs.                                              |
+| `$bytes_received`        | Bytes received. In interval logs this is the **per-interval delta**.     |
+| `$bytes_sent`            | Bytes sent. In interval logs this is the **per-interval delta**.         |
+| `$bitrate_in`            | Inbound bitrate, **bits/sec** (see below).                              |
+| `$bitrate_out`           | Outbound bitrate, **bits/sec** (see below).                             |
+| `$bitrate`               | Total (`in + out`) bitrate, **bits/sec** (see below).                   |
+| `$time_local` `$msec`    | Local time / time with milliseconds.                                    |
+| `$session_time`          | Session duration in seconds.                                            |
+| `$session_readable_time` | Session duration, e.g. `1d 2h 3m 4s`.                                   |
+
+Bitrate variables
+-----------------
+
+`$bitrate_in`, `$bitrate_out` and `$bitrate` save the manual
+`bytes * 8 / session_time` computation.
+
+* **Unit:** integer **bits per second (bps)**. Divide by 1000 for kbps.
+* **Reading:** the **cumulative session average** — total bytes since the
+  session started, times 8, divided by the elapsed seconds. It is **not** a
+  per-interval rate.
+* **publish vs play 口径 (direction):** the media direction decides which value
+  is the stream bitrate.
+  * **Publisher** (`PUBLISH`): media is inbound, so `$bitrate_in` is the
+    ingest/push bitrate; `$bitrate_out` is near 0 (only acknowledgements).
+  * **Player** (`PLAY`): media is outbound, so `$bitrate_out` is the
+    play/pull bitrate; `$bitrate_in` is near 0.
+  * `$bitrate` (total) is role-agnostic.
+
+> Note: in interval logs (`log_interval`), `$bytes_received` / `$bytes_sent`
+> are per-interval deltas, while `$bitrate*` are cumulative averages over the
+> whole session so far. This is by design: each interval line shows the running
+> lifetime average, which converges toward the encoder's true rate.
+
+Verifying the output
+--------------------
+
+Add the `with_bitrate` format and an `access_log ... with_bitrate;` line as
+above, then:
+
+* **Short connection** — publish for a few seconds and stop
+  (`ffmpeg -re -i in.mp4 -c copy -f flv rtmp://127.0.0.1/live/test`, then
+  Ctrl-C). One log line is written on disconnect; `bitrate_in` should be close
+  to the source bitrate and equal `bytes_received * 8 / session_time`.
+* **Long connection** — publish for several minutes, then stop. The disconnect
+  line shows the cumulative average `bitrate_in`, close to the encoder's
+  configured rate.
+* **Interval log** — set `log_interval 5s;`. A line is written about every 5s;
+  `bitrate_in` trends toward and stabilizes at the true rate. Sanity-check a
+  line with `bitrate_in ≈ (running in_bytes) * 8 / session_time` — note that
+  `bytes_received` on the same line is only the 5s delta.
+* **Play side** — open a player against the stream; on the player session
+  `bitrate_out` is close to the stream bitrate and `bitrate_in` is near 0.
+* **Default unchanged** — an `access_log` without a named format still emits the
+  original `combined` layout (no bitrate fields).
+

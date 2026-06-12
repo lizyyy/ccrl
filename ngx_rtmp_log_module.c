@@ -470,6 +470,62 @@ ngx_rtmp_log_var_session_bytereceived_getdata(ngx_rtmp_session_t *s,
 }
 
 
+static size_t
+ngx_rtmp_log_var_bitrate_getlen(ngx_rtmp_session_t *s, ngx_rtmp_log_op_t *op)
+{
+    return NGX_INT64_LEN;
+}
+
+
+/*
+ * Cumulative average bitrate of the session in bits per second:
+ *   total bytes * 8 / session seconds.
+ * Uses the lifetime totals s->in_bytes / s->out_bytes (not the per-line
+ * deltas reported by $bytes_*), so in interval logs every line carries the
+ * running average since the session started.
+ */
+static u_char *
+ngx_rtmp_log_var_bitrate_fmt(ngx_rtmp_session_t *s, u_char *buf, uint64_t bytes)
+{
+    ngx_msec_int_t  ms;
+
+    ms = (ngx_msec_int_t) (ngx_current_msec - s->epoch);
+    if (ms <= 0) {
+        /* sub-millisecond session: avoid division by zero */
+        *buf = '0';
+        return buf + 1;
+    }
+
+    /* bytes <= UINT32_MAX, so bytes * 8 * 1000 fits in uint64_t */
+    return ngx_sprintf(buf, "%uL", bytes * 8 * 1000 / (uint64_t) ms);
+}
+
+
+static u_char *
+ngx_rtmp_log_var_bitrate_in_getdata(ngx_rtmp_session_t *s, u_char *buf,
+    ngx_rtmp_log_op_t *op)
+{
+    return ngx_rtmp_log_var_bitrate_fmt(s, buf, s->in_bytes);
+}
+
+
+static u_char *
+ngx_rtmp_log_var_bitrate_out_getdata(ngx_rtmp_session_t *s, u_char *buf,
+    ngx_rtmp_log_op_t *op)
+{
+    return ngx_rtmp_log_var_bitrate_fmt(s, buf, s->out_bytes);
+}
+
+
+static u_char *
+ngx_rtmp_log_var_bitrate_getdata(ngx_rtmp_session_t *s, u_char *buf,
+    ngx_rtmp_log_op_t *op)
+{
+    return ngx_rtmp_log_var_bitrate_fmt(s, buf,
+                                        (uint64_t) s->in_bytes + s->out_bytes);
+}
+
+
 static ngx_rtmp_log_var_t ngx_rtmp_log_vars[] = {
     { ngx_string("connection"),
       ngx_rtmp_log_var_connection_getlen,
@@ -529,6 +585,21 @@ static ngx_rtmp_log_var_t ngx_rtmp_log_vars[] = {
     { ngx_string("bytes_received"),
       ngx_rtmp_log_var_session_uint32_getlen,
       ngx_rtmp_log_var_session_bytereceived_getdata,
+      0 },
+
+    { ngx_string("bitrate_in"),
+      ngx_rtmp_log_var_bitrate_getlen,
+      ngx_rtmp_log_var_bitrate_in_getdata,
+      0 },
+
+    { ngx_string("bitrate_out"),
+      ngx_rtmp_log_var_bitrate_getlen,
+      ngx_rtmp_log_var_bitrate_out_getdata,
+      0 },
+
+    { ngx_string("bitrate"),
+      ngx_rtmp_log_var_bitrate_getlen,
+      ngx_rtmp_log_var_bitrate_getdata,
       0 },
 
     { ngx_string("time_local"),
