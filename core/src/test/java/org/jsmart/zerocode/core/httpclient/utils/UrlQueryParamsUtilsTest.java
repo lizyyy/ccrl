@@ -51,6 +51,18 @@ public class UrlQueryParamsUtilsTest {
     }
 
     @Test
+    public void testNullValue_queryParams() throws URISyntaxException {
+        Map<String, Object> queryParamsMap = new HashMap<>();
+        queryParamsMap.put("q1", "value1");
+        queryParamsMap.put("q2", null);
+        queryParamsMap.put("q3", 3);
+
+        String qualifiedQueryParams = UrlQueryParamsUtils.setQueryParams(BASE_URL, queryParamsMap);
+
+        assertThat(qualifiedQueryParams, is(BASE_URL + "?q1=value1&q3=3"));
+    }
+
+    @Test
     public void testQueryParamsCombinedWithUri() throws URISyntaxException {
         Map<String, Object> queryParamsMap = new HashMap<>();
         queryParamsMap.put("q2", "2");
