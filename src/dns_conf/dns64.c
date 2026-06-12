@@ -63,6 +63,54 @@ errout:
 	return -1;
 }
 
+int _config_dns64_exclude_ip(void *data, int argc, char *argv[])
+{
+	prefix_t prefix;
+	const char *errmsg = NULL;
+	void *p = NULL;
+	radix_node_t *node = NULL;
+	struct dns_conf_group *group = NULL;
+
+	if (argc <= 1) {
+		return -1;
+	}
+
+	/* Support "dns64-exclude-ip -" to clear all entries */
+	if (strncmp(argv[1], "-", 2U) == 0) {
+		group = _config_current_rule_group();
+		if (group != NULL && group->dns64_exclude_ip != NULL) {
+			Destroy_Radix(group->dns64_exclude_ip, NULL, NULL);
+			group->dns64_exclude_ip = New_Radix();
+		}
+		return 0;
+	}
+
+	p = prefix_pton(argv[1], -1, &prefix, &errmsg);
+	if (p == NULL) {
+		tlog(TLOG_ERROR, "dns64-exclude-ip: invalid prefix '%s': %s", argv[1], errmsg ? errmsg : "unknown");
+		return -1;
+	}
+
+	if (prefix.family != AF_INET) {
+		tlog(TLOG_ERROR, "dns64-exclude-ip: '%s' is not an IPv4 CIDR", argv[1]);
+		return -1;
+	}
+
+	group = _config_current_rule_group();
+	if (group == NULL) {
+		return -1;
+	}
+
+	node = radix_lookup(group->dns64_exclude_ip, &prefix);
+	if (node == NULL) {
+		tlog(TLOG_ERROR, "dns64-exclude-ip: radix_lookup failed");
+		return -1;
+	}
+	node->data = (void *)1;
+
+	return 0;
+}
+
 static void _dns_conf_dns64_setup_ipv4only_arpa_rule(void)
 {
 	_config_domain_rule_flag_set(DNS64_IPV4ONLY_APRA_DOMAIN, DOMAIN_FLAG_DUALSTACK_SELECT, 0);

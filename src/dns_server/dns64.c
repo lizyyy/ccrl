@@ -31,6 +31,32 @@
 #include <errno.h>
 #include <string.h>
 
+/*
+ * Returns 1 if the given IPv4 address (4 raw bytes) falls within
+ * any dns64-exclude-ip CIDR range configured in the current group.
+ * Returns 0 otherwise (not excluded, synthesis should proceed).
+ */
+static int _dns_server_dns64_is_ip_excluded(struct dns_request *request, const unsigned char *ipv4_addr)
+{
+	prefix_t prefix;
+	radix_node_t *node = NULL;
+
+	if (request->conf == NULL || request->conf->dns64_exclude_ip == NULL) {
+		return 0;
+	}
+
+	if (prefix_from_blob((unsigned char *)ipv4_addr, DNS_RR_A_LEN, DNS_RR_A_LEN * 8, &prefix) == NULL) {
+		return 0;
+	}
+
+	node = radix_search_best(request->conf->dns64_exclude_ip, &prefix);
+	if (node != NULL && node->data != NULL) {
+		return 1;
+	}
+
+	return 0;
+}
+
 int _dns_server_is_dns64_request(struct dns_request *request)
 {
 	if (request->conf->dns_dns64.prefix_len <= 0) {
@@ -137,12 +163,18 @@ _dns_server_process_dns64_callback(struct dns_request *request, struct dns_reque
 	}
 
 	if (request->has_ip == 0 && child_request->has_ip == 1) {
-		request->rcode = child_request->rcode;
-		memcpy(request->ip_addr, request->conf->dns_dns64.prefix, 12);
-		memcpy(request->ip_addr + 12, child_request->ip_addr, 4);
-		request->ip_ttl = child_request->ip_ttl;
-		request->has_ip = 1;
-		request->has_soa = 0;
+		if (!_dns_server_dns64_is_ip_excluded(request, child_request->ip_addr)) {
+			request->rcode = child_request->rcode;
+			memcpy(request->ip_addr, request->conf->dns_dns64.prefix, 12);
+			memcpy(request->ip_addr + 12, child_request->ip_addr, 4);
+			request->ip_ttl = child_request->ip_ttl;
+			request->has_ip = 1;
+			request->has_soa = 0;
+		} else {
+			tlog(TLOG_DEBUG, "dns64: skip synthesis for excluded IP %d.%d.%d.%d",
+				 child_request->ip_addr[0], child_request->ip_addr[1],
+				 child_request->ip_addr[2], child_request->ip_addr[3]);
+		}
 	}
 
 	pthread_mutex_lock(&request->ip_map_lock);
@@ -161,6 +193,13 @@ _dns_server_process_dns64_callback(struct dns_request *request, struct dns_reque
 		if (addr_map->addr_type == DNS_T_A) {
 			addr_len = DNS_RR_A_LEN;
 		} else {
+			continue;
+		}
+
+		if (_dns_server_dns64_is_ip_excluded(request, addr_map->ip_addr)) {
+			tlog(TLOG_DEBUG, "dns64: skip ip-map entry for excluded IP %d.%d.%d.%d",
+				 addr_map->ip_addr[0], addr_map->ip_addr[1],
+				 addr_map->ip_addr[2], addr_map->ip_addr[3]);
 			continue;
 		}
 
@@ -184,6 +223,13 @@ _dns_server_process_dns64_callback(struct dns_request *request, struct dns_reque
 		pthread_mutex_unlock(&request->ip_map_lock);
 	}
 	pthread_mutex_unlock(&child_request->ip_map_lock);
+
+	/* All A records excluded and no native AAAA — ensure NODATA response */
+	if (request->has_ip == 0 && request->has_soa == 0) {
+		_dns_server_setup_soa(request);
+		request->has_soa = 1;
+		request->rcode = DNS_RC_NOERROR;
+	}
 
 	if (request->dualstack_selection == 1) {
 		return DNS_CHILD_POST_NO_RESPONSE;

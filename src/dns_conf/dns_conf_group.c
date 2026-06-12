@@ -424,6 +424,7 @@ struct dns_conf_group *_config_rule_group_new(const char *group_name)
 
 	rule_group->address_rule.ipv4 = New_Radix();
 	rule_group->address_rule.ipv6 = New_Radix();
+	rule_group->dns64_exclude_ip = New_Radix();
 
 	key = hash_string(group_name);
 	hash_add(dns_conf_rule.group, &rule_group->node, key);
@@ -439,6 +440,7 @@ static void _config_rule_group_remove(struct dns_conf_group *rule_group)
 	art_tree_destroy(&rule_group->domain_rule.tree);
 	Destroy_Radix(rule_group->address_rule.ipv4, _config_ip_iter_free, NULL);
 	Destroy_Radix(rule_group->address_rule.ipv6, _config_ip_iter_free, NULL);
+	Destroy_Radix(rule_group->dns64_exclude_ip, NULL, NULL);
 	free(rule_group->soa_table);
 	dns_conf_rule.group_num--;
 
