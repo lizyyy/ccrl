@@ -19,6 +19,7 @@
 package com.dtstack.flink.sql.exec;
 
 import com.dtstack.flink.sql.classloader.ClassLoaderManager;
+import com.dtstack.flink.sql.dirtyManager.consumer.DirtyConsumerFactory;
 import com.dtstack.flink.sql.dirtyManager.manager.DirtyDataManager;
 import com.dtstack.flink.sql.dirtyManager.manager.DirtyKeys;
 import com.dtstack.flink.sql.enums.ClusterMode;
@@ -392,12 +393,21 @@ public class ExecuteProcessHelper {
         if (localSqlPluginPath == null || localSqlPluginPath.isEmpty()) {
             return Sets.newHashSet();
         }
-        pluginClassPathSets.add(PluginUtil.buildDirtyPluginUrl(
-            String.valueOf(dirtyProperties.get(DirtyKeys.PLUGIN_TYPE_STR)),
-            localSqlPluginPath,
-            remoteSqlPluginPath,
-            pluginLoadMode
-        ));
+        // Only build dirty plugin URL for non-default (custom) types.
+        // The default console consumer is available on the classpath via
+        // DirtyConsumerFactory's classpath fallback, so no external plugin
+        // JAR URL is needed. Custom plugins (e.g. mysql) still get their
+        // URL registered as before.
+        Object dirtyType = dirtyProperties.get(DirtyKeys.PLUGIN_TYPE_STR);
+        if (dirtyType != null
+                && !DirtyConsumerFactory.DEFAULT_DIRTY_TYPE.equals(String.valueOf(dirtyType))) {
+            pluginClassPathSets.add(PluginUtil.buildDirtyPluginUrl(
+                String.valueOf(dirtyType),
+                localSqlPluginPath,
+                remoteSqlPluginPath,
+                pluginLoadMode
+            ));
+        }
         return pluginClassPathSets;
     }
 

@@ -20,6 +20,8 @@ package com.dtstack.flink.sql.dirtyManager.consumer;
 
 import com.dtstack.flink.sql.classloader.ClassLoaderManager;
 import com.dtstack.flink.sql.util.PluginUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.lang.reflect.Constructor;
@@ -33,6 +35,8 @@ import static com.dtstack.flink.sql.util.PluginUtil.upperCaseFirstChar;
  * Date 2020/12/21 星期一
  */
 public class DirtyConsumerFactory {
+    private static final Logger LOG = LoggerFactory.getLogger(DirtyConsumerFactory.class);
+
     public static final String DEFAULT_DIRTY_TYPE = "console";
     public static final String DIRTY_CONSUMER_PATH = "dirtyData";
     public static final String CLASS_PRE_STR = "com.dtstack.flink.sql.dirty";
@@ -54,13 +58,36 @@ public class DirtyConsumerFactory {
         if (Objects.isNull(dirtyType)) {
             dirtyType = DEFAULT_DIRTY_TYPE;
         }
+        String className = CLASS_PRE_STR + "." + dirtyType.toLowerCase() + "." + upperCaseFirstChar(dirtyType + CLASS_POST_STR);
+
+        // When pluginPath is null/empty (e.g. default console without explicit dirtyProperties),
+        // try to load the consumer class directly from the current classloader.
+        // This allows the default console consumer to work without an external plugin JAR.
+        if (pluginPath == null || pluginPath.isEmpty() || "null".equals(pluginPath)) {
+            return loadFromClasspath(className);
+        }
+
         String consumerType = DIRTY_CONSUMER_PATH + File.separator + dirtyType;
         String consumerJar = PluginUtil.getJarFileDirPath(consumerType, pluginPath, pluginLoadMode);
-        String className = CLASS_PRE_STR + "." + dirtyType.toLowerCase() + "." + upperCaseFirstChar(dirtyType + CLASS_POST_STR);
         return ClassLoaderManager.newInstance(consumerJar, cl -> {
             Class<?> clazz = cl.loadClass(className);
             Constructor<?> constructor = clazz.getConstructor();
             return (AbstractDirtyDataConsumer) constructor.newInstance();
         });
+    }
+
+    /**
+     * Load the dirty data consumer from the current classloader (classpath fallback).
+     * Used when no external plugin path is configured, e.g. the default console consumer.
+     *
+     * @param className fully qualified class name
+     * @return dirty data consumer instance
+     * @throws Exception if the class cannot be loaded or instantiated
+     */
+    private static AbstractDirtyDataConsumer loadFromClasspath(String className) throws Exception {
+        LOG.info("Loading dirty data consumer from classpath: {}", className);
+        Class<?> clazz = Class.forName(className);
+        Constructor<?> constructor = clazz.getConstructor();
+        return (AbstractDirtyDataConsumer) constructor.newInstance();
     }
 }

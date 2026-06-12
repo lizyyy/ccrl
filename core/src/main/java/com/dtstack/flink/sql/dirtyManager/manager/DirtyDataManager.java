@@ -101,10 +101,12 @@ public class DirtyDataManager implements Serializable {
     }
 
     private void setConsumer(Map<String, Object> properties) throws Exception {
+        Object pluginPath = properties.get(PLUGIN_PATH_STR);
+        Object pluginLoadMode = properties.get(PLUGIN_LOAD_MODE_STR);
         consumer = DirtyConsumerFactory.getDirtyConsumer(
                 String.valueOf(properties.getOrDefault(PLUGIN_TYPE_STR, DEFAULT_TYPE)),
-                String.valueOf(properties.get(PLUGIN_PATH_STR)),
-                String.valueOf(properties.get(PLUGIN_LOAD_MODE_STR))
+                pluginPath == null ? null : String.valueOf(pluginPath),
+                pluginLoadMode == null ? null : String.valueOf(pluginLoadMode)
         );
         consumer.init(properties);
         consumer.setQueue(new LinkedBlockingQueue<>());
