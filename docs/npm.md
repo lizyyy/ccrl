@@ -22,12 +22,15 @@ With a `package.json` in the current directory, release-it will let `npm` bump t
 | `npm.allowSameVersion`      | Allow new version to be the same value as the current version                        |
 | `npm.versionArgs`           | In case extra arguments should be provided to npm for the versioning operation       |
 | `npm.skipChecks`            | Skip checks on whether the npm registry is up and the user permissions               |
-| `npm.timeout`               | Timeout duration to wait for a response from the npm registry                        |
+| `npm.timeout`               | Seconds to wait for the npm registry during the prerequisite checks (default: `10`)  |
 
 ## Prerequisite checks
 
 To prevent issues later in the process, release-it first checks whether the npm registry is up, the user is
 authenticated with npm and is a collaborator for the current package.
+
+These checks must complete within `npm.timeout` seconds (default `10`). If the registry is slow to respond (for example a
+private or proxied registry), increase `npm.timeout` to avoid a premature timeout error before publishing.
 
 Some instances of npm registries, such as Nexus, do not support `npm ping`, `npm whoami` and/or `npm access`. If the
 error is a `E400` or `E404`, release-it will give a warning but continue.

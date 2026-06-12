@@ -424,6 +424,22 @@ describe('npm', async () => {
     await assert.doesNotReject(npmClient.init());
   });
 
+  test('should time out the prerequisite checks after the configured `timeout`', async t => {
+    const options = { npm: { timeout: 0.125 } };
+    const npmClient = await factory(npm, { options });
+    // Simulate a registry that never responds (e.g. a slow private registry).
+    t.mock.method(npmClient.shell, 'exec', () => new Promise(() => {}));
+    await assert.rejects(npmClient.init(), { message: /Timed out after 125ms/ });
+  });
+
+  test('should not run the timed prerequisite checks when `skipChecks` is set, even on an unresponsive registry', async t => {
+    const options = { npm: { skipChecks: true } };
+    const npmClient = await factory(npm, { options });
+    const exec = t.mock.method(npmClient.shell, 'exec', () => new Promise(() => {}));
+    await assert.doesNotReject(npmClient.init());
+    assert.equal(exec.mock.callCount(), 0);
+  });
+
   test('should publish to a different/scoped registry', async t => {
     const tmp = mkTmpDir();
     process.chdir(tmp);
