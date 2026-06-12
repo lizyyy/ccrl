@@ -237,7 +237,7 @@ impl<T> Node<T> {
                         re: None,
                         param_children: ::std::mem::take(&mut child.param_children),
                         catch_all_child: child.catch_all_child.take(),
-                        regex_children: vec![],
+                        regex_children: ::std::mem::take(&mut child.regex_children),
                         data: child.data.take(),
                     };
 
@@ -406,7 +406,14 @@ impl<T> Node<T> {
             params.truncate(num_params);
 
             if let Some(captures) = regex_children.re.as_ref().unwrap().re.captures(path) {
-                let value = &path[..captures[0].len()];
+                let m = captures.get(0).unwrap();
+                // The regex must match from the very start of the remaining path.
+                // `captures` returns the leftmost match, so a non-zero start means
+                // there is no match anchored at the current segment.
+                if m.start() != 0 {
+                    continue;
+                }
+                let value = &path[..m.end()];
                 if !regex_children.name.is_empty() {
                     params.push((&regex_children.name, value));
                 }
@@ -1250,5 +1257,133 @@ mod tests {
         assert_eq!(matches.data.data, 1);
         assert_eq!(matches.params[0].0, "id");
         assert_eq!(matches.params[0].1, "你好");
+    }
+
+    #[test]
+    fn test_same_level_priority() {
+        // `/users/me` (static) > `/users/:id<\d+>` (regex) > `/users/:name`
+        // (param) > `/users/*rest` (catch-all), all registered at the same level.
+        // The resolved priority must not depend on registration order.
+        let orders: Vec<Vec<(&str, i32)>> = vec![
+            vec![
+                ("/users/me", 1),
+                (r"/users/:id<\d+>", 2),
+                ("/users/:name", 3),
+                ("/users/*rest", 4),
+            ],
+            vec![
+                ("/users/*rest", 4),
+                ("/users/:name", 3),
+                (r"/users/:id<\d+>", 2),
+                ("/users/me", 1),
+            ],
+            vec![
+                ("/users/:name", 3),
+                ("/users/*rest", 4),
+                ("/users/me", 1),
+                (r"/users/:id<\d+>", 2),
+            ],
+        ];
+
+        for order in &orders {
+            let mut tree = RadixTree::default();
+            for (path, id) in order {
+                tree.add(path, *id).unwrap();
+            }
+
+            // exact static wins
+            let m = tree.matches("/users/me").unwrap();
+            assert_eq!(m.data.data, 1, "order {order:?}: /users/me");
+            assert!(m.params.is_empty());
+
+            // numeric segment -> regex beats plain param
+            let m = tree.matches("/users/123").unwrap();
+            assert_eq!(m.data.data, 2, "order {order:?}: /users/123");
+            assert_eq!(m.params, create_url_params(vec![("id", "123")]));
+
+            // non-numeric, non-"me" -> plain param
+            let m = tree.matches("/users/john").unwrap();
+            assert_eq!(m.data.data, 3, "order {order:?}: /users/john");
+            assert_eq!(m.params, create_url_params(vec![("name", "john")]));
+
+            // multi-segment -> catch-all
+            let m = tree.matches("/users/a/b/c").unwrap();
+            assert_eq!(m.data.data, 4, "order {order:?}: /users/a/b/c");
+            assert_eq!(m.params, create_url_params(vec![("rest", "a/b/c")]));
+
+            // a value that is not purely digits must fall back to the param
+            // branch (with the full segment), never the regex branch.
+            let m = tree.matches("/users/12ab").unwrap();
+            assert_eq!(m.data.data, 3, "order {order:?}: /users/12ab");
+            assert_eq!(m.params, create_url_params(vec![("name", "12ab")]));
+
+            let m = tree.matches("/users/ab12").unwrap();
+            assert_eq!(m.data.data, 3, "order {order:?}: /users/ab12");
+            assert_eq!(m.params, create_url_params(vec![("name", "ab12")]));
+        }
+    }
+
+    #[test]
+    fn test_regex_must_match_from_segment_start() {
+        // A regex segment must only match when it matches from the very start of
+        // the current segment. `<\d+>` must not latch onto digits that appear
+        // later in the path.
+        let mut tree = RadixTree::default();
+        tree.add(r"/p/<\d+>/*rest", 1).unwrap();
+
+        // leading digits -> matches
+        let m = tree.matches("/p/123/x").unwrap();
+        assert_eq!(m.data.data, 1);
+        assert_eq!(m.params, create_url_params(vec![("rest", "x")]));
+
+        // segment does not start with a digit -> must NOT match, even though a
+        // digit appears later ("v2").
+        assert!(tree.matches("/p/b/v2/zz").is_none());
+        assert!(tree.matches("/p/abc").is_none());
+        assert!(tree.matches("/p/x9").is_none());
+    }
+
+    #[test]
+    fn test_regex_value_is_leading_match() {
+        // The captured value of a regex segment must be the leading match, not an
+        // equal-length non-matching prefix.
+        let mut tree = RadixTree::default();
+        tree.add(r"/v/:id<\d+>", 1).unwrap();
+        tree.add("/v/:name", 2).unwrap();
+
+        let m = tree.matches("/v/42").unwrap();
+        assert_eq!(m.data.data, 1);
+        assert_eq!(m.params, create_url_params(vec![("id", "42")]));
+
+        // digits not at the start -> fall back to param with the FULL value.
+        let m = tree.matches("/v/ab12").unwrap();
+        assert_eq!(m.data.data, 2);
+        assert_eq!(m.params, create_url_params(vec![("name", "ab12")]));
+    }
+
+    #[test]
+    fn test_split_preserves_regex_children() {
+        // Splitting a static node must carry its regex children to the node that
+        // represents the full prefix. Registering a deep regex route first and
+        // then a shorter route that splits the shared static prefix must not
+        // misplace the regex child onto the prefix node.
+        let mut tree = RadixTree::default();
+        tree.add(r"/p/a/:id<\d+>", 1).unwrap(); // "/p/a/" gets a regex child
+        tree.add("/p/*rest", 2).unwrap(); // splits "/p/a/" into "/p/" + "a/"
+
+        // "/p/12" must hit the catch-all, not the regex living under "/p/a/".
+        let m = tree.matches("/p/12").unwrap();
+        assert_eq!(m.data.data, 2);
+        assert_eq!(m.params, create_url_params(vec![("rest", "12")]));
+
+        // the regex route still works under its real prefix.
+        let m = tree.matches("/p/a/99").unwrap();
+        assert_eq!(m.data.data, 1);
+        assert_eq!(m.params, create_url_params(vec![("id", "99")]));
+
+        // a non-numeric value under "/p/a/" falls through to the catch-all.
+        let m = tree.matches("/p/a/xy").unwrap();
+        assert_eq!(m.data.data, 2);
+        assert_eq!(m.params, create_url_params(vec![("rest", "a/xy")]));
     }
 }
