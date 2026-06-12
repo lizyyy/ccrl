@@ -39,6 +39,7 @@ use crate::worker::consume::CHECK_EMAIL_QUEUE;
 use crate::worker::do_work::CheckEmailJobId;
 use crate::worker::do_work::CheckEmailTask;
 use crate::worker::do_work::TaskWebhook;
+use crate::worker::do_work::validate_webhook;
 
 /// POST v1/bulk endpoint request body.
 #[derive(Debug, Deserialize)]
@@ -60,6 +61,18 @@ async fn http_handler(
 ) -> Result<impl warp::Reply, warp::Rejection> {
 	if body.input.is_empty() {
 		return Err(ReacherResponseError::new(StatusCode::BAD_REQUEST, "Empty input").into());
+	}
+
+	// Validate webhook configuration up-front so the caller gets an immediate
+	// 400 instead of discovering the problem only when the worker picks up
+	// each task (where it would also be non-retryable, but only after wasting
+	// queue time).
+	if let Some(ref task_webhook) = body.webhook {
+		if let Some(ref webhook) = task_webhook.on_each_email {
+			validate_webhook(webhook).map_err(|e| {
+				ReacherResponseError::new(StatusCode::BAD_REQUEST, e.to_string())
+			})?;
+		}
 	}
 
 	// create job entry
