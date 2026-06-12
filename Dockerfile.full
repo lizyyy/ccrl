@@ -17,6 +17,11 @@
 #
 # Since 0.9.6 image is distroless, no reason to use chroot, chroot
 # configuration is supported for compatibility only.
+#
+# Unlike the :minimal image, this full build supports plugins, the system
+# resolver and RADIUS. Use this image (or :busybox) if your configuration
+# needs 'plugin', 'radius'/'auth radius'/'log radius', or relies on host name
+# resolution without an explicit 'nserver'.
 
 
 FROM docker.io/gcc AS buildenv

@@ -72,7 +72,14 @@ since 0.9.6 images are distroless (except :busybox) it's recommended to use with
  is accepted from stdin. Use `end` command to indicate the end of configuration. Use `log` for stdout logging.
 
 
- `plugin` is not supported, `nserver` or `fakeresolve` are mandatory, because system resolver is not supported, no support for RADIUS and IPv6.
+ The `:minimal` image is a static build (`make STATIC=true`) with several features compiled out. Since 0.9.x, using a directive for a disabled feature aborts at config load with a clear `... is not available in this build` error, and omitting a resolver prints a warning at startup:
+
+ - `plugin` is not supported (no dynamic loading).
+ - `nserver` (or `fakeresolve`) is mandatory: there is no system resolver, so host names can only be resolved through a configured DNS server. Without one, only literal IP addresses work.
+ - RADIUS is not supported (`radius`, `auth radius`, `log radius`); it requires OpenSSL.
+ - the standalone `crypt` utility is not built.
+
+ See [`cfg/3proxy.cfg.minimal`](cfg/3proxy.cfg.minimal) for a ready-to-use minimal configuration. The full-featured images (`:full`, `:busybox`) support all of the above.
 
  Run example:
 

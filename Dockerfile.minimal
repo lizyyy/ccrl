@@ -5,9 +5,17 @@
 #
 # This is busybox based docker with only 3proxy static executable.
 #
-# Limitations for minimal version:
-# no support for plugins and system resolver.
-# 'nserver' or 'fakeresolve' are mandatory in configuration.
+# Limitations for minimal (static) version - these features are compiled out.
+# 'make STATIC=true' sets -DNOPLUGINS -DNOSTDRESOLVE -DNOCRYPT, and without
+# OpenSSL linked RADIUS is disabled too:
+#   - 'plugin' is not supported (no dynamic loading).
+#   - no system resolver: 'nserver' or 'fakeresolve' is mandatory, otherwise
+#     only literal IP addresses can be used.
+#   - 'radius', 'auth radius', 'log radius' are not supported.
+#   - the standalone crypt utility is not built.
+# Requesting a disabled feature aborts at config load with a clear error;
+# a missing resolver prints a warning but does not stop the proxy.
+# See cfg/3proxy.cfg.minimal for a ready-to-use minimal configuration.
 #
 # Build:
 #

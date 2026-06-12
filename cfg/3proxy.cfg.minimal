@@ -1,0 +1,32 @@
+# Sample configuration for the minimal / static 3proxy build
+# (built with `make STATIC=true`, e.g. the :minimal Docker image).
+#
+# This build is compiled WITHOUT the following features:
+#   NOPLUGINS    - the `plugin` command is not available (no dynamic loading).
+#   NOSTDRESOLVE - there is no system resolver, so `nserver` (or `fakeresolve`)
+#                  is REQUIRED to resolve host names; otherwise only literal IP
+#                  addresses work.
+#   NORADIUS     - `radius`, `auth radius` and `log radius` are not available
+#                  (RADIUS needs MD5 from OpenSSL, which is not linked).
+#   NOCRYPT      - the standalone crypt utility is not built.
+#
+# Using any of the unavailable directives makes 3proxy abort at config load
+# with a clear "not available in this build" message. Omitting a resolver
+# prints a warning at startup but does not stop the proxy.
+#
+# A DNS server is mandatory for name resolution in this build:
+nserver 8.8.8.8
+nserver 8.8.4.4
+
+# Cache resolved names to save traffic and latency:
+nscache 65536
+
+# Log to stdout (no path) - convenient inside a container:
+log
+
+# A simple HTTP/HTTPS proxy on port 3129:
+proxy -p3129
+
+# The interactive :minimal image reads this config from standard input;
+# terminate the input with the `end` command (uncomment when piping to stdin):
+#end

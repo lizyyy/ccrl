@@ -43,6 +43,25 @@ int mainfunc (int argc, char** argv);
 
 struct proxydef childdef = {NULL, 0, 0, S_NOSERVICE, ""};
 
+#if defined(NOPLUGINS) || defined(NORADIUS)
+/*
+ * Emit a clear diagnostic for a configuration directive that requests a
+ * feature disabled at compile time (minimal / static / restricted builds).
+ * Returns non-zero so readconfig() aborts startup with a helpful message
+ * instead of a cryptic error code or a misleading "Unknown command".
+ */
+static int feature_unavailable(const char *what, const char *why){
+	fprintf(stderr,
+		"[line %d] ERROR: '%s' is not available in this 3proxy build.\n"
+		"          Reason: %s.\n"
+		"          This is a minimal/static/restricted build. Rebuild a full\n"
+		"          version (e.g. Dockerfile.full, or 'make' without STATIC=true)\n"
+		"          to enable this feature.\n",
+		linenum, what, why);
+	return 1;
+}
+#endif
+
 #define STRINGBUF 65535
 #define NPARAMS	  4096
 
@@ -334,6 +353,11 @@ static int h_log(int argc, unsigned char ** argv){
 		else if(!strcmp((char *)argv[1],"radius")){
 			conf.logfunc = logradius;
 		}
+#else
+		else if(!strcmp((char *)argv[1],"radius")){
+			return feature_unavailable("log radius",
+				"RADIUS logging needs MD5 from OpenSSL, disabled by NORADIUS");
+		}
 #endif
 		else {
 			if(argc > 2) {
@@ -477,6 +501,15 @@ static int h_noop(int argc, unsigned char **argv){
 
 static int h_auth(int argc, unsigned char **argv){
 	struct auth *au, * newau;
+#ifdef NORADIUS
+	{
+		int i;
+		for(i = 1; i < argc; i++)
+			if(!strcmp((char *)argv[i], "radius"))
+				return feature_unavailable("auth radius",
+					"RADIUS authentication needs MD5 from OpenSSL, disabled by NORADIUS");
+	}
+#endif
 	
 	freeauth(conf.authfuncs);
 	conf.authfuncs = NULL;
@@ -1423,6 +1456,12 @@ static int h_radius(int argc, unsigned char **argv){
 	return 0;
 }
 #endif
+#ifdef NORADIUS
+static int h_radius_unavail(int argc, unsigned char **argv){
+	return feature_unavailable("radius",
+		"RADIUS needs MD5 from OpenSSL, disabled by NORADIUS");
+}
+#endif
 static int h_authcache(int argc, unsigned char **argv){
 	int authcachesize = 0;
 
@@ -1463,7 +1502,8 @@ static int h_plugin(int argc, unsigned char **argv){
 	}
 #endif
 #ifdef NOPLUGINS
-	return 999;
+	return feature_unavailable("plugin",
+		"plugins require dynamic loading (dlopen), disabled by NOPLUGINS");
 #else
 #ifdef _WIN32
 	HINSTANCE hi;
@@ -1678,6 +1718,8 @@ struct commands commandhandlers[]={
 	{commandhandlers+67, "maxseg", h_maxseg, 2, 2},
 #ifndef NORADIUS
 	{commandhandlers+68, "radius", h_radius, 3, 0},
+#else
+	{commandhandlers+68, "radius", h_radius_unavail, 1, 0},
 #endif
 	{specificcommands, 	 "", h_noop, 1, 0}
 };
@@ -1835,6 +1877,17 @@ int readconfig(FILE * fp){
 	fprintf(stderr, "Unknown command: '%s' line %d\n", argv[0], linenum);
 	return(linenum);
   }
+#ifdef NOSTDRESOLVE
+  if(!resolvfunc){
+	fprintf(stderr,
+		"Warning: this build has no system resolver (NOSTDRESOLVE) and the "
+		"configuration sets no 'nserver'/'fakeresolve'.\n"
+		"         Host names will NOT be resolved; only literal IP addresses "
+		"will work.\n"
+		"         Add 'nserver <dns-ip>' (recommended) or 'fakeresolve' to "
+		"enable name resolution.\n");
+  }
+#endif
   free(buf);
   free(argv);
   return 0;
