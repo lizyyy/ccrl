@@ -230,17 +230,21 @@ namespace restbed
             if ( mask_flag )
             {
                 auto masking_key = message->get_mask( );
-                
+
+                // Lay the 4-byte masking key out big-endian so mask[ 0 ] is the
+                // first byte on the wire. parse( ) reads the key the same way and
+                // XORs payload[ i ] with mask[ i % 4 ] per RFC 6455 5.3, so the
+                // XOR below must index the identical byte order to round-trip.
                 uint8_t mask[ 4 ] = { };
-                mask[ 0 ] =   masking_key         & 0xFF;
-                mask[ 1 ] = ( masking_key >>  8 ) & 0xFF;
-                mask[ 2 ] = ( masking_key >> 16 ) & 0xFF;
-                mask[ 3 ] = ( masking_key >> 24 ) & 0xFF;
-                
-                frame.push_back( std::byte{mask[ 3 ] } );
-                frame.push_back( std::byte{mask[ 2 ] } );
-                frame.push_back( std::byte{mask[ 1 ] } );
+                mask[ 0 ] = ( masking_key >> 24 ) & 0xFF;
+                mask[ 1 ] = ( masking_key >> 16 ) & 0xFF;
+                mask[ 2 ] = ( masking_key >>  8 ) & 0xFF;
+                mask[ 3 ] =   masking_key         & 0xFF;
+
                 frame.push_back( std::byte{mask[ 0 ] } );
+                frame.push_back( std::byte{mask[ 1 ] } );
+                frame.push_back( std::byte{mask[ 2 ] } );
+                frame.push_back( std::byte{mask[ 3 ] } );
                 
                 auto data = message->get_data( );
                 
