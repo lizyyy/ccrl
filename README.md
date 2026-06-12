@@ -381,6 +381,7 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             application myapp {
                 live on;
                 gop_cache on; #open GOP cache for reducing the wating time for the first picture of video
+                gop_max_bytes 64m; #optional: limit max bytes per stream GOP cache (0=unlimited, default)
             }
 
             application hls {
@@ -416,3 +417,45 @@ If [NGINX](http://nginx.org) is running in muti-processes mode and socket option
             }
         }
     }
+
+
+### GOP Cache Directives
+
+| Directive | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `gop_cache` | on/off | off | Enable GOP caching for fast first-frame delivery |
+| `gop_cache_count` | number | 2 | Max number of GOPs to cache per stream |
+| `gop_max_frame_count` | number | 4096 | Max total frames (video+audio) in cache; cache is cleared on overflow |
+| `gop_max_video_count` | number | 2048 | Max video frames in cache |
+| `gop_max_audio_count` | number | 2048 | Max audio frames in cache |
+| `gop_max_bytes` | size | 0 | Max bytes per stream GOP cache. Supports size suffixes (k/m/g). 0 = unlimited. When exceeded, the entire cache is cleared so that new players always start from a decodable IDR frame. |
+
+Example for high-bitrate streams:
+
+    application myapp {
+        live on;
+        gop_cache on;
+        gop_cache_count 2;
+        gop_max_bytes 128m;  # limit each stream's GOP cache to 128MB
+    }
+
+### Verifying GOP Cache Behavior
+
+**Cache size**: enable debug logging (`error_log ... debug;`) and watch for
+`gop link frame` and `gop free frame` messages which now include
+`bytes_in_cache`.  When the byte limit is hit a WARN-level
+`gop cache:` message is emitted showing `bytes_in_cache` vs `gop_max_bytes`.
+
+**First-frame playability**: because overflow triggers
+`ngx_rtmp_gop_cache_cleanup`, the cache is fully emptied.  The next
+cached GOP always begins with an IDR keyframe plus video/audio sequence
+headers, so a new player joining mid-stream receives a decodable start.
+You can confirm this by connecting a player after an overflow event and
+checking that the first frame rendered is a keyframe (look for
+`gop cache: drop video non-keyframe` in debug logs before the first
+keyframe arrives).
+
+**Constructing test data**: push a high-bitrate test stream (e.g.
+`ffmpeg -re -f lavfi -i testsrc -c:v libx264 -b:v 8M -g 30 -f flv
+rtmp://localhost/myapp/test`) with a small `gop_max_bytes` (e.g. `1m`)
+and observe the WARN log to confirm the byte limit triggers cleanup.

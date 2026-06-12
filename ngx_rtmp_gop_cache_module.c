@@ -22,6 +22,7 @@ static ngx_rtmp_gop_frame_t *ngx_rtmp_gop_cache_alloc_frame(
     ngx_rtmp_session_t *s);
 static ngx_rtmp_gop_frame_t *ngx_rtmp_gop_cache_free_frame(
     ngx_rtmp_session_t *s, ngx_rtmp_gop_frame_t *frame);
+static size_t ngx_rtmp_gop_cache_chain_size(ngx_chain_t *in);
 static ngx_int_t ngx_rtmp_gop_cache_link_frame(ngx_rtmp_session_t *s,
     ngx_rtmp_gop_frame_t *frame);
 static ngx_int_t ngx_rtmp_gop_cache_alloc_cache(ngx_rtmp_session_t *s);
@@ -82,6 +83,13 @@ static ngx_command_t ngx_rtmp_gop_cache_commands[] = {
       offsetof(ngx_rtmp_gop_cache_app_conf_t, gop_max_audio_count),
       NULL },
 
+    { ngx_string("gop_max_bytes"),
+      NGX_RTMP_APP_CONF|NGX_CONF_TAKE1,
+      ngx_conf_set_size_slot,
+      NGX_RTMP_APP_CONF_OFFSET,
+      offsetof(ngx_rtmp_gop_cache_app_conf_t, gop_max_bytes),
+      NULL },
+
     ngx_null_command
 };
 
@@ -129,6 +137,7 @@ ngx_rtmp_gop_cache_create_app_conf(ngx_conf_t *cf)
     gacf->gop_max_frame_count = NGX_CONF_UNSET_SIZE;
     gacf->gop_max_audio_count = NGX_CONF_UNSET_SIZE;
     gacf->gop_max_video_count = NGX_CONF_UNSET_SIZE;
+    gacf->gop_max_bytes = NGX_CONF_UNSET_SIZE;
 
     return (void *) gacf;
 }
@@ -148,8 +157,25 @@ ngx_rtmp_gop_cache_merge_app_conf(ngx_conf_t *cf, void *parent, void *child)
             prev->gop_max_audio_count, 2048);
     ngx_conf_merge_size_value(conf->gop_max_video_count,
             prev->gop_max_video_count, 2048);
+    ngx_conf_merge_size_value(conf->gop_max_bytes,
+            prev->gop_max_bytes, 0);
 
     return NGX_CONF_OK;
+}
+
+
+static size_t
+ngx_rtmp_gop_cache_chain_size(ngx_chain_t *in)
+{
+    size_t      size;
+    ngx_chain_t *cl;
+
+    size = 0;
+    for (cl = in; cl; cl = cl->next) {
+        size += (cl->buf->last - cl->buf->pos);
+    }
+
+    return size;
 }
 
 
@@ -205,11 +231,14 @@ ngx_rtmp_gop_cache_free_frame(ngx_rtmp_session_t *s,
         ctx->audio_frame_in_all--;
     }
 
-    ngx_log_debug3(NGX_LOG_DEBUG_RTMP, s->connection->log, 0,
+    ctx->bytes_in_all -= frame->size;
+
+    ngx_log_debug4(NGX_LOG_DEBUG_RTMP, s->connection->log, 0,
            "gop free frame: type='%s' video_frame_in_cache=%uD "
-           "audio_frame_in_cache=%uD",
+           "audio_frame_in_cache=%uD bytes_in_cache=%uz",
            frame->h.type == NGX_RTMP_MSG_VIDEO ? "video" : "audio",
-           ctx->video_frame_in_all, ctx->audio_frame_in_all);
+           ctx->video_frame_in_all, ctx->audio_frame_in_all,
+           ctx->bytes_in_all);
 
     return frame->next;
 }
@@ -249,15 +278,20 @@ ngx_rtmp_gop_cache_link_frame(ngx_rtmp_session_t *s,
         cache->audio_frame_in_this++;
     }
 
-    ngx_log_debug5(NGX_LOG_DEBUG_RTMP, s->connection->log, 0,
+    ctx->bytes_in_all += frame->size;
+    cache->bytes_in_this += frame->size;
+
+    ngx_log_debug6(NGX_LOG_DEBUG_RTMP, s->connection->log, 0,
             "gop link frame: type='%s' "
             "ctx->video_frame_in_all=%uD "
             "ctx->audio_frame_in_all=%uD "
             "cache->video_frame_in_this=%uD "
-            "cache->audio_frame_in_this=%uD",
+            "cache->audio_frame_in_this=%uD "
+            "ctx->bytes_in_all=%uz",
             frame->h.type == NGX_RTMP_MSG_VIDEO ? "video" : "audio",
             ctx->video_frame_in_all, ctx->audio_frame_in_all,
-            cache->video_frame_in_this, cache->audio_frame_in_this);
+            cache->video_frame_in_this, cache->audio_frame_in_this,
+            ctx->bytes_in_all);
 
     return NGX_OK;
 }
@@ -349,6 +383,7 @@ ngx_rtmp_gop_cache_free_cache(ngx_rtmp_session_t *s,
 
     cache->video_frame_in_this = 0;
     cache->audio_frame_in_this = 0;
+    cache->bytes_in_this = 0;
 
     // recycle mem of gop frame
     cache->frame_tail->next = ctx->free_frame;
@@ -388,6 +423,7 @@ ngx_rtmp_gop_cache_cleanup(ngx_rtmp_session_t *s)
     ctx->gop_cache_count = 0;
     ctx->video_frame_in_all = 0;
     ctx->audio_frame_in_all = 0;
+    ctx->bytes_in_all = 0;
 }
 
 
@@ -519,6 +555,7 @@ ngx_rtmp_gop_cache_frame(ngx_rtmp_session_t *s, ngx_uint_t prio,
     gf->prio = prio;
     gf->next = NULL;
     gf->frame = ngx_rtmp_append_shared_bufs(cscf, NULL, frame);
+    gf->size = ngx_rtmp_gop_cache_chain_size(gf->frame);
 
     if (ngx_rtmp_gop_cache_link_frame(s, gf) != NGX_OK) {
         ngx_rtmp_free_shared_chain(cscf, gf->frame);
@@ -528,15 +565,19 @@ ngx_rtmp_gop_cache_frame(ngx_rtmp_session_t *s, ngx_uint_t prio,
     if (ctx->video_frame_in_all > gacf->gop_max_video_count ||
         ctx->audio_frame_in_all > gacf->gop_max_audio_count ||
         (ctx->video_frame_in_all + ctx->audio_frame_in_all)
-        > gacf->gop_max_frame_count)
+        > gacf->gop_max_frame_count ||
+        (gacf->gop_max_bytes > 0
+         && ctx->bytes_in_all > gacf->gop_max_bytes))
     {
         ngx_log_error(NGX_LOG_WARN, s->connection->log, 0,
                "gop cache: video_frame_in_cache=%uD "
                "audio_frame_in_cache=%uD max_video_count=%uD "
-               "max_audio_count=%uD gop_max_frame_count=%uD",
+               "max_audio_count=%uD gop_max_frame_count=%uD "
+               "bytes_in_cache=%uz gop_max_bytes=%uz",
                ctx->video_frame_in_all, ctx->audio_frame_in_all,
                gacf->gop_max_video_count, gacf->gop_max_audio_count,
-               gacf->gop_max_frame_count);
+               gacf->gop_max_frame_count,
+               ctx->bytes_in_all, gacf->gop_max_bytes);
 
         ngx_rtmp_gop_cache_cleanup(s);
         return;

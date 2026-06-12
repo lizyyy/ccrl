@@ -380,6 +380,7 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
             application myapp {
                 live on;
                 gop_cache on; #打开 GOP 缓存，减少首屏等待时间
+                gop_max_bytes 64m; #可选：限制每路 GOP 缓存的最大字节数（0=不限制，默认）
             }
 
             application hls {
@@ -415,3 +416,42 @@ nginx-http-flv-module 包含了 [nginx-rtmp-module](https://github.com/arut/ngin
             }
         }
     }
+
+
+### GOP 缓存指令
+
+| 指令 | 类型 | 默认值 | 说明 |
+|------|------|--------|------|
+| `gop_cache` | on/off | off | 启用 GOP 缓存以加速首帧播放 |
+| `gop_cache_count` | number | 2 | 每路流最多缓存的 GOP 数量 |
+| `gop_max_frame_count` | number | 4096 | 缓存中最大总帧数（视频+音频），超限时清空缓存 |
+| `gop_max_video_count` | number | 2048 | 缓存中最大视频帧数 |
+| `gop_max_audio_count` | number | 2048 | 缓存中最大音频帧数 |
+| `gop_max_bytes` | size | 0 | 每路流 GOP 缓存的最大字节数，支持大小后缀（k/m/g）。0 = 不限制。超限时清空整个缓存，确保新播放器始终从可解码的 IDR 帧开始。 |
+
+高码率流示例：
+
+    application myapp {
+        live on;
+        gop_cache on;
+        gop_cache_count 2;
+        gop_max_bytes 128m;  # 限制每路流的 GOP 缓存为 128MB
+    }
+
+### 验证 GOP 缓存行为
+
+**缓存大小**：开启 debug 日志（`error_log ... debug;`），观察
+`gop link frame` 和 `gop free frame` 消息，其中现在包含
+`bytes_in_cache`。当字节限制被触发时，会输出一条 WARN 级别的
+`gop cache:` 消息，显示 `bytes_in_cache` 与 `gop_max_bytes` 的对比。
+
+**首帧可播放性**：超限时调用 `ngx_rtmp_gop_cache_cleanup` 完全清空
+缓存。下一个缓存的 GOP 始终以 IDR 关键帧加视频/音频序列头开始，
+因此中途加入的新播放器能收到可解码的起始帧。可以通过在溢出事件后
+连接播放器并检查首帧是否为关键帧来验证（在 debug 日志中观察第一个
+关键帧到达之前的 `gop cache: drop video non-keyframe` 消息）。
+
+**构造测试数据**：推送高码率测试流（例如
+`ffmpeg -re -f lavfi -i testsrc -c:v libx264 -b:v 8M -g 30 -f flv
+rtmp://localhost/myapp/test`），并设置较小的 `gop_max_bytes`（如 `1m`），
+观察 WARN 日志确认字节限制触发了缓存清理。
