@@ -275,6 +275,10 @@ pub struct LimitsSection {
     pub ip_rate_limit_rps: u32,
     /// Maximum size of a proxied request body in bytes
     pub request_body_max_bytes: usize,
+    /// Maximum bytes of request/response body persisted in capture DB.
+    /// Bodies exceeding this limit are captured as NULL.  Default 256 KB.
+    #[serde(default = "default_capture_body_max_bytes")]
+    pub capture_body_max_bytes: usize,
     /// Inclusive [low, high] port range reserved for TCP tunnels
     pub tcp_port_range: [u16; 2],
     /// Inclusive [low, high] port range reserved for UDP tunnels.
@@ -289,6 +293,10 @@ fn default_udp_port_range() -> [u16; 2] {
 
 fn default_ip_rate_limit_rps() -> u32 {
     100
+}
+
+fn default_capture_body_max_bytes() -> usize {
+    256 * 1024 // 256 KB
 }
 
 impl ServerConfig {
@@ -351,6 +359,7 @@ impl Default for ServerConfig {
                 rate_limit_rps: 100,
                 ip_rate_limit_rps: 1000,
                 request_body_max_bytes: 10 * 1024 * 1024,
+                capture_body_max_bytes: 256 * 1024,
                 tcp_port_range: [20000, 20099],
                 udp_port_range: [0, 0],
             },

@@ -69,6 +69,7 @@ fn empty() -> BoxBody {
 pub struct HttpEdgeConfig {
     pub rate_limit_rps: u32,
     pub request_body_max_bytes: usize,
+    pub capture_body_max_bytes: usize,
 }
 
 #[derive(Clone)]
@@ -78,6 +79,7 @@ struct ProxyCtx {
     domain: String,
     rate_limit_rps: u32,
     request_body_max_bytes: usize,
+    capture_body_max_bytes: usize,
 }
 
 // ── public entry point ────────────────────────────────────────────────────────
@@ -98,6 +100,7 @@ pub async fn run_http_edge(
         domain,
         rate_limit_rps: limits.rate_limit_rps,
         request_body_max_bytes: limits.request_body_max_bytes,
+        capture_body_max_bytes: limits.capture_body_max_bytes,
     };
 
     tokio::select! {
@@ -356,10 +359,30 @@ async fn proxy_request(
     }
 
     // ── 7. HTTP proxy ─────────────────────────────────────────────────────
+    // Buffer the request body for capture and forwarding.  We collect the
+    // entire body up-front: typical API payloads are small, and the proxy
+    // body-size limit (request_body_max_bytes) was already enforced above.
+    let capture_cap = ctx.capture_body_max_bytes;
+    let (parts, incoming_body) = req.into_parts();
+    let collected = match BodyExt::collect(incoming_body).await {
+        Ok(c) => c,
+        Err(e) => {
+            warn!(%conn_id, "failed to read request body: {e}");
+            return err_response(StatusCode::BAD_REQUEST, "Failed to read request body");
+        }
+    };
+    let body_bytes = collected.to_bytes();
+    let captured_req_body = if body_bytes.len() <= capture_cap {
+        Some(body_bytes.clone())
+    } else {
+        None
+    };
+    let fwd_body: BoxBody = full(body_bytes);
+
     // Use Content-Length header for request size (size_hint on streaming
     // bodies returns None, so the old `.upper().unwrap_or(0)` was always 0).
-    let request_bytes = req
-        .headers()
+    let request_bytes = parts
+        .headers
         .get("content-length")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.parse::<u64>().ok())
@@ -372,9 +395,11 @@ async fn proxy_request(
     let resp = match timeout(
         PROXY_TIMEOUT,
         forward_http(
-            req,
+            parts,
+            fwd_body,
             yamux_stream,
             bytes_counter,
+            capture_cap,
             HttpCaptureCtx {
                 tx: ctx.capture_tx.clone(),
                 conn_id,
@@ -384,6 +409,7 @@ async fn proxy_request(
                 path,
                 request_bytes,
                 start,
+                request_body: captured_req_body,
             },
         ),
     )
@@ -419,6 +445,8 @@ struct HttpCaptureCtx {
     path: String,
     request_bytes: u64,
     start: Instant,
+    /// Request body buffered for capture (binary-safe).
+    request_body: Option<Bytes>,
 }
 
 /// RAII guard that emits the capture event when dropped.
@@ -438,10 +466,28 @@ struct CaptureGuard {
     request_bytes: u64,
     response_bytes: Arc<std::sync::atomic::AtomicU64>,
     start: Instant,
+    /// Request body to include in the capture event.
+    request_body: Option<Bytes>,
+    /// Shared response-body capture buffer; filled by the streaming tee
+    /// in the unfold loop and read here on drop.
+    response_capture: Arc<std::sync::Mutex<(bytes::BytesMut, bool)>>,
 }
 
 impl Drop for CaptureGuard {
     fn drop(&mut self) {
+        // Extract the response body from the shared capture buffer.
+        let response_body = {
+            let guard = self.response_capture.lock().unwrap();
+            if guard.1 {
+                // Truncated — body exceeded capture limit.
+                None
+            } else if guard.0.is_empty() {
+                None
+            } else {
+                Some(Bytes::from(guard.0.clone().freeze()))
+            }
+        };
+
         emit_capture(
             &self.tx,
             CaptureEvent {
@@ -457,15 +503,19 @@ impl Drop for CaptureGuard {
                     .load(std::sync::atomic::Ordering::Relaxed),
                 duration_ms: self.start.elapsed().as_millis() as u64,
                 captured_at: SystemTime::now(),
+                request_body: self.request_body.take(),
+                response_body,
             },
         );
     }
 }
 
 async fn forward_http(
-    req: Request<Incoming>,
+    mut parts: hyper::http::request::Parts,
+    body: BoxBody,
     yamux_stream: YamuxStream,
     bytes_counter: Arc<std::sync::atomic::AtomicU64>,
+    capture_cap: usize,
     capture: HttpCaptureCtx,
 ) -> Result<Response<BoxBody>, Box<dyn std::error::Error + Send + Sync>> {
     // Bridge yamux (futures::io) → tokio::io → hyper::rt IO.
@@ -482,7 +532,6 @@ async fn forward_http(
     });
 
     // Strip hop-by-hop headers before forwarding upstream.
-    let (mut parts, body) = req.into_parts();
     remove_hop_by_hop(&mut parts.headers);
     let fwd_req = Request::from_parts(parts, body);
 
@@ -495,6 +544,11 @@ async fn forward_http(
     // Shared counter incremented per body frame; read by CaptureGuard on drop.
     let rsp_bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
 
+    // Shared response-body capture buffer.  The unfold tee fills this up
+    // to `capture_cap` bytes; CaptureGuard reads it on drop.
+    let response_capture: Arc<std::sync::Mutex<(bytes::BytesMut, bool)>> =
+        Arc::new(std::sync::Mutex::new((bytes::BytesMut::new(), false)));
+
     let guard = CaptureGuard {
         tx: capture.tx,
         conn_id: capture.conn_id,
@@ -506,6 +560,8 @@ async fn forward_http(
         request_bytes: capture.request_bytes,
         response_bytes: rsp_bytes.clone(),
         start: capture.start,
+        request_body: capture.request_body,
+        response_capture: response_capture.clone(),
     };
 
     // Stream the response body frame-by-frame so the browser receives the
@@ -517,18 +573,26 @@ async fn forward_http(
     // the actual response_bytes whenever the stream ends — normal completion,
     // early client disconnect, or any other drop path.
     let body_stream = futures_util::stream::unfold(
-        (resp_body, sender, bytes_counter, rsp_bytes, guard),
-        |(mut body, sender, counter, rsp_bytes, guard)| async move {
+        (resp_body, sender, bytes_counter, rsp_bytes, guard, response_capture, capture_cap),
+        |(mut body, sender, counter, rsp_bytes, guard, resp_cap, cap)| async move {
             match body.frame().await {
                 Some(Ok(f)) => {
                     if let Some(data) = f.data_ref() {
                         let n = data.len() as u64;
                         counter.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
                         rsp_bytes.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                        // Tee: copy response chunk into capture buffer.
+                        if let Ok(mut buf) = resp_cap.lock() {
+                            if !buf.1 && buf.0.len() + data.len() <= cap {
+                                buf.0.extend_from_slice(data);
+                            } else {
+                                buf.1 = true; // truncated
+                            }
+                        }
                     }
                     Some((
                         Ok::<Frame<Bytes>, Infallible>(f),
-                        (body, sender, counter, rsp_bytes, guard),
+                        (body, sender, counter, rsp_bytes, guard, resp_cap, cap),
                     ))
                 }
                 // Stream exhausted or errored — returning None drops the state,
@@ -590,6 +654,8 @@ async fn handle_ws_upgrade(
             response_bytes: 0,
             duration_ms: start.elapsed().as_millis() as u64,
             captured_at: SystemTime::now(),
+            request_body: None,
+            response_body: None,
         },
     );
 

@@ -2610,6 +2610,7 @@ version = "0.8.1"
 dependencies = [
  "arc-swap",
  "axum",
+ "base64",
  "bytes",
  "chrono",
  "clap",

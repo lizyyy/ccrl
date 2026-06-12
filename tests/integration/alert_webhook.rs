@@ -83,6 +83,7 @@ async fn alert_webhook_fires_once_when_group_goes_zero_healthy() {
         load_balancing_enabled: true,
         alert_webhook_url: Some(webhook_url.clone()),
         server_version_override: None,
+        capture_body_max_bytes: None,
     })
     .await;
 

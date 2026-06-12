@@ -178,6 +178,9 @@ pub struct TestServerOpts {
     /// the client's version-gate falls through to solo registration
     /// without spamming `decode_frame` warnings.
     pub server_version_override: Option<String>,
+    /// Override `limits.capture_body_max_bytes` for tests that need a
+    /// non-default capture cap.  `None` uses the config default (256 KB).
+    pub capture_body_max_bytes: Option<usize>,
 }
 
 /// A running server instance with all components live on random ports.
@@ -307,6 +310,7 @@ impl TestServer {
             load_balancing_enabled,
             alert_webhook_url: None,
             server_version_override: None,
+            capture_body_max_bytes: None,
         })
         .await
     }
@@ -327,6 +331,7 @@ impl TestServer {
             load_balancing_enabled,
             alert_webhook_url,
             server_version_override,
+            capture_body_max_bytes,
         } = opts;
         let admin_token = admin_token.as_str();
         let [tcp_low, tcp_high] = tcp_port_range;
@@ -377,6 +382,7 @@ impl TestServer {
                 rate_limit_rps: 10_000,
                 ip_rate_limit_rps: 100_000,
                 request_body_max_bytes: 1024 * 1024,
+                capture_body_max_bytes: capture_body_max_bytes.unwrap_or(256 * 1024),
                 tcp_port_range: [tcp_low, tcp_high],
                 udp_port_range,
             },
@@ -450,6 +456,7 @@ impl TestServer {
             let limits = rustunnel_server::edge::HttpEdgeConfig {
                 rate_limit_rps: config.limits.rate_limit_rps,
                 request_body_max_bytes: config.limits.request_body_max_bytes,
+                capture_body_max_bytes: config.limits.capture_body_max_bytes,
             };
             async move {
                 let _ = rustunnel_server::edge::run_http_edge(

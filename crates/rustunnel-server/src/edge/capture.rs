@@ -2,6 +2,7 @@
 
 use std::time::SystemTime;
 
+use bytes::Bytes;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
@@ -10,7 +11,7 @@ use uuid::Uuid;
 pub struct CaptureEvent {
     pub conn_id: Uuid,
     pub tunnel_id: Uuid,
-    /// Subdomain (HTTP) or port string (TCP) that identified the tunnel.
+    /// Subdomain (HTTP) or port string (TCP) which identified the tunnel.
     pub tunnel_label: String,
     pub method: String,
     pub path: String,
@@ -22,6 +23,12 @@ pub struct CaptureEvent {
     /// Full round-trip duration in milliseconds.
     pub duration_ms: u64,
     pub captured_at: SystemTime,
+    /// Buffered request body (binary-safe).  `None` when the body exceeds
+    /// `capture_body_max_bytes` or for WebSocket upgrades.
+    pub request_body: Option<Bytes>,
+    /// Buffered response body (binary-safe).  `None` when the body exceeds
+    /// `capture_body_max_bytes` or for WebSocket upgrades.
+    pub response_body: Option<Bytes>,
 }
 
 /// Bounded sender for capture events.  Pass `None` to disable capture.

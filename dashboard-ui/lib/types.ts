@@ -89,8 +89,12 @@ export interface CapturedRequest {
   response_bytes: number;
   duration_ms: number;
   captured_at: string;
+  /** Base64-encoded request body. `null` when no body was captured. */
   request_body: string | null;
+  /** Base64-encoded response body. `null` when no body was captured. */
   response_body: string | null;
+  /** `"base64"` when a body is present, so the client knows to decode. */
+  body_encoding?: string;
 }
 
 export interface ServerStatus {

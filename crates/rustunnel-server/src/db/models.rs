@@ -154,10 +154,14 @@ pub struct CapturedRequest {
     pub response_bytes: i64,
     pub duration_ms: i64,
     pub captured_at: DateTime<Utc>,
-    /// Full request headers + body stored as JSON (may be None for large bodies).
-    pub request_body: Option<String>,
-    /// Full response headers + body stored as JSON (may be None for large bodies).
-    pub response_body: Option<String>,
+    /// Raw request body bytes (binary-safe). `None` for large bodies or
+    /// legacy rows captured before body storage was implemented.
+    #[serde(skip_serializing)]
+    pub request_body: Option<Vec<u8>>,
+    /// Raw response body bytes (binary-safe). `None` for large bodies or
+    /// legacy rows captured before body storage was implemented.
+    #[serde(skip_serializing)]
+    pub response_body: Option<Vec<u8>>,
 }
 
 impl CapturedRequest {

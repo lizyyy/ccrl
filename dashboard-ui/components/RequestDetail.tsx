@@ -77,6 +77,26 @@ function CodeBlock({ title, content, lang }: CodeBlockProps) {
   );
 }
 
+// ── base64 body decoding ───────────────────────────────────────────────────────
+
+/** Decode a base64 body into a displayable string.
+ *  Returns a "[Binary content (N bytes)]" placeholder for non-text data. */
+function decodeBody(base64: string | null): string | null {
+  if (!base64) return null;
+  try {
+    const bin = atob(base64);
+    // Quick UTF-8 validityity check: try to decode via TextDecoder.
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return decoded;
+  } catch {
+    // Not valid UTF-8 — report as binary.
+    const byteLen = base64.length * 0.75; // approximate original size
+    return `[Binary content (${Math.round(byteLen)} bytes)]`;
+  }
+}
+
 // ── RequestDetail ──────────────────────────────────────────────────────────────
 
 interface RequestDetailProps {
@@ -89,30 +109,27 @@ export function RequestDetail({ request, onClose, replayResult }: RequestDetailP
   const req = request;
   const methodColor = METHOD_COLORS[req.method] ?? 'var(--text)';
 
+  // New format: bodies are base64-encoded when body_encoding === "base64".
+  const isBase64 = req.body_encoding === 'base64';
+  const reqBody = isBase64 ? decodeBody(req.request_body) : req.request_body;
+  const resBody = isBase64 ? decodeBody(req.response_body) : req.response_body;
+  // Legacy structured-JSON format support (pre-body-capture rows are always null).
   let reqHeaders: string | null = null;
-  let reqBody: string | null = null;
   let resHeaders: string | null = null;
-  let resBody: string | null = null;
-
-  try {
-    const rb = req.request_body ? JSON.parse(req.request_body) : null;
-    if (rb && typeof rb === 'object' && 'headers' in rb) {
-      reqHeaders = JSON.stringify(rb.headers, null, 2);
-      reqBody = typeof rb.body === 'string' ? rb.body : JSON.stringify(rb.body, null, 2);
-    } else {
-      reqBody = req.request_body;
-    }
-  } catch { reqBody = req.request_body; }
-
-  try {
-    const rb = req.response_body ? JSON.parse(req.response_body) : null;
-    if (rb && typeof rb === 'object' && 'headers' in rb) {
-      resHeaders = JSON.stringify(rb.headers, null, 2);
-      resBody = typeof rb.body === 'string' ? rb.body : JSON.stringify(rb.body, null, 2);
-    } else {
-      resBody = req.response_body;
-    }
-  } catch { resBody = req.response_body; }
+  if (!isBase64) {
+    try {
+      const rb = req.request_body ? JSON.parse(req.request_body) : null;
+      if (rb && typeof rb === 'object' && 'headers' in rb) {
+        reqHeaders = JSON.stringify(rb.headers, null, 2);
+      }
+    } catch { /* not structured */ }
+    try {
+      const rb = req.response_body ? JSON.parse(req.response_body) : null;
+      if (rb && typeof rb === 'object' && 'headers' in rb) {
+        resHeaders = JSON.stringify(rb.headers, null, 2);
+      }
+    } catch { /* not structured */ }
+  }
 
   return (
     <div

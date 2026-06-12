@@ -40,6 +40,54 @@ use crate::core::TunnelCore;
 use crate::dashboard::capture::{load_requests_from_db, CaptureStore};
 use crate::db::{self, Db};
 
+// ── API response wrapper for captured requests ──────────────────────────────
+
+/// JSON-safe view of a `CapturedRequest` with binary bodies base64-encoded.
+#[derive(Serialize)]
+struct CapturedRequestApi {
+    id: String,
+    tunnel_id: String,
+    conn_id: String,
+    method: String,
+    path: String,
+    status: i64,
+    request_bytes: i64,
+    response_bytes: i64,
+    duration_ms: i64,
+    captured_at: String,
+    /// Base64-encoded request body.  `null` when no body was captured.
+    request_body: Option<String>,
+    /// Base64-encoded response body.  `null` when no body was captured.
+    response_body: Option<String>,
+    /// Set to `"base64"` when a body is present so the dashboard knows
+    /// to decode it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body_encoding: Option<&'static str>,
+}
+
+impl From<&crate::db::models::CapturedRequest> for CapturedRequestApi {
+    fn from(r: &crate::db::models::CapturedRequest) -> Self {
+        use base64::Engine as _;
+        let b64 = |b: &Vec<u8>| base64::engine::general_purpose::STANDARD.encode(b);
+        let has_body = r.request_body.is_some() || r.response_body.is_some();
+        Self {
+            id: r.id.clone(),
+            tunnel_id: r.tunnel_id.clone(),
+            conn_id: r.conn_id.clone(),
+            method: r.method.clone(),
+            path: r.path.clone(),
+            status: r.status,
+            request_bytes: r.request_bytes,
+            response_bytes: r.response_bytes,
+            duration_ms: r.duration_ms,
+            captured_at: r.captured_at.to_rfc3339(),
+            request_body: r.request_body.as_ref().map(&b64),
+            response_body: r.response_body.as_ref().map(&b64),
+            body_encoding: if has_body { Some("base64") } else { None },
+        }
+    }
+}
+
 // ── shared state ──────────────────────────────────────────────────────────────
 
 #[derive(Clone)]
@@ -1165,14 +1213,23 @@ async fn tunnel_requests(
     {
         let guard = state.capture.read().await;
         if let Some(deque) = guard.get(&tunnel_id) {
-            let items: Vec<_> = deque.iter().rev().take(q.limit as usize).collect();
+            let items: Vec<CapturedRequestApi> = deque
+                .iter()
+                .rev()
+                .take(q.limit as usize)
+                .map(CapturedRequestApi::from)
+                .collect();
             return Json(items).into_response();
         }
     }
 
     // Fall back to DB.
     match load_requests_from_db(&state.db.local, &tunnel_id, q.limit).await {
-        Ok(rows) => Json(rows).into_response(),
+        Ok(rows) => {
+            let items: Vec<CapturedRequestApi> =
+                rows.iter().map(CapturedRequestApi::from).collect();
+            Json(items).into_response()
+        }
         Err(e) => {
             warn!("DB query failed: {e}");
             (
@@ -1212,8 +1269,9 @@ async fn replay_request(
 
     match crate::dashboard::capture::get_request(&state.db.local, &request_id).await {
         Ok(Some(req)) if req.tunnel_id == tunnel_id => {
-            // Return the stored request body as the replay payload.
-            Json(req).into_response()
+            // Return the stored request as the replay payload with
+            // binary-safe base64-encoded bodies.
+            Json(CapturedRequestApi::from(&req)).into_response()
         }
         Ok(Some(_)) => not_found("request does not belong to this tunnel").into_response(),
         Ok(None) => not_found("request not found").into_response(),

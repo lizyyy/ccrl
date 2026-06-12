@@ -121,8 +121,8 @@ fn event_to_row(e: &CaptureEvent) -> CapturedRequest {
         response_bytes: e.response_bytes as i64,
         duration_ms: e.duration_ms as i64,
         captured_at,
-        request_body: None,
-        response_body: None,
+        request_body: e.request_body.as_ref().map(|b| b.to_vec()),
+        response_body: e.response_body.as_ref().map(|b| b.to_vec()),
     }
 }
 
@@ -152,4 +152,82 @@ async fn persist_row(pool: &SqlitePool, row: &CapturedRequest) -> Result<()> {
     .await?;
 
     Ok(())
+}
+
+// ── tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytes::Bytes;
+    use std::time::SystemTime;
+
+    fn make_event(
+        req_body: Option<Bytes>,
+        res_body: Option<Bytes>,
+    ) -> CaptureEvent {
+        CaptureEvent {
+            conn_id: Uuid::new_v4(),
+            tunnel_id: Uuid::new_v4(),
+            tunnel_label: "test".into(),
+            method: "POST".into(),
+            path: "/upload".into(),
+            status: 200,
+            request_bytes: 42,
+            response_bytes: 13,
+            duration_ms: 5,
+            captured_at: SystemTime::now(),
+            request_body: req_body,
+            response_body: res_body,
+        }
+    }
+
+    #[test]
+    fn event_to_row_without_bodies() {
+        let event = make_event(None, None);
+        let row = event_to_row(&event);
+        assert!(row.request_body.is_none());
+        assert!(row.response_body.is_none());
+        assert_eq!(row.method, "POST");
+        assert_eq!(row.path, "/upload");
+        assert_eq!(row.status, 200);
+    }
+
+    #[test]
+    fn event_to_row_with_text_bodies() {
+        let req = Bytes::from("hello world");
+        let res = Bytes::from("{\"ok\":true}");
+        let event = make_event(Some(req.clone()), Some(res.clone()));
+        let row = event_to_row(&event);
+        assert_eq!(row.request_body.as_deref(), Some(req.as_ref()));
+        assert_eq!(row.response_body.as_deref(), Some(res.as_ref()));
+    }
+
+    #[test]
+    fn event_to_row_with_binary_bodies() {
+        // Non-UTF-8 bytes that would be corrupted if stored as String.
+        let binary: Vec<u8> = vec![0x00, 0x01, 0x02, 0xff, 0xfe, 0xfd, 0x80, 0x90];
+        let req = Bytes::from(binary.clone());
+        let event = make_event(Some(req), None);
+        let row = event_to_row(&event);
+
+        let stored = row.request_body.unwrap();
+        assert_eq!(stored, binary, "binary bytes must survive round-trip");
+        // Prove this would fail as UTF-8:
+        assert!(
+            String::from_utf8(binary).is_err(),
+            "test data must be invalid UTF-8"
+        );
+    }
+
+    #[test]
+    fn event_to_row_preserves_metadata() {
+        let event = make_event(None, None);
+        let row = event_to_row(&event);
+        assert_eq!(row.tunnel_id, event.tunnel_id.to_string());
+        assert_eq!(row.conn_id, event.conn_id.to_string());
+        assert_eq!(row.request_bytes, 42);
+        assert_eq!(row.response_bytes, 13);
+        assert_eq!(row.duration_ms, 5);
+    }
 }
