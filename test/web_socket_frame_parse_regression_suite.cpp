@@ -4,7 +4,9 @@
 
 //System Includes
 #include <cstdint>
+#include <cstring>
 #include <memory>
+#include <string>
 
 //Project Includes
 #include <corvusoft/restbed/byte.hpp>
@@ -58,6 +60,68 @@ TEST_CASE( "web socket parse rejects a frame truncated before its mask", "[web_s
     WebSocketManagerImpl manager;
 
     REQUIRE( manager.parse( frame ) == nullptr );
+}
+
+TEST_CASE( "web socket compose/parse roundtrip preserves payload with fixed mask", "[web_socket]" )
+{
+    // Regression: compose extracted mask bytes in little-endian order while
+    // parse used big-endian, so the XOR sequence differed and the decoded
+    // payload was corrupted for any non-palindromic mask value.
+
+    const std::string plaintext = "Hello, WebSocket!";
+
+    // 0x37FA213D is deliberately non-palindromic to expose byte-order bugs.
+    const uint32_t fixed_mask = 0x37FA213D;
+
+    Bytes payload;
+    payload.reserve( plaintext.size( ) );
+    for ( char c : plaintext )
+    {
+        payload.push_back( static_cast< std::byte >( c ) );
+    }
+
+    auto original = std::make_shared< WebSocketMessage >( WebSocketMessage::OpCode::TEXT_FRAME, payload );
+    original->set_mask_flag( true );
+    original->set_mask( fixed_mask );
+
+    WebSocketManagerImpl manager;
+
+    const Bytes frame = manager.compose( original );
+    const auto decoded = manager.parse( frame );
+
+    REQUIRE( decoded not_eq nullptr );
+    REQUIRE( decoded->get_mask_flag( ) == true );
+    REQUIRE( decoded->get_mask( ) == fixed_mask );
+    REQUIRE( decoded->get_opcode( ) == WebSocketMessage::OpCode::TEXT_FRAME );
+
+    const Bytes decoded_data = decoded->get_data( );
+    REQUIRE( decoded_data == payload );
+}
+
+TEST_CASE( "web socket compose/parse roundtrip preserves binary payload with all-byte-values mask", "[web_socket]" )
+{
+    // Use a 256-byte payload covering every byte value and a mask whose four
+    // bytes are all distinct, maximising the chance of catching XOR-order bugs.
+    Bytes payload( 256, std::byte{0} );
+    for ( int i = 0; i < 256; ++i )
+    {
+        payload[ i ] = static_cast< std::byte >( i );
+    }
+
+    const uint32_t fixed_mask = 0xDEADBEEF;
+
+    auto original = std::make_shared< WebSocketMessage >( WebSocketMessage::OpCode::BINARY_FRAME, payload );
+    original->set_mask_flag( true );
+    original->set_mask( fixed_mask );
+
+    WebSocketManagerImpl manager;
+
+    const Bytes frame = manager.compose( original );
+    const auto decoded = manager.parse( frame );
+
+    REQUIRE( decoded not_eq nullptr );
+    REQUIRE( decoded->get_mask( ) == fixed_mask );
+    REQUIRE( decoded->get_data( ) == payload );
 }
 
 int main( int argc, char* argv[] )
