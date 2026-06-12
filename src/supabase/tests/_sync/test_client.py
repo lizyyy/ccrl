@@ -1,6 +1,6 @@
 import os
 from typing import Any
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 from httpx import Client as SyncHttpxClient
@@ -282,3 +282,50 @@ def test_httpx_client_base_url_isolation() -> None:
     assert str(postgrest.base_url).rstrip("/").endswith("/rest/v1"), (
         "PostgREST base_url was mutated after accessing functions"
     )
+
+
+def test_storage_upload_auth_headers_with_shared_httpx() -> None:
+    """When a shared httpx_client (without auth headers) is passed to the
+    Supabase client, storage upload requests must still carry ``apiKey``
+    and ``Authorization``.
+
+    Regression guard for https://github.com/supabase/supabase-py/issues/1244
+    """
+    url = os.environ["SUPABASE_TEST_URL"]
+    key = os.environ["SUPABASE_TEST_KEY"]
+
+    httpx_client = SyncHttpxClient()
+    options = ClientOptions(httpx_client=httpx_client)
+    client = create_client(url, key, options)
+
+    proxy = client.storage.from_("test-bucket")
+
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {"Key": "test-bucket/file.txt"}
+    mock_response.raise_for_status = MagicMock()
+
+    with patch.object(httpx_client, "request") as mock_req:
+        mock_req.return_value = mock_response
+
+        proxy.upload(
+            "file.txt",
+            b"hello",
+            {"content-type": "text/plain"},
+        )
+
+        _, kwargs = mock_req.call_args
+        sent_headers = kwargs["headers"]
+
+        # self._headers is httpx.Headers; **unpack yields lowercase keys
+        assert sent_headers.get("apikey") == key or sent_headers.get("apiKey") == key, (
+            f"apiKey missing from storage upload request: {sent_headers}"
+        )
+        authz = sent_headers.get("authorization") or sent_headers.get("Authorization")
+        assert authz == f"Bearer {key}", (
+            f"Authorization missing from storage upload request: {sent_headers}"
+        )
+
+    # Verify the shared httpx client was NOT polluted
+    assert httpx_client.headers.get("apiKey") is None
+    assert httpx_client.headers.get("Authorization") is None
