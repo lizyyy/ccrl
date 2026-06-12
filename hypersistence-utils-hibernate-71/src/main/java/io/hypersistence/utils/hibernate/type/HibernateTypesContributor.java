@@ -63,12 +63,48 @@ public class HibernateTypesContributor implements TypeContributor {
                 return value;
             }
             if(value instanceof Class) {
-                return ReflectionUtils.newInstance((Class) value);
+                Class<?> clazz = (Class<?>) value;
+                if(!Predicate.class.isAssignableFrom(clazz)) {
+                    throw new HibernateException(
+                        String.format(
+                            "The class [%s] configured for the [%s] setting does not implement java.util.function.Predicate!",
+                            clazz.getName(), TYPES_CONTRIBUTOR_FILTER
+                        )
+                    );
+                }
+                return ReflectionUtils.newInstance(clazz);
             }
             if(value instanceof String) {
-                return ReflectionUtils.newInstance(
-                    ReflectionUtils.getClass((String) value)
-                );
+                String className = (String) value;
+                Class<?> clazz;
+                try {
+                    clazz = ReflectionUtils.getClass(className);
+                } catch (Exception e) {
+                    throw new HibernateException(
+                        String.format(
+                            "The class [%s] configured for the [%s] setting was not found!",
+                            className, TYPES_CONTRIBUTOR_FILTER
+                        ), e
+                    );
+                }
+                if(!Predicate.class.isAssignableFrom(clazz)) {
+                    throw new HibernateException(
+                        String.format(
+                            "The class [%s] configured for the [%s] setting does not implement java.util.function.Predicate!",
+                            className, TYPES_CONTRIBUTOR_FILTER
+                        )
+                    );
+                }
+                try {
+                    return ReflectionUtils.newInstance(clazz);
+                } catch (Exception e) {
+                    throw new HibernateException(
+                        String.format(
+                            "The class [%s] configured for the [%s] setting could not be instantiated!",
+                            className, TYPES_CONTRIBUTOR_FILTER
+                        ), e
+                    );
+                }
             }
             throw new HibernateException(
                 String.format("The value of the [%s] setting is not supported!", TYPES_CONTRIBUTOR_FILTER)
