@@ -263,7 +263,7 @@ async fn run_tunnel(proto: &str, args: TunnelArgs) -> error::Result<()> {
             cfg.region.as_deref(),
             cfg.insecure,
         )
-        .await;
+        .await?;
     }
 
     cfg.validate()?;
@@ -305,7 +305,7 @@ async fn run_p2p(args: P2pArgs) -> error::Result<()> {
             cfg.region.as_deref(),
             cfg.insecure,
         )
-        .await;
+        .await?;
     }
 
     cfg.validate()?;
@@ -343,7 +343,7 @@ async fn run_start(args: StartArgs) -> error::Result<()> {
     // Apply region from config (no CLI --region flag for `start`).
     if cfg.region.is_some() {
         cfg.server =
-            regions::resolve_server(&cfg.server, None, cfg.region.as_deref(), cfg.insecure).await;
+            regions::resolve_server(&cfg.server, None, cfg.region.as_deref(), cfg.insecure).await?;
     }
 
     cfg.validate()?;
@@ -442,7 +442,7 @@ async fn run_setup() -> error::Result<()> {
 
         // Auto: probe all regions, pick nearest
         "" | "auto" => {
-            let srv = regions::auto_select_nearest().await;
+            let srv = regions::auto_select_nearest().await?;
             term.write_line(&format!("  Server set to: {srv}"))?;
             (srv, Some("auto".to_string()))
         }

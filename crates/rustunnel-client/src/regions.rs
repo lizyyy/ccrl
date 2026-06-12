@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::error;
+
 // ── types ─────────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,9 +142,12 @@ async fn fetch_regions(host: &str, insecure: bool) -> Result<Vec<RegionInfo>, re
 // ── latency probing ───────────────────────────────────────────────────────────
 
 /// TCP-connect to host:port and return the round-trip time.
-/// Returns 10 s on timeout or connection error so that unreachable regions
-/// never win the auto-select.
-async fn probe_latency(host: &str, port: u16) -> Duration {
+///
+/// Returns `Some(rtt)` when the connection succeeds, and `None` when it times
+/// out or is refused. Unreachable regions report `None` so the caller can
+/// exclude them from auto-select entirely (rather than letting a sentinel
+/// latency make a dead edge look merely "slow").
+async fn probe_latency(host: &str, port: u16) -> Option<Duration> {
     let addr = format!("{host}:{port}");
     let start = Instant::now();
     match tokio::time::timeout(
@@ -151,13 +156,37 @@ async fn probe_latency(host: &str, port: u16) -> Duration {
     )
     .await
     {
-        Ok(Ok(_)) => start.elapsed(),
-        _ => Duration::from_secs(10),
+        Ok(Ok(_)) => Some(start.elapsed()),
+        _ => None,
     }
 }
 
+/// Pick the nearest *reachable* region from a set of probe results.
+///
+/// Regions whose probe returned `None` (timed out or refused) are excluded, so
+/// an unreachable edge can never be selected. Returns an error when no region
+/// was reachable, instead of silently handing back a dead edge.
+fn pick_nearest<'a>(
+    regions: &'a [RegionInfo],
+    latencies: &[Option<Duration>],
+) -> error::Result<(&'a RegionInfo, Duration)> {
+    regions
+        .iter()
+        .zip(latencies.iter())
+        .filter_map(|(r, &d)| d.map(|rtt| (r, rtt)))
+        .min_by_key(|(_, rtt)| rtt.as_millis())
+        .ok_or_else(|| {
+            error::Error::Connection(
+                "auto-select found no reachable region (all edges timed out or \
+                 refused the connection); pass --server <host:port> or \
+                 --region <eu|us|ap> to choose an edge manually"
+                    .into(),
+            )
+        })
+}
+
 /// Probe all regions in parallel and return the server address of the nearest.
-async fn auto_select(bootstrap_host: &str, insecure: bool) -> String {
+async fn auto_select(bootstrap_host: &str, insecure: bool) -> error::Result<String> {
     let regions = load_regions(bootstrap_host, insecure).await;
 
     eprint!("  Selecting nearest region…");
@@ -173,21 +202,24 @@ async fn auto_select(bootstrap_host: &str, insecure: bool) -> String {
 
     let latencies = futures_util::future::join_all(probes).await;
 
-    // Print all results on one line
+    // Print all results on one line ("timeout" marks unreachable edges).
     for (r, d) in regions.iter().zip(latencies.iter()) {
-        eprint!(" {} {}ms ·", r.id, d.as_millis());
+        match d {
+            Some(d) => eprint!(" {} {}ms ·", r.id, d.as_millis()),
+            None => eprint!(" {} timeout ·", r.id),
+        }
     }
 
-    let (best, best_ms) = regions
-        .iter()
-        .zip(latencies.iter())
-        .min_by_key(|(_, d)| d.as_millis())
-        .map(|(r, d)| (r, d.as_millis()))
-        .expect("region list is never empty");
-
-    eprintln!(" → {} ({}) {}ms", best.id, best.location, best_ms);
-
-    format!("{}:{}", best.host, best.control_port)
+    match pick_nearest(&regions, &latencies) {
+        Ok((best, rtt)) => {
+            eprintln!(" → {} ({}) {}ms", best.id, best.location, rtt.as_millis());
+            Ok(format!("{}:{}", best.host, best.control_port))
+        }
+        Err(e) => {
+            eprintln!(" → no reachable region");
+            Err(e)
+        }
+    }
 }
 
 // ── public API ────────────────────────────────────────────────────────────────
@@ -212,7 +244,7 @@ pub fn server_for_region(region_id: &str) -> Option<String> {
 ///
 /// This is the same logic as `auto_select` but exposed for use by the setup
 /// wizard (which doesn't have a bootstrap host from config yet).
-pub async fn auto_select_nearest() -> String {
+pub async fn auto_select_nearest() -> error::Result<String> {
     // Use built-in regions directly — during setup there's no config to read.
     let regions = builtin_regions();
 
@@ -230,19 +262,22 @@ pub async fn auto_select_nearest() -> String {
     let latencies = futures_util::future::join_all(probes).await;
 
     for (r, d) in regions.iter().zip(latencies.iter()) {
-        eprint!(" {} {}ms ·", r.id, d.as_millis());
+        match d {
+            Some(d) => eprint!(" {} {}ms ·", r.id, d.as_millis()),
+            None => eprint!(" {} timeout ·", r.id),
+        }
     }
 
-    let (best, best_ms) = regions
-        .iter()
-        .zip(latencies.iter())
-        .min_by_key(|(_, d)| d.as_millis())
-        .map(|(r, d)| (r, d.as_millis()))
-        .expect("region list is never empty");
-
-    eprintln!(" → {} ({}) {}ms", best.id, best.location, best_ms);
-
-    format!("{}:{}", best.host, best.control_port)
+    match pick_nearest(&regions, &latencies) {
+        Ok((best, rtt)) => {
+            eprintln!(" → {} ({}) {}ms", best.id, best.location, rtt.as_millis());
+            Ok(format!("{}:{}", best.host, best.control_port))
+        }
+        Err(e) => {
+            eprintln!(" → no reachable region");
+            Err(e)
+        }
+    }
 }
 
 /// Resolve the control-plane server address to connect to.
@@ -258,7 +293,7 @@ pub async fn resolve_server(
     region_flag: Option<&str>,
     config_region: Option<&str>,
     insecure: bool,
-) -> String {
+) -> error::Result<String> {
     let effective = region_flag.or(config_region);
 
     match effective {
@@ -268,7 +303,7 @@ pub async fn resolve_server(
             let regions = load_regions(host, insecure).await;
             if let Some(info) = regions.iter().find(|ri| ri.id == r) {
                 eprintln!("  Region: {} ({})", info.name, info.location);
-                return format!("{}:{}", info.host, info.control_port);
+                return Ok(format!("{}:{}", info.host, info.control_port));
             }
             // Unknown ID — warn and fall back to auto-select
             eprintln!("  Unknown region '{r}', falling back to auto-select");
@@ -282,6 +317,54 @@ pub async fn resolve_server(
         }
 
         // No preference: return config.server unchanged (backward compat)
-        None => config_server.to_string(),
+        None => Ok(config_server.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn region(id: &str) -> RegionInfo {
+        RegionInfo {
+            id: id.into(),
+            name: id.to_uppercase(),
+            location: format!("{id}-loc"),
+            host: format!("{id}.edge.rustunnel.com"),
+            control_port: 4040,
+        }
+    }
+
+    #[test]
+    fn pick_nearest_errors_when_all_regions_unreachable() {
+        let regions = vec![region("eu"), region("us"), region("ap")];
+        let latencies = vec![None, None, None];
+
+        let err = pick_nearest(&regions, &latencies).unwrap_err();
+        assert!(matches!(err, error::Error::Connection(_)));
+    }
+
+    #[test]
+    fn pick_nearest_skips_unreachable_regions() {
+        // Only the middle region answered; the unreachable ones must never win.
+        let regions = vec![region("eu"), region("us"), region("ap")];
+        let latencies = vec![None, Some(Duration::from_millis(50)), None];
+
+        let (best, rtt) = pick_nearest(&regions, &latencies).unwrap();
+        assert_eq!(best.id, "us");
+        assert_eq!(rtt, Duration::from_millis(50));
+    }
+
+    #[test]
+    fn pick_nearest_picks_lowest_latency_reachable_region() {
+        let regions = vec![region("eu"), region("us"), region("ap")];
+        let latencies = vec![
+            Some(Duration::from_millis(120)),
+            Some(Duration::from_millis(30)),
+            Some(Duration::from_millis(80)),
+        ];
+
+        let (best, _) = pick_nearest(&regions, &latencies).unwrap();
+        assert_eq!(best.id, "us");
     }
 }
