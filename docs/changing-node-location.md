@@ -85,11 +85,9 @@ Checking npm install destination...
 Now let's switch over. Delete everything from the old location. Delete all the global npm packages _except_ npm itself, then delete npm, then delete node.
 
 ```console
-npm uninstall --global @shadowspawn/forest-arborist
-
-npm uninstall --global npm
-
-brew uninstall node
+% npm uninstall --global @shadowspawn/forest-arborist
+% npm uninstall --global npm
+% brew uninstall node
 ```
 
 Check the active binaries are now the ones installed by `n`:
@@ -102,13 +100,32 @@ Check the active binaries are now the ones installed by `n`:
 /usr/local/bin/npx
 ```
 
-And lastly, reinstall the global npm packages you started with:
+Run `n doctor` again to confirm the warnings are gone and the `n` installed version is now found first:
+```console
+% n doctor
+<...>
+
+CHECKS
+
+Checking n install destination is in PATH...
+good
+
+Checking n install destination priority in PATH...
+good
+
+Checking npm install destination...
+good
+
+<...>
 ```
+
+And lastly, reinstall the global npm packages you noted earlier:
+```console
 % npm prefix --global
 /usr/local
 % npm install --global npm@latest
 % npm install --global @shadowspawn/forest-arborist
-% npm list -g
+% npm list --global
 /usr/local/lib
 ├── @shadowspawn/forest-arborist@12.0.0
 └── npm@10.5.0

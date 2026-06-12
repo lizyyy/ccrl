@@ -101,6 +101,8 @@ You have a problem with multiple versions if after installing node you see the "
       active : v21.7.3 at /opt/homebrew/bin/node
 ```
 
+Run `n doctor` to diagnose `PATH` ordering problems like this, and to confirm the switch once you have only the `n` installed version.
+
 ## Installing Node.js Versions
 
 Simply execute `n <version>` to download and install a version of Node.js. If `<version>` has already been downloaded, `n` will install from its cache.
