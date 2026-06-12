@@ -197,7 +197,7 @@ Or execute a command with `PATH` modified so `node` and `npm` will be from the d
 
 ## Preserving npm
 
-A Node.js install normally also includes `npm`,  `npx`, and `corepack`, but you may wish to preserve your current (especially newer) versions using `--preserve`:
+A Node.js install normally also includes `npm`, `npx`, and `corepack`, but you may wish to preserve your current (especially newer) versions using `--preserve`:
 
     $ npm install -g npm@latest
     ...
@@ -209,7 +209,17 @@ A Node.js install normally also includes `npm`,  `npx`, and `corepack`, but you 
     $ npm --version
     6.13.7
 
-You can make this the default by setting the environment variable to a non-empty string. There are separate environment variables for `npm` and `corepack`:
+`--preserve` (and `-p`) preserve **all three**: `npm`, `npx`, and `corepack`. The files affected are:
+
+| File | Preserved by |
+|------|-------------|
+| `bin/npm` | `N_PRESERVE_NPM` |
+| `bin/npx` | `N_PRESERVE_NPM` |
+| `lib/node_modules/npm` | `N_PRESERVE_NPM` |
+| `bin/corepack` | `N_PRESERVE_COREPACK` |
+| `lib/node_modules/corepack` | `N_PRESERVE_COREPACK` |
+
+You can make preserve the default by setting environment variables to a non-empty string. There are separate environment variables for `npm` (and `npx`) and for `corepack`:
 
     export N_PRESERVE_NPM=1
     export N_PRESERVE_COREPACK=1
@@ -218,6 +228,8 @@ You can be explicit to get the desired behaviour whatever the environment variab
 
     n --preserve nightly
     n --no-preserve latest
+
+`--no-preserve` clears both `N_PRESERVE_NPM` and `N_PRESERVE_COREPACK`, so `npm`, `npx`, and `corepack` will all be installed from the downloaded Node.js version.
 
 ## Miscellaneous
 
