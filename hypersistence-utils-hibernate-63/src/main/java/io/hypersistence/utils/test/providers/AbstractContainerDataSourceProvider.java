@@ -12,24 +12,27 @@ import java.util.Collections;
  */
 public abstract class AbstractContainerDataSourceProvider implements DataSourceProvider {
 
-    private JdbcDatabaseContainer container;
+    private volatile JdbcDatabaseContainer container;
+
+    private final Object containerLock = new Object();
 
     public JdbcDatabaseContainer getContainer() {
         return container;
     }
 
     public void initContainer(String username, String password) {
-        container = (JdbcDatabaseContainer) newJdbcDatabaseContainer()
+        JdbcDatabaseContainer newContainer = (JdbcDatabaseContainer) newJdbcDatabaseContainer()
             .withReuse(true)
             .withEnv(Collections.singletonMap("ACCEPT_EULA", "Y"))
             .withTmpFs(Collections.singletonMap("/testtmpfs", "rw"));
         if (supportsDatabaseName()) {
-            container.withDatabaseName("high-performance-java-persistence");
+            newContainer.withDatabaseName("high-performance-java-persistence");
         }
         if (supportsCredentials()) {
-            container.withUsername(username).withPassword(password);
+            newContainer.withUsername(username).withPassword(password);
         }
-        container.start();
+        newContainer.start();
+        container = newContainer;
     }
 
     @Override
@@ -39,7 +42,11 @@ public abstract class AbstractContainerDataSourceProvider implements DataSourceP
             return dataSource;
         } catch (SQLException e) {
             if (container == null) {
-                initContainer(username(), password());
+                synchronized (containerLock) {
+                    if (container == null) {
+                        initContainer(username(), password());
+                    }
+                }
             }
             return newDataSource();
         }
