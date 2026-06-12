@@ -38,6 +38,7 @@ extern "C" {
 #define DNS_MAX_SERVERS 64
 #define DNS_MAX_SERVER_NAME_LEN 128
 #define DNS_MAX_PTR_LEN 128
+#define DNS_MAX_PTR_HOSTNAME_NUM 8
 #define DNS_MAX_IPSET_NAMELEN 32
 #define DNS_MAX_NFTSET_FAMILYLEN 8
 #define DNS_MAX_NFTSET_NAMELEN 256
@@ -357,6 +358,8 @@ struct dns_ptr {
 	struct hlist_node node;
 	char ptr_domain[DNS_MAX_PTR_LEN];
 	char hostname[DNS_MAX_CNAME_LEN];
+	char hostnames[DNS_MAX_PTR_HOSTNAME_NUM][DNS_MAX_CNAME_LEN];
+	int hostname_num;
 	char is_dynamic;
 	char is_soa;
 };

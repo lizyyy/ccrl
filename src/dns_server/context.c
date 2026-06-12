@@ -343,8 +343,15 @@ static int _dns_add_rrs(struct dns_server_post_context *context)
 	int has_soa = request->has_soa;
 	char *domain = request->domain;
 	if (request->has_ptr) {
-		/* add PTR record */
-		ret = dns_add_PTR(context->packet, DNS_RRS_AN, request->domain, request->ip_ttl, request->ptr_hostname);
+		/* add PTR record(s) — support multiple hostnames per IP */
+		if (request->ptr_hostname_num > 0) {
+			for (int i = 0; i < request->ptr_hostname_num; i++) {
+				ret |= dns_add_PTR(context->packet, DNS_RRS_AN, request->domain, request->ip_ttl,
+						   request->ptr_hostnames[i]);
+			}
+		} else {
+			ret = dns_add_PTR(context->packet, DNS_RRS_AN, request->domain, request->ip_ttl, request->ptr_hostname);
+		}
 	}
 
 	/* add CNAME record */

@@ -178,6 +178,7 @@ static int dns_server_resolve_callback(const char *domain, dns_result_type rtype
 				request->has_ping_result = 0;
 				request->has_soa = 0;
 				request->has_ptr = 0;
+				request->ptr_hostname_num = 0;
 				request->ping_time = -1;
 				request->ip_ttl = 0;
 			}

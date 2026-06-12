@@ -330,6 +330,8 @@ struct dns_request {
 	int has_ping_tcp;
 	int has_ptr;
 	char ptr_hostname[DNS_MAX_CNAME_LEN];
+	char ptr_hostnames[DNS_MAX_PTR_HOSTNAME_NUM][DNS_MAX_CNAME_LEN];
+	int ptr_hostname_num;
 
 	int has_cname;
 	char cname[DNS_MAX_CNAME_LEN];

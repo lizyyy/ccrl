@@ -218,6 +218,19 @@ int _dns_server_process_ptrs(struct dns_request *request)
 
 	request->has_ptr = 1;
 	safe_strncpy(request->ptr_hostname, ptr->hostname, DNS_MAX_CNAME_LEN);
+
+	/* Copy all hostnames for multi-PTR replies */
+	if (ptr->hostname_num > 0) {
+		request->ptr_hostname_num = ptr->hostname_num;
+		for (int i = 0; i < ptr->hostname_num && i < DNS_MAX_PTR_HOSTNAME_NUM; i++) {
+			safe_strncpy(request->ptr_hostnames[i], ptr->hostnames[i], DNS_MAX_CNAME_LEN);
+		}
+	} else {
+		/* Fallback: single hostname from the legacy field */
+		request->ptr_hostname_num = 1;
+		safe_strncpy(request->ptr_hostnames[0], ptr->hostname, DNS_MAX_CNAME_LEN);
+	}
+
 	return 0;
 errout:
 	return -1;
@@ -317,6 +330,8 @@ out:
 
 	request->has_ptr = 1;
 	safe_strncpy(request->ptr_hostname, full_hostname, DNS_MAX_CNAME_LEN);
+	request->ptr_hostname_num = 1;
+	safe_strncpy(request->ptr_hostnames[0], full_hostname, DNS_MAX_CNAME_LEN);
 clear:
 	return 0;
 errout:

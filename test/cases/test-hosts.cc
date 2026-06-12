@@ -22,7 +22,9 @@
 #include "server.h"
 #include "smartdns/util.h"
 #include "gtest/gtest.h"
+#include <algorithm>
 #include <fstream>
+#include <vector>
 
 class Hosts : public ::testing::Test
 {
@@ -118,12 +120,21 @@ hosts-file /tmp/*.hosts
 
 	ASSERT_TRUE(client.Query("-x 1.1.1.1", 60053));
 	std::cout << client.GetResult() << std::endl;
-	ASSERT_EQ(client.GetAnswerNum(), 1);
+	ASSERT_EQ(client.GetAnswerNum(), 3);
 	EXPECT_EQ(client.GetStatus(), "NOERROR");
 	EXPECT_EQ(client.GetAnswer()[0].GetName(), "1.1.1.1.in-addr.arpa");
 	EXPECT_EQ(client.GetAnswer()[0].GetTTL(), 600);
-	EXPECT_EQ(client.GetAnswer()[0].GetType(), "PTR");
-	EXPECT_EQ(client.GetAnswer()[0].GetData(), "a.com.");
+	/* All hostnames on the hosts line produce PTR records */
+	std::vector<std::string> ptr_names;
+	for (int i = 0; i < client.GetAnswerNum(); i++) {
+		EXPECT_EQ(client.GetAnswer()[i].GetType(), "PTR");
+		ptr_names.push_back(client.GetAnswer()[i].GetData());
+	}
+	std::sort(ptr_names.begin(), ptr_names.end());
+	ASSERT_EQ(ptr_names.size(), 3u);
+	EXPECT_EQ(ptr_names[0], "1.a.com.");
+	EXPECT_EQ(ptr_names[1], "2.a.com.");
+	EXPECT_EQ(ptr_names[2], "a.com.");
 
 	ASSERT_TRUE(client.Query("1.a.com A", 60053));
 	std::cout << client.GetResult() << std::endl;

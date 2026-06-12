@@ -48,7 +48,6 @@ static int _conf_hosts_file_add(const char *file, void *priv)
 	line_no = 0;
 	while (fgets(line, MAX_LINE_LEN, fp)) {
 		line_no++;
-		int is_ptr_add = 0;
 
 		char *token = strtok(line, " \t\n");
 		if (token == NULL) {
@@ -84,17 +83,12 @@ static int _conf_hosts_file_add(const char *file, void *priv)
 				continue;
 			}
 
-			if (is_ptr_add == 1) {
-				continue;
-			}
-
+			/* Add PTR for every hostname (alias); dedup handled inside _conf_ptr_add */
 			ret = _conf_ptr_add(hostname, ip, 0);
 			if (ret != 0) {
 				tlog(TLOG_WARN, "add hosts-file failed at '%s:%d'.", file, line_no);
 				continue;
 			}
-
-			is_ptr_add = 1;
 		}
 	}
 

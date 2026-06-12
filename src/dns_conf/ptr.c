@@ -109,14 +109,41 @@ int _conf_ptr_add(const char *hostname, const char *ip, int is_dynamic)
 		goto errout;
 	}
 
+	/* Dynamic entry: skip if any static hostname already exists */
 	if (is_dynamic == 1 && ptr->is_soa == 0 && ptr->is_dynamic == 0) {
-		/* already set fix PTR, skip */
+		/* already set fixed PTR, skip */
 		return 0;
 	}
 
+	/* Static entry replacing dynamic ones: reset the list */
+	if (is_dynamic == 0 && ptr->is_dynamic == 1 && ptr->is_soa == 0) {
+		ptr->hostname_num = 0;
+		memset(ptr->hostnames, 0, sizeof(ptr->hostnames));
+		memset(ptr->hostname, 0, sizeof(ptr->hostname));
+	}
+
+	/* Check for duplicate hostname (case-insensitive) */
+	for (int i = 0; i < ptr->hostname_num; i++) {
+		if (strncasecmp(ptr->hostnames[i], hostname, DNS_MAX_CNAME_LEN) == 0) {
+			/* Already exists, nothing to do */
+			return 0;
+		}
+	}
+
+	/* First hostname becomes the canonical one */
+	if (ptr->is_soa || ptr->hostname_num == 0) {
+		safe_strncpy(ptr->hostname, hostname, DNS_MAX_CNAME_LEN);
+		ptr->is_soa = 0;
+		ptr->is_dynamic = is_dynamic;
+	}
+
+	/* Add to the multi-hostname list if space remains */
+	if (ptr->hostname_num < DNS_MAX_PTR_HOSTNAME_NUM) {
+		safe_strncpy(ptr->hostnames[ptr->hostname_num], hostname, DNS_MAX_CNAME_LEN);
+		ptr->hostname_num++;
+	}
+
 	ptr->is_dynamic = is_dynamic;
-	ptr->is_soa = 0;
-	safe_strncpy(ptr->hostname, hostname, DNS_MAX_CNAME_LEN);
 
 	return 0;
 
