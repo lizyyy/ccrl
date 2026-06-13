@@ -7,6 +7,8 @@ export MAKE_OPTS="-j 2"
 export CC=cc
 export -n RUBY_CONFIGURE_OPTS
 export -n PKG_CONFIG_PATH
+export -n RUBY_BUILD_OPENSSL_DIAGNOSTICS
+export -n RUBY_BUILD_VENDOR_OPENSSL
 
 setup() {
   mkdir -p "$INSTALL_ROOT"
@@ -635,6 +637,205 @@ ruby-3.2.0: [--prefix=$INSTALL_ROOT,--with-openssl-dir=$TMP/homebrew/opt/openssl
 make -j 2
 make install
 OUT
+}
+
+@test "openssl diagnostics off by default" {
+  cached_tarball "ruby-3.2.0" configure
+
+  stub_repeated uname '-s : echo Linux'
+  stub_repeated brew false
+  stub cc '-xc -E - : echo "OpenSSL 1.0.3a  1 Aug 2023"'
+  stub_repeated pkg-config false
+  stub_make_install
+
+  run_inline_definition <<DEF
+install_package "openssl-1.1.1w" "https://www.openssl.org/source/openssl-1.1.1w.tar.gz" openssl --if needs_openssl_102_300
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/2.0/ruby-3.2.0.tar.gz"
+DEF
+  assert_success
+
+  if echo "$output" | grep -q 'ruby-build\[openssl\]'; then
+    echo "expected no diagnostic output without RUBY_BUILD_OPENSSL_DIAGNOSTICS"
+    return 1
+  fi
+
+  unstub uname
+  unstub brew
+  unstub pkg-config
+  unstub make
+}
+
+@test "openssl diagnostics: system via compiler" {
+  cached_tarball "ruby-3.2.0" configure
+
+  stub_repeated uname '-s : echo Linux'
+  stub_repeated brew false
+  stub cc '-xc -E - : echo "OpenSSL 1.0.3a  1 Aug 2023"'
+  stub_repeated pkg-config false
+  stub_make_install
+
+  RUBY_BUILD_OPENSSL_DIAGNOSTICS=1 run_inline_definition <<DEF
+install_package "openssl-1.1.1w" "https://www.openssl.org/source/openssl-1.1.1w.tar.gz" openssl --if needs_openssl_102_300
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/2.0/ruby-3.2.0.tar.gz"
+DEF
+  assert_success
+
+  assert_output_contains "ruby-build[openssl]: pkg-config did not find a non-Homebrew OpenSSL"
+  assert_output_contains "ruby-build[openssl]: compiler headers report OpenSSL 1.0.3"
+  assert_output_contains "ruby-build[openssl]: system OpenSSL satisfies range; using system"
+
+  unstub uname
+  unstub brew
+  unstub pkg-config
+  unstub make
+}
+
+@test "openssl diagnostics: system via pkg-config" {
+  cached_tarball "ruby-3.2.0" configure
+
+  stub_repeated uname '-s : echo Linux'
+  stub_repeated brew false
+  stub pkg-config \
+    "--variable=prefix openssl : echo '${TMP}/opt/local'" \
+    "--modversion openssl : echo 1.0.2k"
+  stub_make_install
+
+  RUBY_BUILD_OPENSSL_DIAGNOSTICS=1 run_inline_definition <<DEF
+install_package "openssl-1.1.1w" "https://www.openssl.org/source/openssl-1.1.1w.tar.gz" openssl --if needs_openssl_102_300
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/2.0/ruby-3.2.0.tar.gz"
+DEF
+  assert_success
+
+  assert_output_contains "ruby-build[openssl]: pkg-config reports OpenSSL 1.0.2k"
+  assert_output_contains "ruby-build[openssl]: system OpenSSL satisfies range; using system"
+
+  unstub uname
+  unstub brew
+  unstub pkg-config
+  unstub make
+}
+
+@test "openssl diagnostics: forced vendor" {
+  cached_tarball "openssl-1.1.1w" config
+  cached_tarball "ruby-3.2.0" configure
+
+  mkdir -p "${TMP}/ssl/certs"
+  touch "${TMP}/ssl/cert.pem"
+
+  stub_repeated uname '-s : echo Linux'
+  stub_repeated brew false
+  stub openssl "version -d : echo 'OPENSSLDIR: \"${TMP}/ssl\"'"
+  stub_repeated pkg-config false
+  stub_make_install "install_sw"
+  stub_make_install
+
+  mkdir -p "$INSTALL_ROOT"/openssl/ssl
+  RUBY_BUILD_OPENSSL_DIAGNOSTICS=1 RUBY_BUILD_VENDOR_OPENSSL=1 run_inline_definition <<DEF
+install_package "openssl-1.1.1w" "https://www.openssl.org/source/openssl-1.1.1w.tar.gz" openssl --if needs_openssl_102_300
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/2.0/ruby-3.2.0.tar.gz"
+DEF
+  assert_success
+
+  assert_output_contains "ruby-build[openssl]: RUBY_BUILD_VENDOR_OPENSSL is set; forcing vendored build"
+
+  unstub uname
+  unstub brew
+  unstub pkg-config
+  unstub make
+}
+
+@test "openssl diagnostics: user-specified dir" {
+  cached_tarball "ruby-3.2.0" configure
+
+  stub_repeated uname '-s : echo Linux'
+  stub_repeated brew false
+  stub_make_install
+
+  RUBY_BUILD_OPENSSL_DIAGNOSTICS=1 RUBY_CONFIGURE_OPTS="--with-openssl-dir=/custom/openssl" run_inline_definition <<DEF
+install_package "openssl-1.1.1w" "https://www.openssl.org/source/openssl-1.1.1w.tar.gz" openssl --if needs_openssl_102_300
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/2.0/ruby-3.2.0.tar.gz"
+DEF
+  assert_success
+
+  assert_output_contains "ruby-build[openssl]: custom --with-openssl-dir found in RUBY_CONFIGURE_OPTS; skipping detection"
+
+  unstub uname
+  unstub brew
+  unstub make
+}
+
+@test "openssl diagnostics: vendor when system too old" {
+  cached_tarball "openssl-1.1.1w" config
+  cached_tarball "ruby-3.2.0" configure
+
+  mkdir -p "${TMP}/ssl/certs"
+  touch "${TMP}/ssl/cert.pem"
+
+  stub_repeated uname '-s : echo Linux'
+  stub_repeated brew false
+  stub cc '-xc -E - : echo "OpenSSL 1.0.1a  1 Aug 2023"'
+  stub openssl "version -d : echo 'OPENSSLDIR: \"${TMP}/ssl\"'"
+  stub_repeated pkg-config false
+  stub_make_install "install_sw"
+  stub_make_install
+
+  mkdir -p "$INSTALL_ROOT"/openssl/ssl
+  RUBY_BUILD_OPENSSL_DIAGNOSTICS=1 run_inline_definition <<DEF
+install_package "openssl-1.1.1w" "https://www.openssl.org/source/openssl-1.1.1w.tar.gz" openssl --if needs_openssl_102_300
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/2.0/ruby-3.2.0.tar.gz"
+DEF
+  assert_success
+
+  assert_output_contains "ruby-build[openssl]: compiler headers report OpenSSL 1.0.1"
+  assert_output_contains "ruby-build[openssl]: system OpenSSL outside required range"
+  assert_output_contains "ruby-build[openssl]: no Homebrew OpenSSL installations found; vendoring"
+
+  unstub uname
+  unstub brew
+  unstub cc
+  unstub pkg-config
+  unstub make
+}
+
+@test "openssl diagnostics: Homebrew fallback" {
+  cached_tarball "ruby-3.2.0" configure
+
+  local homebrew_prefix="${TMP}/homebrew"
+  executable "${homebrew_prefix}/opt/openssl@3/bin/openssl" <<EXE
+#!/$BASH
+[ "\$1" = "version" ] || exit 1
+echo 'OpenSSL 3.2.1  20 Dec 2019'
+EXE
+  executable "${homebrew_prefix}/opt/openssl@3.0/bin/openssl" <<EXE
+#!/$BASH
+[ "\$1" = "version" ] || exit 1
+echo 'OpenSSL 3.0.2  20 Dec 2019'
+EXE
+
+  stub_repeated uname '-s : echo Linux'
+  stub cc '-xc -E - : echo "OpenSSL 1.0.1a  1 Aug 2023"'
+  stub_repeated brew \
+    'list : printf "openssl@3\nopenssl@3.0"' \
+    "--prefix : if [ \$# -ge 2 ]; then echo '$homebrew_prefix'/opt/\$2; else echo '$homebrew_prefix'; fi " \
+    "--repository : echo '$homebrew_prefix'"
+  stub_repeated pkg-config false
+  stub_make_install
+
+  RUBY_BUILD_OPENSSL_DIAGNOSTICS=1 run_inline_definition <<DEF
+install_package "openssl-1.1.1w" "https://www.openssl.org/source/openssl-1.1.1w.tar.gz" openssl --if needs_openssl:1.1.0-3.0.x
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/2.0/ruby-3.2.0.tar.gz"
+DEF
+  assert_success
+
+  assert_output_contains "ruby-build[openssl]: system OpenSSL outside required range"
+  assert_output_contains "ruby-build[openssl]: found Homebrew OpenSSL:"
+  assert_output_contains "ruby-build[openssl]: selecting Homebrew openssl@3.0 3.0.2"
+
+  unstub uname
+  unstub cc
+  unstub brew
+  unstub pkg-config
+  unstub make
 }
 
 @test "forward extra command-line arguments as configure flags" {

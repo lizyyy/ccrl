@@ -182,6 +182,14 @@ log_notice() {
   echo "ruby-build: $*"
 }
 
+openssl_diagnostic() {
+  local _rc=$?
+  if [ -n "$RUBY_BUILD_OPENSSL_DIAGNOSTICS" ]; then
+    echo "ruby-build[openssl]: $*"
+  fi
+  return $_rc
+}
+
 os_information() {
   if type -p lsb_release >/dev/null; then
     lsb_release -sir | xargs echo
@@ -1179,21 +1187,43 @@ normalize_semver() {
 # If a compatible Homebrew-installed OpenSSL version is found during
 # checking, Ruby will be linked to it and the check will return false.
 needs_openssl() {
-  [ -z "$RUBY_BUILD_VENDOR_OPENSSL" ] || return 0
+  if [ -n "$RUBY_BUILD_VENDOR_OPENSSL" ]; then
+    openssl_diagnostic "RUBY_BUILD_VENDOR_OPENSSL is set; forcing vendored build"
+    return 0
+  fi
 
-  [[ "$RUBY_CONFIGURE_OPTS ${RUBY_CONFIGURE_OPTS_ARRAY[*]}" != *--with-openssl-dir=* ]] || return 1
+  if [[ "$RUBY_CONFIGURE_OPTS ${RUBY_CONFIGURE_OPTS_ARRAY[*]}" == *--with-openssl-dir=* ]]; then
+    openssl_diagnostic "custom --with-openssl-dir found in RUBY_CONFIGURE_OPTS; skipping detection"
+    return 1
+  fi
 
   local system_version
   if pkgconfig_prefix "openssl" >/dev/null; then
     system_version="$(pkg-config --modversion openssl 2>/dev/null || true)"
+    openssl_diagnostic "pkg-config reports OpenSSL ${system_version}"
+  else
+    openssl_diagnostic "pkg-config did not find a non-Homebrew OpenSSL"
   fi
-  if [ -z "$system_version" ] && ! has_broken_mac_openssl; then
-    system_version="$(system_openssl_version)"
+  if [ -z "$system_version" ]; then
+    if has_broken_mac_openssl; then
+      openssl_diagnostic "macOS system OpenSSL is unusable (LibreSSL or 0.9.8)"
+    else
+      system_version="$(system_openssl_version)"
+      if [ -n "$system_version" ]; then
+        openssl_diagnostic "compiler headers report OpenSSL ${system_version}"
+      else
+        openssl_diagnostic "no system OpenSSL detected"
+      fi
+    fi
   fi
 
   # With no arguments, any system OpenSSL satisfies the check.
   if [ $# -lt 2 ]; then
-    [ -z "$system_version" ] || return 1
+    if [ -n "$system_version" ]; then
+      openssl_diagnostic "no version range specified; system OpenSSL is sufficient"
+      return 1
+    fi
+    openssl_diagnostic "no version range specified and no system OpenSSL; vendoring"
     return 0
   fi
 
@@ -1201,15 +1231,27 @@ needs_openssl() {
   lower_bound="$(normalize_semver "${2%-*}")"
   upper_bound="${2#*-}"
   upper_bound="$(normalize_semver "${upper_bound//.x/.99}")"
+
+  local system_version_orig="$system_version"
   system_version="$(normalize_semver "$system_version")"
 
+  openssl_diagnostic "required range: ${2} (normalized: ${lower_bound}..${upper_bound}); system ${system_version_orig} (normalized: ${system_version})"
+
   # Return early if system openssl satisfies the requirement.
-  (( system_version < lower_bound || system_version >= upper_bound )) || return 1
+  if ! (( system_version < lower_bound || system_version >= upper_bound )); then
+    openssl_diagnostic "system OpenSSL satisfies range; using system"
+    return 1
+  fi
+  openssl_diagnostic "system OpenSSL outside required range"
 
   # Look for the latest Homebrew-installed OpenSSL that satisfies the requirement
   local brew_installs
   brew_installs="$(homebrew_openssl_versions)"
-  [ -n "$brew_installs" ] || return 0
+  if [ -z "$brew_installs" ]; then
+    openssl_diagnostic "no Homebrew OpenSSL installations found; vendoring"
+    return 0
+  fi
+  openssl_diagnostic "found Homebrew OpenSSL: $(awk '{printf "%s(%s) ", $1, $2}' <<<"$brew_installs")"
 
   # Link to the highest-matching Homebrew OpenSSL
   local versions homebrew_version formula version prefix
@@ -1218,14 +1260,19 @@ needs_openssl() {
   local index="${#versions[@]}"
   while [ $((--index)) -ge 0 ]; do
     homebrew_version="$(normalize_semver "${versions[index]}")"
-    (( homebrew_version >= lower_bound && homebrew_version < upper_bound )) || continue
+    if ! (( homebrew_version >= lower_bound && homebrew_version < upper_bound )); then
+      openssl_diagnostic "Homebrew ${versions[index]} (normalized: ${homebrew_version}) outside range; skipping"
+      continue
+    fi
     while read -r formula version prefix; do
       [ "$version" = "${versions[index]}" ] || continue
+      openssl_diagnostic "selecting Homebrew ${formula} ${version} at ${prefix}"
       log_notice "using $formula from homebrew"
       package_option ruby configure --with-openssl-dir="$prefix"
       return 1
     done <<<"$brew_installs"
   done
+  openssl_diagnostic "no Homebrew OpenSSL satisfies range; vendoring"
 }
 
 # Kept for backward compatibility with 3rd-party Ruby definitions.
