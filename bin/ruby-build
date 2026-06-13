@@ -247,6 +247,33 @@ build_failed() {
         printf "\n"
       fi
     fi
+
+    echo
+    echo "To reproduce this build, run:"
+    local repro_cmd=""
+    local var
+    for var in CC CFLAGS CPPFLAGS LDFLAGS CONFIGURE_OPTS \
+               RUBY_CONFIGURE_OPTS MAKE_OPTS PKG_CONFIG_PATH; do
+      if [ -n "${!var}" ]; then
+        repro_cmd+="$(printf '%s=%q ' "$var" "${!var}")"
+      fi
+    done
+    if [ -n "$MAKE" ] && [ "$MAKE" != "make" ]; then
+      repro_cmd+="$(printf 'MAKE=%q ' "$MAKE")"
+    fi
+    repro_cmd+="ruby-build"
+    [ -n "$KEEP_BUILD_PATH" ] && repro_cmd+=" --keep"
+    [ -n "$VERBOSE" ] && repro_cmd+=" --verbose"
+    [ -n "$HAS_PATCH" ] && repro_cmd+=" --patch"
+    repro_cmd+="$(printf ' %q %q' "${ARGUMENTS[0]}" "$PREFIX_PATH")"
+    if [ "${#EXTRA_ARGUMENTS[@]}" -gt 0 ]; then
+      repro_cmd+=" --"
+      local arg
+      for arg in "${EXTRA_ARGUMENTS[@]}"; do
+        repro_cmd+="$(printf ' %q' "$arg")"
+      done
+    fi
+    printf "  %s\n" "$repro_cmd"
   } >&3
   exit 1
 }

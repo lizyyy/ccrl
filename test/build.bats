@@ -1215,6 +1215,74 @@ DEF
   assert_failure "ruby-build: TMPDIR=$TMPDIR is set to a non-accessible location"
 }
 
+@test "build failure reports reproduce command" {
+  cached_tarball "ruby-3.2.0" configure
+  unset CC MAKE_OPTS
+
+  stub_repeated uname '* : case "$1" in -*m*) echo x86_64;; *) echo Linux;; esac'
+  stub_repeated brew false
+  stub_repeated make ' : exit 1'
+
+  run_inline_definition <<DEF
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/ruby-3.2.0.tar.gz"
+DEF
+  assert_failure
+  assert_output_contains "BUILD FAILED"
+  assert_output_contains "To reproduce this build, run:"
+  assert_output_contains "ruby-build ${TMP}/build-definition ${INSTALL_ROOT}"
+}
+
+@test "build failure reproduce command includes environment variables" {
+  cached_tarball "ruby-3.2.0" configure
+  export CC=clang
+  export RUBY_CONFIGURE_OPTS=--disable-install-doc
+  unset MAKE_OPTS
+
+  stub_repeated uname '* : case "$1" in -*m*) echo x86_64;; *) echo Linux;; esac'
+  stub_repeated brew false
+  stub_repeated make ' : exit 1'
+
+  run_inline_definition <<DEF
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/ruby-3.2.0.tar.gz"
+DEF
+  assert_failure
+  assert_output_contains "CC=clang"
+  assert_output_contains "RUBY_CONFIGURE_OPTS=--disable-install-doc"
+}
+
+@test "build failure reproduce command includes flags" {
+  cached_tarball "ruby-3.2.0" configure
+  unset CC MAKE_OPTS
+
+  stub_repeated uname '* : case "$1" in -*m*) echo x86_64;; *) echo Linux;; esac'
+  stub_repeated brew false
+  stub_repeated make ' : exit 1'
+
+  cat > "${TMP}/build-definition" <<DEF
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/ruby-3.2.0.tar.gz"
+DEF
+  run ruby-build --keep "${TMP}/build-definition" "$INSTALL_ROOT"
+  assert_failure
+  assert_output_contains "ruby-build --keep"
+}
+
+@test "build failure reproduce command includes non-default MAKE" {
+  cached_tarball "ruby-3.2.0" configure
+  export MAKE=gmake
+  unset CC MAKE_OPTS
+
+  stub_repeated uname '* : case "$1" in -*m*) echo x86_64;; *) echo Linux;; esac'
+  stub_repeated brew false
+  stub_repeated gmake ' : exit 1'
+
+  run_inline_definition <<DEF
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/ruby-3.2.0.tar.gz"
+DEF
+  assert_failure
+  assert_output_contains "MAKE=gmake"
+  assert_output_contains "ruby-build ${TMP}/build-definition ${INSTALL_ROOT}"
+}
+
 @test "does not initialize LDFLAGS directories" {
   cached_tarball "ruby-3.2.0" configure
 
