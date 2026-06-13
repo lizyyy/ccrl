@@ -75,6 +75,71 @@ DEF
   unstub git
 }
 
+@test "fetching from git repository with custom clone depth" {
+  stub git "clone --depth 10 --single-branch --branch master http://example.com/packages/package.git package-dev : mkdir package-dev"
+
+  RUBY_BUILD_GIT_CLONE_DEPTH=10 run_inline_definition <<DEF
+install_git "package-dev" "http://example.com/packages/package.git" master copy
+DEF
+  assert_success
+  assert_output_contains "Cloning http://example.com/packages/package.git..."
+  unstub git
+}
+
+@test "fetching from git repository with full clone depth" {
+  stub git "clone --single-branch --branch master http://example.com/packages/package.git package-dev : mkdir package-dev"
+
+  RUBY_BUILD_GIT_CLONE_DEPTH=0 run_inline_definition <<DEF
+install_git "package-dev" "http://example.com/packages/package.git" master copy
+DEF
+  assert_success
+  assert_output_contains "Cloning http://example.com/packages/package.git..."
+  unstub git
+}
+
+@test "custom clone depth is ignored at specific ref" {
+  stub git \
+    "clone --single-branch --branch my-branch http://example.com/packages/package.git package-dev : mkdir package-dev" \
+    "-C package-dev checkout -q deadbeef : true"
+
+  RUBY_BUILD_GIT_CLONE_DEPTH=10 run_inline_definition <<DEF
+install_git "package-dev" "http://example.com/packages/package.git" my-branch@deadbeef copy
+DEF
+  assert_success
+  assert_output_contains "Cloning http://example.com/packages/package.git..."
+  unstub git
+}
+
+@test "updating existing git repository with custom clone depth" {
+  mkdir -p "${RUBY_BUILD_BUILD_PATH}/package-dev"
+  stub git \
+    "-C package-dev fetch --depth 10 origin +master : true" \
+    "-C package-dev checkout -q -B master origin/master : true"
+
+  RUBY_BUILD_GIT_CLONE_DEPTH=10 run_inline_definition <<DEF
+install_git "package-dev" "http://example.com/packages/package.git" master copy
+DEF
+  assert_success
+  assert_output_contains "Cloning http://example.com/packages/package.git..."
+  unstub git
+}
+
+@test "updating existing git repository with full clone depth" {
+  mkdir -p "${RUBY_BUILD_BUILD_PATH}/package-dev"
+  stub git \
+    "-C package-dev fetch origin +master : true" \
+    "-C package-dev checkout -q -B master origin/master : true"
+
+  export RUBY_BUILD_GIT_CLONE_DEPTH=0
+  run_inline_definition <<DEF
+install_git "package-dev" "http://example.com/packages/package.git" master copy
+DEF
+  unset RUBY_BUILD_GIT_CLONE_DEPTH
+  assert_success
+  assert_output_contains "Cloning http://example.com/packages/package.git..."
+  unstub git
+}
+
 @test "updating existing git repository at specific ref" {
   mkdir -p "${RUBY_BUILD_BUILD_PATH}/package-dev"
   stub git \

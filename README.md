@@ -149,6 +149,7 @@ The build process may be configured through the following environment variables:
 | `CLICOLOR_FORCE`                | Use ANSI colors in output even when not connected to a terminal.                                 |
 | `RUBY_REPO`                     | The URL of the git repository to use when building `ruby-dev`                                    |
 | `RUBY_REF`                      | The git branch (or revision) to use when building `ruby-dev`, e.g. `some-branch@af12decf`        |
+| `RUBY_BUILD_GIT_CLONE_DEPTH`    | Clone depth for git-based installs. Defaults to `1` (shallow). Set to `0` for full history.      |
 
 #### Applying Patches
 

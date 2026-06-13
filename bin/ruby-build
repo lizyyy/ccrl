@@ -583,6 +583,12 @@ fetch_git() {
   local depth_args=("--depth" "1")
   if [[ -n "${git_sha}" ]]; then
     depth_args=()
+  elif [[ -n "${RUBY_BUILD_GIT_CLONE_DEPTH}" ]]; then
+    if [[ "${RUBY_BUILD_GIT_CLONE_DEPTH}" -gt 0 ]] 2>/dev/null; then
+      depth_args=("--depth" "${RUBY_BUILD_GIT_CLONE_DEPTH}")
+    else
+      depth_args=()
+    fi
   fi
 
   log_info "Cloning ${git_url}..."

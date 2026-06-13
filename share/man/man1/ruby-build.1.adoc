@@ -191,6 +191,12 @@ $ rbenv install 3.3.11
 *RUBY_MAKE_INSTALL_OPTS*::
   Additional "make install" arguments that apply only to Ruby source
 
+*RUBY_BUILD_GIT_CLONE_DEPTH* (default: 1)::
+  Clone depth for git-based installs. Set to a positive integer for a custom
+  shallow depth, or to `0` for a full (unshallow) clone. When building a
+  definition that specifies a commit SHA via the `branch@sha` syntax, this
+  variable is ignored and a full clone is always performed.
+
 *NO_COLOR* (default: allow colors when connected to terminal)::
   Disable ANSI colors in output
 
