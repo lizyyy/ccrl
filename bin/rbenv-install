@@ -182,6 +182,11 @@ PREFIX="${RBENV_ROOT}/versions/${VERSION_NAME}"
 if [ -d "${PREFIX}/bin" ]; then
   if [ -z "$FORCE" ] && [ -z "$SKIP_EXISTING" ]; then
     echo "rbenv: $PREFIX already exists" >&2
+    if [ -x "${PREFIX}/bin/ruby" ]; then
+      echo "rbenv: it looks like Ruby is already installed (bin/ruby present)" >&2
+    else
+      echo "rbenv: however, bin/ruby is not found; this may be an incomplete or failed installation" >&2
+    fi
     if [ ! -t 0 ]; then
       echo "rbenv: must use \`--force' or \`--skip-existing' in non-interactive mode" >&2
       exit 1
@@ -197,6 +202,11 @@ if [ -d "${PREFIX}/bin" ]; then
     # not force installation of existing versions, we just `exit 0` here to
     # leave things happy
     exit 0
+  fi
+elif [ -d "${PREFIX}" ]; then
+  if [ -z "$FORCE" ]; then
+    echo "rbenv: $PREFIX already exists, but bin/ directory is missing (likely from a previously failed build)" >&2
+    echo "rbenv: continuing with installation..." >&2
   fi
 fi
 

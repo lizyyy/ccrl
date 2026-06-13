@@ -62,6 +62,101 @@ OUT
   unstub rbenv-local
 }
 
+@test "install existing complete version in non-interactive mode" {
+  stub_ruby_build 'echo 2.1.2'
+  mkdir -p "${RBENV_ROOT}/versions/2.1.2/bin"
+  touch "${RBENV_ROOT}/versions/2.1.2/bin/ruby"
+  chmod +x "${RBENV_ROOT}/versions/2.1.2/bin/ruby"
+
+  run rbenv-install 2.1.2
+  assert_failure
+  assert_output_contains "already exists"
+  assert_output_contains "it looks like Ruby is already installed (bin/ruby present)"
+  assert_output_contains "must use \`--force' or \`--skip-existing' in non-interactive mode"
+
+  unstub ruby-build
+}
+
+@test "install existing incomplete version in non-interactive mode" {
+  stub_ruby_build 'echo 2.1.2'
+  mkdir -p "${RBENV_ROOT}/versions/2.1.2/bin"
+
+  run rbenv-install 2.1.2
+  assert_failure
+  assert_output_contains "already exists"
+  assert_output_contains "bin/ruby is not found; this may be an incomplete or failed installation"
+  assert_output_contains "must use \`--force' or \`--skip-existing' in non-interactive mode"
+
+  unstub ruby-build
+}
+
+@test "install --skip-existing with existing version" {
+  stub_ruby_build 'echo 2.1.2'
+  mkdir -p "${RBENV_ROOT}/versions/2.1.2/bin"
+  touch "${RBENV_ROOT}/versions/2.1.2/bin/ruby"
+  chmod +x "${RBENV_ROOT}/versions/2.1.2/bin/ruby"
+
+  run rbenv-install --skip-existing 2.1.2
+  assert_success ""
+
+  unstub ruby-build
+}
+
+@test "install --force with existing version" {
+  stub_ruby_build 'echo 2.1.2' 'echo ruby-build "$@"'
+  mkdir -p "${RBENV_ROOT}/versions/2.1.2/bin"
+  touch "${RBENV_ROOT}/versions/2.1.2/bin/ruby"
+  chmod +x "${RBENV_ROOT}/versions/2.1.2/bin/ruby"
+
+  run rbenv-install --force 2.1.2
+  assert_success "ruby-build 2.1.2 ${RBENV_ROOT}/versions/2.1.2"
+
+  unstub ruby-build
+  unstub rbenv-hooks
+  unstub rbenv-rehash
+}
+
+@test "install with residual directory from failed build" {
+  stub_ruby_build 'echo 2.1.2' 'echo ruby-build "$@"'
+  mkdir -p "${RBENV_ROOT}/versions/2.1.2"
+
+  run rbenv-install 2.1.2
+  assert_success
+  assert_output_contains "bin/ directory is missing (likely from a previously failed build)"
+  assert_output_contains "continuing with installation"
+  assert_output_contains "ruby-build 2.1.2"
+
+  unstub ruby-build
+  unstub rbenv-hooks
+  unstub rbenv-rehash
+}
+
+@test "install --force with residual directory suppresses warning" {
+  stub_ruby_build 'echo 2.1.2' 'echo ruby-build "$@"'
+  mkdir -p "${RBENV_ROOT}/versions/2.1.2"
+
+  run rbenv-install --force 2.1.2
+  assert_success "ruby-build 2.1.2 ${RBENV_ROOT}/versions/2.1.2"
+
+  unstub ruby-build
+  unstub rbenv-hooks
+  unstub rbenv-rehash
+}
+
+@test "install --skip-existing with residual directory proceeds with build" {
+  stub_ruby_build 'echo 2.1.2' 'echo ruby-build "$@"'
+  mkdir -p "${RBENV_ROOT}/versions/2.1.2"
+
+  run rbenv-install --skip-existing 2.1.2
+  assert_success
+  assert_output_contains "bin/ directory is missing"
+  assert_output_contains "ruby-build 2.1.2"
+
+  unstub ruby-build
+  unstub rbenv-hooks
+  unstub rbenv-rehash
+}
+
 @test "list latest versions" {
   stub_ruby_build "--list : echo 2.1.2"
 
