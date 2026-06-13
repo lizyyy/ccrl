@@ -427,5 +427,71 @@ class TestOplogManager(unittest.TestCase):
         self.assertEqual(new_format, self.opman.oplog_progress.get_dict())
 
 
+    def test_gridfs_insert_failure_does_not_advance_checkpoint(self):
+        """Test that a failed GridFS file insert (e.g. missing chunks) does not
+        advance the checkpoint, so the entry is retried on reconnect."""
+        repl_set = ReplicaSetSingle().start()
+        conn = repl_set.client()
+        docman = DocManager()
+        oplog_progress = LockingDict()
+        namespace_config = NamespaceConfig(
+            namespace_options={"test.*": True, "gridfs.*": {"gridfs": True}}
+        )
+        opman = OplogThread(
+            primary_client=conn,
+            doc_managers=(docman,),
+            oplog_progress_dict=oplog_progress,
+            namespace_config=namespace_config,
+        )
+        opman.start()
+
+        # Insert a regular document and wait for checkpoint to advance
+        conn["test"]["test"].insert_one({"test": 1})
+        assert_soon(
+            lambda: opman.checkpoint is not None,
+            "OplogThread never set an initial checkpoint.",
+        )
+        opman.join()
+        checkpoint_before = opman.checkpoint
+
+        # Insert a GridFS file, then delete its chunks to simulate
+        # temporary unavailability
+        fs = gridfs.GridFS(conn["gridfs"], collection="test")
+        file_id = fs.put(b"test data", filename="test.txt")
+        conn["gridfs"]["test.chunks"].delete_many({"files_id": file_id})
+
+        # Insert a regular document after the GridFS file
+        conn["test"]["test"].insert_one({"test": 2})
+
+        # Create a new OplogThread starting from the saved checkpoint
+        docman2 = DocManager()
+        oplog_progress2 = LockingDict()
+        opman2 = OplogThread(
+            primary_client=conn,
+            doc_managers=(docman2,),
+            oplog_progress_dict=oplog_progress2,
+            namespace_config=namespace_config,
+        )
+        opman2.update_checkpoint(checkpoint_before)
+        opman2.start()
+
+        # Wait for the second regular document to be processed
+        assert_soon(
+            lambda: any(d.get("test") == 2 for d in docman2._search()),
+            "Second regular document was never processed.",
+        )
+
+        # Checkpoint must NOT have advanced past the pre-GridFS value
+        self.assertEqual(opman2.checkpoint, checkpoint_before)
+
+        # The GridFS file must NOT be in the doc manager (insert failed)
+        gridfs_docs = [d for d in docman2._search() if "content" in d]
+        self.assertEqual(len(gridfs_docs), 0)
+
+        opman2.join()
+        conn.close()
+        repl_set.stop()
+
+
 if __name__ == "__main__":
     unittest.main()

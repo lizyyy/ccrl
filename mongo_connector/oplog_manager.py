@@ -232,6 +232,7 @@ class OplogThread(threading.Thread):
                 continue
 
             last_ts = None
+            gridfs_entry_failed = False
             remove_inc = 0
             upsert_inc = 0
             update_inc = 0
@@ -257,7 +258,8 @@ class OplogThread(threading.Thread):
                             # update the last_ts on skipped entries to ensure
                             # our checkpoint does not fall off the oplog. This
                             # also prevents reprocessing skipped entries.
-                            last_ts = entry["ts"]
+                            if not gridfs_entry_failed:
+                                last_ts = entry["ts"]
                             continue
 
                         # Sync the current oplog operation
@@ -309,11 +311,15 @@ class OplogThread(threading.Thread):
                                 LOG.exception(
                                     "Unable to process oplog document %r" % entry
                                 )
+                                if is_gridfs_file:
+                                    gridfs_entry_failed = True
                             except errors.ConnectionFailed:
                                 LOG.exception(
                                     "Connection failed while processing oplog "
                                     "document %r" % entry
                                 )
+                                if is_gridfs_file:
+                                    gridfs_entry_failed = True
 
                         if (remove_inc + upsert_inc + update_inc) % 1000 == 0:
                             LOG.debug(
@@ -324,7 +330,8 @@ class OplogThread(threading.Thread):
 
                         LOG.debug("OplogThread: Doc is processed.")
 
-                        last_ts = entry["ts"]
+                        if not gridfs_entry_failed:
+                            last_ts = entry["ts"]
 
                         # update timestamp per batch size
                         # n % -1 (default for self.batch_size) == 0 for all n
