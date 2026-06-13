@@ -271,6 +271,117 @@ class TestMongoDocManagerWithSingleMetaCollection(TestMongoDocManager):
     id_field = "doc_id"
     use_single_meta_collection = True
 
+    def test_bulk_upsert_namespace_isolation(self):
+        """Bulk upsert docs with the same _id into different namespaces.
+
+        Verify that each namespace gets its own metadata entry and data
+        document — they must not overwrite each other.
+        """
+        ns1 = "test.test_include1"
+        ns2 = "test.test_include2"
+
+        # Bulk upsert docs with the same _id into two different namespaces.
+        docs1 = ({"_id": i, "from": "ns1"} for i in range(10))
+        self.choosy_docman.bulk_upsert(docs1, ns1, 1)
+
+        docs2 = ({"_id": i, "from": "ns2"} for i in range(10))
+        self.choosy_docman.bulk_upsert(docs2, ns2, 2)
+
+        # Meta collection should have 20 entries (10 per namespace).
+        meta_coll = self.mongo_conn["__mongo_connector"][
+            self.choosy_docman.meta_collection_name
+        ]
+        meta_docs = list(meta_coll.find())
+        self.assertEqual(len(meta_docs), 20)
+
+        ns1_meta = [d for d in meta_docs if d["ns"] == ns1]
+        ns2_meta = [d for d in meta_docs if d["ns"] == ns2]
+        self.assertEqual(len(ns1_meta), 10)
+        self.assertEqual(len(ns2_meta), 10)
+
+        # Each data collection should have 10 docs with correct content.
+        db1, coll1 = ns1.split(".", 1)
+        db2, coll2 = ns2.split(".", 1)
+        ns1_docs = list(self.mongo_conn[db1][coll1].find())
+        ns2_docs = list(self.mongo_conn[db2][coll2].find())
+        self.assertEqual(len(ns1_docs), 10)
+        self.assertEqual(len(ns2_docs), 10)
+        for doc in ns1_docs:
+            self.assertEqual(doc["from"], "ns1")
+        for doc in ns2_docs:
+            self.assertEqual(doc["from"], "ns2")
+
+    def test_remove_namespace_isolation(self):
+        """Remove a doc from one namespace and verify it does not affect
+        metadata or data in another namespace with the same _id.
+        """
+        ns1 = "test.test_include1"
+        ns2 = "test.test_include2"
+
+        # Upsert docs with the same _id into two different namespaces.
+        self.choosy_docman.upsert({"_id": "same_id", "from": "ns1"}, ns1, 1)
+        self.choosy_docman.upsert({"_id": "same_id", "from": "ns2"}, ns2, 2)
+
+        meta_coll = self.mongo_conn["__mongo_connector"][
+            self.choosy_docman.meta_collection_name
+        ]
+        # Should have 2 meta entries.
+        self.assertEqual(meta_coll.count_documents({}), 2)
+
+        # Remove from ns1 only.
+        self.choosy_docman.remove("same_id", ns1, 3)
+
+        # ns1 meta should be gone.
+        self.assertIsNone(meta_coll.find_one({"doc_id": "same_id", "ns": ns1}))
+        # ns2 meta should still exist.
+        ns2_meta = meta_coll.find_one({"doc_id": "same_id", "ns": ns2})
+        self.assertIsNotNone(ns2_meta)
+
+        # ns1 data doc should be deleted.
+        db1, coll1 = ns1.split(".", 1)
+        self.assertIsNone(
+            self.mongo_conn[db1][coll1].find_one({"_id": "same_id"})
+        )
+        # ns2 data doc should still exist.
+        db2, coll2 = ns2.split(".", 1)
+        ns2_doc = self.mongo_conn[db2][coll2].find_one({"_id": "same_id"})
+        self.assertIsNotNone(ns2_doc)
+        self.assertEqual(ns2_doc["from"], "ns2")
+
+    def test_bulk_upsert_then_remove_namespace_isolation(self):
+        """End-to-end: bulk dump two namespaces with overlapping _ids,
+        then drop one namespace's data and verify the other is intact.
+        """
+        ns1 = "test.test_include1"
+        ns2 = "test.test_include2"
+
+        # Bulk upsert identical _ids into both namespaces.
+        docs1 = ({"_id": "shared_%d" % i, "src": "ns1"} for i in range(5))
+        self.choosy_docman.bulk_upsert(docs1, ns1, 1)
+
+        docs2 = ({"_id": "shared_%d" % i, "src": "ns2"} for i in range(5))
+        self.choosy_docman.bulk_upsert(docs2, ns2, 2)
+
+        meta_coll = self.mongo_conn["__mongo_connector"][
+            self.choosy_docman.meta_collection_name
+        ]
+        self.assertEqual(meta_coll.count_documents({}), 10)
+
+        # Remove all docs from ns1.
+        for i in range(5):
+            self.choosy_docman.remove("shared_%d" % i, ns1, 3)
+
+        # All ns1 meta should be gone, all ns2 meta should remain.
+        self.assertEqual(meta_coll.count_documents({"ns": ns1}), 0)
+        self.assertEqual(meta_coll.count_documents({"ns": ns2}), 5)
+
+        # ns2 data docs should still be present and untouched.
+        db2, coll2 = ns2.split(".", 1)
+        ns2_docs = list(self.mongo_conn[db2][coll2].find())
+        self.assertEqual(len(ns2_docs), 5)
+        for doc in ns2_docs:
+            self.assertEqual(doc["src"], "ns2")
+
 
 if __name__ == "__main__":
     unittest.main()
