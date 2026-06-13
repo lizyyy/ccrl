@@ -57,15 +57,13 @@ def _mo_url(resource, *args):
 
 @atexit.register
 def kill_all():
-    clusters = requests.get(_mo_url("sharded_clusters")).json()
-    repl_sets = requests.get(_mo_url("replica_sets")).json()
-    servers = requests.get(_mo_url("servers")).json()
-    for cluster in clusters["sharded_clusters"]:
-        requests.delete(_mo_url("sharded_clusters", cluster["id"]))
-    for rs in repl_sets["replica_sets"]:
-        requests.delete(_mo_url("relica_sets", rs["id"]))
-    for server in servers["servers"]:
-        requests.delete(_mo_url("servers", server["id"]))
+    for resource in ("sharded_clusters", "replica_sets", "servers"):
+        try:
+            response = requests.get(_mo_url(resource)).json()
+            for item in response.get(resource, []):
+                requests.delete(_mo_url(resource, item["id"]))
+        except Exception:
+            pass
 
 
 class MCTestObject(object):
