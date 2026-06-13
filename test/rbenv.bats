@@ -37,6 +37,28 @@ stub_ruby_build() {
   unstub rbenv-rehash
 }
 
+@test "install with patch file" {
+  stub_ruby_build 'echo 2.1.2' 'echo ruby-build "$@"'
+
+  run rbenv-install --patch=/tmp/fix.patch 2.1.2
+  assert_success "ruby-build --patch=/tmp/fix.patch 2.1.2 ${RBENV_ROOT}/versions/2.1.2"
+
+  unstub ruby-build
+  unstub rbenv-hooks
+  unstub rbenv-rehash
+}
+
+@test "install with multiple patch files" {
+  stub_ruby_build 'echo 2.1.2' 'echo ruby-build "$@"'
+
+  run rbenv-install --patch=/tmp/fix1.patch --patch=/tmp/fix2.patch 2.1.2
+  assert_success "ruby-build --patch=/tmp/fix1.patch --patch=/tmp/fix2.patch 2.1.2 ${RBENV_ROOT}/versions/2.1.2"
+
+  unstub ruby-build
+  unstub rbenv-hooks
+  unstub rbenv-rehash
+}
+
 @test "suggest running rbenv global after install" {
   rm -rf "$RBENV_ROOT/version"
   stub_ruby_build 'echo 2.1.2' 'echo ruby-build "$@"'

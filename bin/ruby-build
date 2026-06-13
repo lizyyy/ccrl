@@ -13,6 +13,7 @@
 #   -d, --dir       Install the Ruby in <prefix>/<definition> instead of <prefix>
 #   -v, --verbose   Verbose mode: forward all build output to stdout/stderr
 #   -p, --patch     Apply a patch from stdin before building
+#                   Optionally accepts a file path: --patch=<file>
 #   -k, --keep      Do not remove source tree after installation
 #   -4, --ipv4      Resolve names to IPv4 addresses only
 #   -6, --ipv6      Resolve names to IPv6 addresses only
@@ -1357,14 +1358,26 @@ build_package_auto_tcltk() {
 }
 
 apply_ruby_patch() {
-  local patchfile
+  local patchfile source
+  local -a sources
   if is_ruby_package "$1"; then
-    patchfile="$(mktemp "${TMP}/ruby-patch.XXXXXX")"
-    cat "${2:--}" >"$patchfile"
+    if [ ${#PATCH_SOURCES[@]} -gt 0 ]; then
+      sources=("${PATCH_SOURCES[@]}")
+    else
+      sources=("-")
+    fi
+    for source in "${sources[@]}"; do
+      if [ "$source" != "-" ] && [ ! -f "$source" ]; then
+        echo "ruby-build: patch file not found: $source" >&2
+        return 1
+      fi
+      patchfile="$(mktemp "${TMP}/ruby-patch.XXXXXX")"
+      cat "$source" >"$patchfile"
 
-    local striplevel=0
-    grep -q '^--- a/' "$patchfile" && striplevel=1
-    log_command patch -p$striplevel --force -i "$patchfile"
+      local striplevel=0
+      grep -q '^--- a/' "$patchfile" && striplevel=1
+      log_command patch -p$striplevel --force -i "$patchfile"
+    done
   fi
 }
 
@@ -1465,6 +1478,7 @@ sort_versions() {
 unset VERBOSE
 unset KEEP_BUILD_PATH
 unset HAS_PATCH
+PATCH_SOURCES=()
 unset IPV4
 unset IPV6
 unset EARLY_EXIT
@@ -1475,6 +1489,26 @@ RUBY_BUILD_INSTALL_PREFIX="$(abs_dirname "$0")/.."
 # shellcheck disable=SC2206
 IFS=: RUBY_BUILD_DEFINITIONS=($RUBY_BUILD_DEFINITIONS ${RUBY_BUILD_ROOT:-$RUBY_BUILD_INSTALL_PREFIX}/share/ruby-build)
 IFS="$OLDIFS"
+
+# Pre-process arguments to extract patch file paths before option parsing.
+_args=()
+for arg; do
+  shift
+  case "$arg" in
+  -- )
+    _args+=("$arg" "$@")
+    break
+    ;;
+  --patch=* )
+    PATCH_SOURCES+=("${arg#--patch=}")
+    _args+=("--patch")
+    ;;
+  * )
+    _args+=("$arg")
+    ;;
+  esac
+done
+set -- "${_args[@]}"
 
 parse_options "$@"
 

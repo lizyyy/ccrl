@@ -165,6 +165,16 @@ $ rbenv install --patch 1.9.3-p429 < <(curl -sSL http://git.io/ruby.patch)
 $ cat fix1.patch fix2.patch | rbenv install --patch 1.9.3-p429
 ```
 
+You can also pass patch file paths directly, which is more convenient in scripts:
+
+```sh
+# applying a patch file by path
+$ rbenv install --patch=/path/to/ruby.patch 1.9.3-p429
+
+# applying multiple patch files
+$ ruby-build --patch=fix1.patch --patch=fix2.patch 3.2.0 /path/to/prefix
+```
+
 #### Checksum Verification
 
 All Ruby definition files bundled with ruby-build include checksums for packages, meaning that all externally downloaded packages are automatically checked for integrity after fetching.

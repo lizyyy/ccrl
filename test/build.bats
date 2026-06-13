@@ -219,6 +219,85 @@ make install
 OUT
 }
 
+@test "apply ruby patch from file path" {
+  cached_tarball "yaml-0.1.6" configure
+  cached_tarball "ruby-3.2.0" configure
+
+  cat > "$TMP/fix.patch" <<PATCH
+diff -pU3 align.c align.c
+--- align.c 2017-09-14 21:09:29.000000000 +0900
++++ align.c 2017-09-15 05:56:46.000000000 +0900
+PATCH
+
+  stub_repeated uname '-s : echo Linux'
+  stub_repeated brew false
+  stub_make_install
+  stub_make_install
+  stub patch ' : echo patch "$@" | sed -E "s/\.[[:alnum:]]+$/.XXX/" >> build.log'
+
+  TMPDIR="$TMP" install_fixture "--patch=$TMP/fix.patch" definitions/needs-yaml
+  assert_success
+
+  unstub uname
+  unstub brew
+  unstub make
+  unstub patch
+
+  assert_build_log <<OUT
+yaml-0.1.6: [--prefix=$INSTALL_ROOT]
+make -j 2
+make install
+patch -p0 --force -i $TMP/ruby-patch.XXX
+ruby-3.2.0: [--prefix=$INSTALL_ROOT,--with-ext=openssl,psych,+]
+make -j 2
+make install
+OUT
+}
+
+@test "apply multiple ruby patches from file paths" {
+  cached_tarball "yaml-0.1.6" configure
+  cached_tarball "ruby-3.2.0" configure
+
+  cat > "$TMP/fix1.patch" <<PATCH
+diff -pU3 align.c align.c
+--- align.c 2017-09-14 21:09:29.000000000 +0900
++++ align.c 2017-09-15 05:56:46.000000000 +0900
+PATCH
+
+  cat > "$TMP/fix2.patch" <<PATCH
+diff -pU3 a/configure b/configure
+--- a/configure 2017-09-14 21:09:29.000000000 +0900
++++ b/configure 2017-09-15 05:56:46.000000000 +0900
+PATCH
+
+  stub_repeated uname '-s : echo Linux'
+  stub_repeated brew false
+  stub_make_install
+  stub_make_install
+  stub patch \
+    ' : echo patch "$@" | sed -E "s/\.[[:alnum:]]+$/.XXX/" >> build.log' \
+    ' : echo patch "$@" | sed -E "s/\.[[:alnum:]]+$/.XXX/" >> build.log'
+
+  TMPDIR="$TMP" install_fixture "--patch=$TMP/fix1.patch" "--patch=$TMP/fix2.patch" definitions/needs-yaml
+  assert_success
+
+  unstub uname
+  unstub brew
+  unstub make
+  unstub patch
+
+  assert_build_log <<OUT
+yaml-0.1.6: [--prefix=$INSTALL_ROOT]
+make -j 2
+make install
+patch -p0 --force -i $TMP/ruby-patch.XXX
+patch -p1 --force -i $TMP/ruby-patch.XXX
+ruby-3.2.0: [--prefix=$INSTALL_ROOT,--with-ext=openssl,psych,+]
+make -j 2
+make install
+OUT
+}
+
 @test "yaml is linked from Homebrew" {
   cached_tarball "ruby-3.2.0" configure
 

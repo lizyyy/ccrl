@@ -16,6 +16,7 @@
 #
 #   -v, --verbose   Verbose mode: forward all build output to stdout/stderr
 #   -p, --patch     Apply a patch from stdin before building
+#                   Optionally accepts a file path: --patch=<file>
 #   -k, --keep      Keep source tree in RBENV_BUILD_ROOT after installation
 #                   (defaults to "RBENV_ROOT/sources")
 #   --version       Show version of ruby-build
@@ -88,6 +89,27 @@ unset SKIP_EXISTING
 unset KEEP
 unset VERBOSE
 unset HAS_PATCH
+PATCH_SOURCES=()
+
+# Pre-process arguments to extract patch file paths before option parsing.
+_args=()
+for arg; do
+  shift
+  case "$arg" in
+  -- )
+    _args+=("$arg" "$@")
+    break
+    ;;
+  --patch=* )
+    PATCH_SOURCES+=("${arg#--patch=}")
+    _args+=("--patch")
+    ;;
+  * )
+    _args+=("$arg")
+    ;;
+  esac
+done
+set -- "${_args[@]}"
 
 parse_options "$@"
 for option in "${OPTIONS[@]}"; do
@@ -230,7 +252,15 @@ cleanup() {
 
 trap cleanup SIGINT
 
-build_args=(${KEEP:+--keep} ${VERBOSE:+--verbose} ${HAS_PATCH:+--patch} "$DEFINITION" "$PREFIX")
+patch_args=()
+if [ ${#PATCH_SOURCES[@]} -gt 0 ]; then
+  for _src in "${PATCH_SOURCES[@]}"; do
+    patch_args+=("--patch=$_src")
+  done
+elif [ -n "$HAS_PATCH" ]; then
+  patch_args=(--patch)
+fi
+build_args=(${KEEP:+--keep} ${VERBOSE:+--verbose} "${patch_args[@]}" "$DEFINITION" "$PREFIX")
 [ ${#EXTRA_ARGUMENTS[@]} -eq 0 ] || build_args+=(-- "${EXTRA_ARGUMENTS[@]}")
 
 # Invoke `ruby-build` and record the exit status in $STATUS.

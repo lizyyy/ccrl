@@ -85,7 +85,8 @@ will be installed.
   Verbose mode: forward all build output to stdout/stderr
 
 *-p, --patch*::
-  Apply a patch from stdin before building
+  Apply a patch from stdin before building. Optionally accepts a file path:
+  `--patch=<file>`. Can be repeated for multiple patches.
 
 *-k, --keep*::
   Do not remove source tree after installation
