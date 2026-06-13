@@ -140,10 +140,28 @@ class DocManager(DocManagerBase):
                 self.mongo.drop_database(new_db)
 
         if doc.get("renameCollection"):
-            a = self.command_helper.map_namespace(doc["renameCollection"])
-            b = self.command_helper.map_namespace(doc["to"])
-            if a and b:
-                self.mongo.admin.command("renameCollection", a, to=b)
+            mapped_from = self.command_helper.map_namespace(
+                doc["renameCollection"]
+            )
+            if mapped_from:
+                # The destination DB comes from the mapping; the collection
+                # name comes from the user's intended target.
+                mapped_from_db = mapped_from.split(".", 1)[0]
+                to_coll = doc["to"].split(".", 1)[1]
+                mapped_to = mapped_from_db + "." + to_coll
+                cmd_kwargs = {"to": mapped_to}
+                if doc.get("dropTarget") is True:
+                    cmd_kwargs["dropTarget"] = True
+                self.mongo.admin.command(
+                    "renameCollection", mapped_from, **cmd_kwargs
+                )
+            else:
+                LOG.warning(
+                    "renameCollection: skipping rename of %r -> %r: "
+                    "source namespace is not in the namespace mapping.",
+                    doc["renameCollection"],
+                    doc["to"],
+                )
 
         if doc.get("create"):
             new_db, coll = self.command_helper.map_collection(db, doc["create"])
