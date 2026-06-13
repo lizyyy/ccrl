@@ -267,6 +267,76 @@ class TestMongoDocManager(MongoTestCase):
             self.mongo_conn.drop_database("test")
 
 
+    def _get_meta_docs(self, namespace):
+        meta_coll_name = self.choosy_docman._get_meta_collection(namespace)
+        meta_coll = self.choosy_docman.meta_database[meta_coll_name]
+        return list(meta_coll.find({"ns": namespace}))
+
+    def test_bulk_upsert_namespace_isolation(self):
+        """Bulk-upserting the same _id into two namespaces must keep both
+        meta entries independent.
+        """
+        ns_a, ns_b = "test.test_include1", "test.test_include2"
+        docs_a = ({"_id": i, "src": "a"} for i in range(10))
+        docs_b = ({"_id": i, "src": "b"} for i in range(10))
+
+        self.choosy_docman.bulk_upsert(docs_a, ns_a, 1)
+        self.choosy_docman.bulk_upsert(docs_b, ns_b, 2)
+
+        meta_a = self._get_meta_docs(ns_a)
+        meta_b = self._get_meta_docs(ns_b)
+        self.assertEqual(len(meta_a), 10)
+        self.assertEqual(len(meta_b), 10)
+
+        ids_a = {d[self.id_field] for d in meta_a}
+        ids_b = {d[self.id_field] for d in meta_b}
+        self.assertEqual(ids_a, set(range(10)))
+        self.assertEqual(ids_b, set(range(10)))
+
+        for d in meta_a:
+            self.assertEqual(d["_ts"], 1)
+        for d in meta_b:
+            self.assertEqual(d["_ts"], 2)
+
+    def test_remove_namespace_isolation(self):
+        """Removing a document from one namespace must not delete the meta
+        entry for the same _id in another namespace.
+        """
+        ns_a, ns_b = "test.test_include1", "test.test_include2"
+        shared_id = "shared"
+
+        self.choosy_docman.upsert({"_id": shared_id, "v": 1}, ns_a, 1)
+        self.choosy_docman.upsert({"_id": shared_id, "v": 2}, ns_b, 2)
+
+        self.assertEqual(len(self._get_meta_docs(ns_a)), 1)
+        self.assertEqual(len(self._get_meta_docs(ns_b)), 1)
+
+        self.choosy_docman.remove(shared_id, ns_a, 3)
+
+        self.assertEqual(len(self._get_meta_docs(ns_a)), 0)
+        remaining = self._get_meta_docs(ns_b)
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0][self.id_field], shared_id)
+        self.assertEqual(remaining[0]["_ts"], 2)
+
+    def test_bulk_upsert_then_remove_namespace_isolation(self):
+        """After bulk-upserting overlapping _ids into two namespaces, removing
+        from one must leave the other intact.
+        """
+        ns_a, ns_b = "test.test_include1", "test.test_include2"
+        docs_a = ({"_id": i} for i in range(5))
+        docs_b = ({"_id": i} for i in range(5))
+
+        self.choosy_docman.bulk_upsert(docs_a, ns_a, 1)
+        self.choosy_docman.bulk_upsert(docs_b, ns_b, 2)
+
+        for i in range(5):
+            self.choosy_docman.remove(i, ns_a, 3)
+
+        self.assertEqual(len(self._get_meta_docs(ns_a)), 0)
+        self.assertEqual(len(self._get_meta_docs(ns_b)), 5)
+
+
 class TestMongoDocManagerWithSingleMetaCollection(TestMongoDocManager):
     id_field = "doc_id"
     use_single_meta_collection = True

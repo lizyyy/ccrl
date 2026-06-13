@@ -218,7 +218,7 @@ class DocManager(DocManagerBase):
                         doc = next(docs)
                         selector = {"_id": doc["_id"]}
                         bulk.find(selector).upsert().replace_one(doc)
-                        meta_selector = {self.id_field: doc["_id"]}
+                        meta_selector = {self.id_field: doc["_id"], "ns": namespace}
                         bulk_meta.find(meta_selector).upsert().replace_one(
                             {
                                 self.id_field: doc["_id"],
@@ -256,7 +256,7 @@ class DocManager(DocManagerBase):
         meta_collection = self._get_meta_collection(namespace)
 
         doc2 = self.meta_database[meta_collection].find_one_and_delete(
-            {self.id_field: document_id}
+            {self.id_field: document_id, "ns": namespace}
         )
         if doc2 and doc2.get("gridfs_id"):
             GridFS(self.mongo[database], coll).delete(doc2["gridfs_id"])
