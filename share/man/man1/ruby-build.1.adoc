@@ -134,6 +134,10 @@ $ rbenv install 3.3.11
 *RUBY_BUILD_CACHE_PATH* (default: "~/.rbenv/cache" if invoked as rbenv plugin)::
   Where to cache downloaded package files
 
+*RUBY_BUILD_GIT_DEPTH* (default: "1")::
+  The `--depth` value for `git clone` when fetching from git repositories.
+  Set to "0" to perform a full clone with no depth limit.
+
 *RUBY_BUILD_HTTP_CLIENT* (default: first tool found in PATH)::
   One of "aria2c", "curl", or "wget" to use for downloading
 

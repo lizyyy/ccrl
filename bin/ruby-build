@@ -580,9 +580,10 @@ fetch_git() {
     git_sha="$(echo "${git_ref}" | cut -d@ -f 2)"
   fi
 
-  local depth_args=("--depth" "1")
-  if [[ -n "${git_sha}" ]]; then
-    depth_args=()
+  local git_depth="${RUBY_BUILD_GIT_DEPTH:-1}"
+  local depth_args=()
+  if [[ -z "${git_sha}" ]] && [[ "${git_depth}" -gt 0 ]] 2>/dev/null; then
+    depth_args=("--depth" "${git_depth}")
   fi
 
   log_info "Cloning ${git_url}..."

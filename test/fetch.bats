@@ -88,3 +88,56 @@ DEF
   assert_output_contains "Cloning http://example.com/packages/package.git..."
   unstub git
 }
+
+@test "fetching from git repository with custom depth" {
+  export RUBY_BUILD_GIT_DEPTH=50
+  stub git "clone --depth 50 --single-branch --branch master http://example.com/packages/package.git package-dev : mkdir package-dev"
+
+  run_inline_definition <<DEF
+install_git "package-dev" "http://example.com/packages/package.git" master copy
+DEF
+  assert_success
+  assert_output_contains "Cloning http://example.com/packages/package.git..."
+  unstub git
+}
+
+@test "fetching from git repository with depth 0 does full clone" {
+  export RUBY_BUILD_GIT_DEPTH=0
+  stub git "clone --single-branch --branch master http://example.com/packages/package.git package-dev : mkdir package-dev"
+
+  run_inline_definition <<DEF
+install_git "package-dev" "http://example.com/packages/package.git" master copy
+DEF
+  assert_success
+  assert_output_contains "Cloning http://example.com/packages/package.git..."
+  unstub git
+}
+
+@test "fetching from git repository at specific ref ignores custom depth" {
+  export RUBY_BUILD_GIT_DEPTH=50
+  stub git \
+    "clone --single-branch --branch my-branch http://example.com/packages/package.git package-dev : mkdir package-dev" \
+    "-C package-dev checkout -q deadbeef : true"
+
+  run_inline_definition <<DEF
+install_git "package-dev" "http://example.com/packages/package.git" my-branch@deadbeef copy
+DEF
+  assert_success
+  assert_output_contains "Cloning http://example.com/packages/package.git..."
+  unstub git
+}
+
+@test "updating existing git repository with custom depth" {
+  export RUBY_BUILD_GIT_DEPTH=50
+  mkdir -p "${RUBY_BUILD_BUILD_PATH}/package-dev"
+  stub git \
+    "-C package-dev fetch --depth 50 origin +master : true" \
+    "-C package-dev checkout -q -B master origin/master : true"
+
+  run_inline_definition <<DEF
+install_git "package-dev" "http://example.com/packages/package.git" master copy
+DEF
+  assert_success
+  assert_output_contains "Cloning http://example.com/packages/package.git..."
+  unstub git
+}
