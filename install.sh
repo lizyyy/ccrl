@@ -1,7 +1,9 @@
 #!/bin/sh
 # Usage: PREFIX=/usr/local ./install.sh
+#        DESTDIR=/tmp/staging PREFIX=/usr/local ./install.sh
 #
 # Installs ruby-build under $PREFIX.
+# Set DESTDIR for staged installs (e.g. distro packaging).
 
 set -e
 
@@ -11,9 +13,9 @@ if [ -z "${PREFIX}" ]; then
   PREFIX="/usr/local"
 fi
 
-BIN_PATH="${PREFIX}/bin"
-SHARE_PATH="${PREFIX}/share/ruby-build"
-MAN_PATH="${PREFIX}/share/man/man1"
+BIN_PATH="${DESTDIR}${PREFIX}/bin"
+SHARE_PATH="${DESTDIR}${PREFIX}/share/ruby-build"
+MAN_PATH="${DESTDIR}${PREFIX}/share/man/man1"
 
 mkdir -p "$BIN_PATH" "$SHARE_PATH" "$MAN_PATH"
 

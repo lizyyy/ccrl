@@ -65,3 +65,47 @@ OUT
   run ls -ld bin
   assert_equal "r-x" "${output:4:3}"
 }
+
+@test "DESTDIR staged install with PREFIX" {
+  mkdir -p "$TMP"
+  cd "$TMP"
+  DESTDIR="${PWD}/staging" PREFIX="/usr/local" run "${BATS_TEST_DIRNAME}/../install.sh"
+  assert_success ""
+
+  cd staging/usr/local
+
+  assert [ -x bin/ruby-build ]
+  assert [ -x bin/rbenv-install ]
+  assert [ -x bin/rbenv-uninstall ]
+
+  assert [ -e share/ruby-build/1.8.6-p383 ]
+  assert [ -e share/ruby-build/ree-1.8.7-2012.02 ]
+  assert [ -e share/man/man1/ruby-build.1 ]
+  assert [ ! -e share/man/man1/ruby-build.1.adoc ]
+}
+
+@test "DESTDIR uses default PREFIX when PREFIX is not set" {
+  mkdir -p "$TMP"
+  cd "$TMP"
+  DESTDIR="${PWD}/staging" run "${BATS_TEST_DIRNAME}/../install.sh"
+  assert_success ""
+
+  cd staging/usr/local
+
+  assert [ -x bin/ruby-build ]
+  assert [ -e share/ruby-build/1.8.6-p383 ]
+  assert [ -e share/man/man1/ruby-build.1 ]
+}
+
+@test "DESTDIR build definitions don't have the executable bit" {
+  mkdir -p "$TMP"
+  cd "$TMP"
+  DESTDIR="${PWD}/staging" PREFIX="/usr" run "${BATS_TEST_DIRNAME}/../install.sh"
+  assert_success ""
+
+  run $BASH -c 'ls -l staging/usr/share/ruby-build | tail -2 | cut -c1-10'
+  assert_output <<OUT
+-rw-r--r--
+-rw-r--r--
+OUT
+}
