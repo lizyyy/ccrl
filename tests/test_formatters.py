@@ -132,5 +132,52 @@ class TestFormatters(unittest.TestCase):
         self.assertEqual(formatter.format_document(self.doc_list), constructed1)
 
 
+    def test_flattener_dotted_key_conflict_with_nested(self):
+        formatter = DocumentFlattener()
+
+        doc = {"a.b": 1, "a": {"b": 2}}
+        with self.assertRaises(ValueError) as ctx:
+            formatter.format_document(doc)
+        self.assertIn("a.b", str(ctx.exception))
+
+    def test_flattener_deep_dotted_key_conflict(self):
+        formatter = DocumentFlattener()
+
+        doc = {"a": {"b.c": 3, "b": {"c": 4}}}
+        with self.assertRaises(ValueError) as ctx:
+            formatter.format_document(doc)
+        self.assertIn("a.b.c", str(ctx.exception))
+
+    def test_flattener_array_index_conflict(self):
+        formatter = DocumentFlattener()
+
+        doc = {"a.0": "x", "a": ["y"]}
+        with self.assertRaises(ValueError) as ctx:
+            formatter.format_document(doc)
+        self.assertIn("a.0", str(ctx.exception))
+
+    def test_flattener_no_conflict_distinct_dotted_keys(self):
+        formatter = DocumentFlattener()
+
+        doc = {"a.b": 1, "a": {"c": 2}}
+        result = formatter.format_document(doc)
+        self.assertEqual(result, {"a.b": 1, "a.c": 2})
+
+    def test_flattener_no_conflict_flat_document(self):
+        formatter = DocumentFlattener()
+
+        doc = {"x": 1, "y": 2, "z": 3}
+        result = formatter.format_document(doc)
+        self.assertEqual(result, {"x": 1, "y": 2, "z": 3})
+
+    def test_flattener_nested_array_with_dict_conflict(self):
+        formatter = DocumentFlattener()
+
+        doc = {"a": [{"b": 1}], "a.0.b": 99}
+        with self.assertRaises(ValueError) as ctx:
+            formatter.format_document(doc)
+        self.assertIn("a.0.b", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

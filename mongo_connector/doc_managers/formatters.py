@@ -167,4 +167,16 @@ class DocumentFlattener(DefaultDocumentFormatter):
                         else:
                             yield "%s.%s" % (path_string, new_k), new_v
 
-        return dict(flatten(document, []))
+        result = {}
+        for key, value in flatten(document, []):
+            if key in result:
+                raise ValueError(
+                    "Flattened key %r appears multiple times in document. "
+                    "This is likely caused by a dotted key (e.g. \"a.b\") "
+                    "conflicting with a nested document path "
+                    "(e.g. {\"a\": {\"b\": ...}}). "
+                    "Existing value: %r, new value: %r"
+                    % (key, result[key], value)
+                )
+            result[key] = value
+        return result
