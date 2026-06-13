@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Usage: ruby-build [-dvpk] <definition> <prefix> [-- <configure-args...>]
+# Usage: ruby-build [-dvpkn] <definition> <prefix> [-- <configure-args...>]
 #        ruby-build {--list|--definitions}
 #        ruby-build --resolve <version>
 #        ruby-build --version
@@ -16,6 +16,7 @@
 #   -k, --keep      Do not remove source tree after installation
 #   -4, --ipv4      Resolve names to IPv4 addresses only
 #   -6, --ipv6      Resolve names to IPv6 addresses only
+#   -n, --dry-run   Print the installation plan without downloading or building
 #
 
 RUBY_BUILD_VERSION="20260520"
@@ -300,6 +301,35 @@ install_package_using() {
     fi
     last_arg="$arg"
   done
+
+  if [ -n "$RUBY_BUILD_DRY_RUN" ]; then
+    local package_url="${fetch_args[1]}"
+    local checksum=""
+    if [ "$package_url" != "${package_url/\#/}" ]; then
+      checksum="${package_url#*#}"
+      package_url="${package_url%%#*}"
+    fi
+    echo "---"
+    echo "package:     $package_name"
+    echo "type:        $package_type"
+    echo "source:      $package_url"
+    if [ "$package_type" = "git" ]; then
+      echo "ref:         ${fetch_args[2]}"
+    fi
+    if [ -n "$checksum" ]; then
+      case "${#checksum}" in
+      64) echo "checksum:    sha256:$checksum" ;;
+      32) echo "checksum:    md5:$checksum" ;;
+      *)  echo "checksum:    $checksum" ;;
+      esac
+    else
+      echo "checksum:    (none)"
+    fi
+    echo "install:     $PREFIX_PATH"
+    echo "build_steps: ${build_steps[*]:-standard}"
+    echo ""
+    return 0
+  fi
 
   # shellcheck disable=SC2164
   pushd "$BUILD_PATH" >/dev/null
@@ -1469,6 +1499,7 @@ unset IPV4
 unset IPV6
 unset EARLY_EXIT
 unset APPEND_DEFINITION_TO_PREFIX
+: "${RUBY_BUILD_DRY_RUN:=}"
 
 RUBY_BUILD_INSTALL_PREFIX="$(abs_dirname "$0")/.."
 
@@ -1514,6 +1545,9 @@ for option in "${OPTIONS[@]}"; do
     ;;
   "6" | "ipv6")
     IPV6=true
+    ;;
+  "n" | "dry-run" )
+    RUBY_BUILD_DRY_RUN=true
     ;;
   "version" )
     EARLY_EXIT=version
