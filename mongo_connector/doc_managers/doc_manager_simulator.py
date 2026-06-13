@@ -167,7 +167,7 @@ class DocManager(DocManagerBase):
         """
         for _id in self.doc_dict:
             entry = self.doc_dict[_id]
-            if entry.ts <= end_ts or entry.ts >= start_ts:
+            if entry.ts <= end_ts and entry.ts >= start_ts:
                 yield entry.meta_dict
 
     def commit(self):
