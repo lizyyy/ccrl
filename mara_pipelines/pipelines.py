@@ -90,6 +90,7 @@ class Task(Node):
             self.__dynamic_commands_generator_func = commands
         else:
             self._commands = []
+            self.__dynamic_commands_generator_func = None
             self._add_commands(commands or [])
 
     @property
