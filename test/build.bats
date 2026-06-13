@@ -1227,3 +1227,55 @@ DEF
   assert [ ! -d "${INSTALL_ROOT}/lib" ]
   assert [ ! -d "${BATS_TEST_DIRNAME}/what/evs" ]
 }
+
+@test "build failure shows reproduction command" {
+  cached_tarball "ruby-3.2.0" configure
+
+  stub_repeated uname '-s : echo Linux'
+  stub_repeated brew false
+  stub make " : exit 2"
+
+  run_inline_definition <<DEF
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/2.0/ruby-3.2.0.tar.gz"
+DEF
+  assert_failure
+  assert_output_contains "BUILD FAILED"
+  assert_output_contains "To reproduce this build failure, run:"
+  assert_output_contains "ruby-build"
+  assert_output_contains "build-definition"
+}
+
+@test "build failure shows reproduction command with extra arguments" {
+  cached_tarball "ruby-3.2.0" configure
+
+  stub_repeated uname '-s : echo Linux'
+  stub_repeated brew false
+  stub make " : exit 2"
+
+  cat > "${TMP}/build-definition" <<DEF
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/2.0/ruby-3.2.0.tar.gz"
+DEF
+
+  run ruby-build "${TMP}/build-definition" "$INSTALL_ROOT" -- --with-openssl-dir=/usr/local/opt/openssl
+  assert_failure
+  assert_output_contains "To reproduce this build failure, run:"
+  assert_output_contains "--with-openssl-dir=/usr/local/opt/openssl"
+}
+
+@test "build failure mentions --patch when patch was used" {
+  cached_tarball "ruby-3.2.0" configure
+
+  stub_repeated uname '-s : echo Linux'
+  stub_repeated brew false
+  stub patch "--force : true"
+  stub make " : exit 2"
+
+  cat > "${TMP}/build-definition" <<DEF
+install_package "ruby-3.2.0" "http://ruby-lang.org/ruby/2.0/ruby-3.2.0.tar.gz"
+DEF
+
+  run ruby-build --patch "${TMP}/build-definition" "$INSTALL_ROOT" <<< "fake patch content"
+  assert_failure
+  assert_output_contains "To reproduce this build failure, run:"
+  assert_output_contains "Note: --patch was used"
+}

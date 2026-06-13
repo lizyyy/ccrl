@@ -247,6 +247,14 @@ build_failed() {
         printf "\n"
       fi
     fi
+
+    if [ -n "$DEFINITION_PATH" ] && [ -n "$PREFIX_PATH" ]; then
+      echo "To reproduce this build failure, run:"
+      print_command "$(abs_dirname "$0")/$(basename "$0")" "${RUBY_BUILD_ORIGINAL_ARGS[@]}"
+      if [ -n "$HAS_PATCH" ]; then
+        echo "Note: --patch was used; pipe the patch data to the command above."
+      fi
+    fi
   } >&3
   exit 1
 }
@@ -1475,6 +1483,9 @@ RUBY_BUILD_INSTALL_PREFIX="$(abs_dirname "$0")/.."
 # shellcheck disable=SC2206
 IFS=: RUBY_BUILD_DEFINITIONS=($RUBY_BUILD_DEFINITIONS ${RUBY_BUILD_ROOT:-$RUBY_BUILD_INSTALL_PREFIX}/share/ruby-build)
 IFS="$OLDIFS"
+
+# Save original arguments before parse_options, for the failure report.
+RUBY_BUILD_ORIGINAL_ARGS=("$@")
 
 parse_options "$@"
 
