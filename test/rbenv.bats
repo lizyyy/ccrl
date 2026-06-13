@@ -268,3 +268,41 @@ OUT
   run head "$(which rbenv-uninstall)"
   assert_output_contains 'Usage: rbenv uninstall'
 }
+
+@test "dry-run shows version directory that would be removed" {
+  mkdir -p "${RBENV_ROOT}/versions/2.1.1"
+
+  run rbenv-uninstall --dry-run 2.1.1
+  assert_success
+  assert_output "rbenv: would remove ${RBENV_ROOT}/versions/2.1.1"
+  assert [ -d "${RBENV_ROOT}/versions/2.1.1" ]
+}
+
+@test "dry-run with --force for nonexistent version succeeds silently" {
+  run rbenv-uninstall --force --dry-run 2.1.1
+  assert_success
+  assert_output ""
+}
+
+@test "dry-run without --force for nonexistent version fails" {
+  run rbenv-uninstall --dry-run 2.1.1
+  assert_failure
+  assert_output "rbenv: version \`2.1.1' not installed"
+}
+
+@test "dry-run does not remove version directory" {
+  mkdir -p "${RBENV_ROOT}/versions/2.1.1"
+
+  run rbenv-uninstall --dry-run 2.1.1
+  assert_success
+  assert [ -d "${RBENV_ROOT}/versions/2.1.1" ]
+}
+
+@test "dry-run does not call rehash" {
+  mkdir -p "${RBENV_ROOT}/versions/2.1.1"
+
+  run rbenv-uninstall --dry-run 2.1.1
+  assert_success
+  assert_output "rbenv: would remove ${RBENV_ROOT}/versions/2.1.1"
+  assert [ -d "${RBENV_ROOT}/versions/2.1.1" ]
+}

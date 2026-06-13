@@ -55,3 +55,18 @@ OUT
 
   refute [ -d "${RBENV_ROOT}/versions/2.0.0" ]
 }
+
+@test "rbenv-uninstall --dry-run does not run hooks" {
+  cat > "${HOOK_PATH}/uninstall.bash" <<OUT
+before_uninstall 'echo before: \$PREFIX'
+after_uninstall 'echo after.'
+OUT
+  stub rbenv-hooks "uninstall : echo '$HOOK_PATH'/uninstall.bash"
+
+  mkdir -p "${RBENV_ROOT}/versions/2.0.0"
+  run rbenv-uninstall --dry-run 2.0.0
+
+  assert_success
+  assert_output "rbenv: would remove ${RBENV_ROOT}/versions/2.0.0"
+  assert [ -d "${RBENV_ROOT}/versions/2.0.0" ]
+}

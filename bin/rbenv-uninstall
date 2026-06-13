@@ -2,11 +2,14 @@
 #
 # Summary: Uninstall a specific Ruby version
 #
-# Usage: rbenv uninstall [-f|--force] <version>
+# Usage: rbenv uninstall [-f|--force] [--dry-run] <version>
 #
 #    -f  Attempt to remove the specified version without prompting
 #        for confirmation. If the version does not exist, do not
 #        display an error message.
+#
+#    --dry-run  Print what would be removed without actually deleting
+#               anything, running hooks, or rehashing.
 #
 # See `rbenv versions` for a complete list of installed versions.
 #
@@ -15,6 +18,7 @@ set -e
 # Provide rbenv completions
 if [ "$1" = "--complete" ]; then
   echo --force
+  echo --dry-run
   exec rbenv versions --bare
 fi
 
@@ -28,10 +32,15 @@ if [ "$1" = "-h" ] || [ "$1" = "--help" ]; then
 fi
 
 unset FORCE
-if [ "$1" = "-f" ] || [ "$1" = "--force" ]; then
-  FORCE=true
+unset DRY_RUN
+while [[ "$1" == -* ]]; do
+  case "$1" in
+  -f | --force ) FORCE=true ;;
+  --dry-run ) DRY_RUN=true ;;
+  * ) break ;;
+  esac
   shift
-fi
+done
 
 [ "$#" -eq 1 ] || usage 1 >&2
 
@@ -54,14 +63,26 @@ after_uninstall() {
   after_hooks["${#after_hooks[@]}"]="$hook"
 }
 
-OLDIFS="$IFS"
-IFS=$'\n' scripts=(`rbenv-hooks uninstall`)
-IFS="$OLDIFS"
-for script in "${scripts[@]}"; do source "$script"; done
+if [ -z "$DRY_RUN" ]; then
+  OLDIFS="$IFS"
+  IFS=$'\n' scripts=(`rbenv-hooks uninstall`)
+  IFS="$OLDIFS"
+  for script in "${scripts[@]}"; do source "$script"; done
+fi
 
 
 VERSION_NAME="${DEFINITION##*/}"
 PREFIX="${RBENV_ROOT}/versions/${VERSION_NAME}"
+
+if [ -n "$DRY_RUN" ]; then
+  if [ -d "$PREFIX" ]; then
+    echo "rbenv: would remove $PREFIX"
+  elif [ -z "$FORCE" ]; then
+    echo "rbenv: version \`$VERSION_NAME' not installed" >&2
+    exit 1
+  fi
+  exit 0
+fi
 
 if [ -z "$FORCE" ]; then
   if [ ! -d "$PREFIX" ]; then
