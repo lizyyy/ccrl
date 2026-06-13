@@ -37,6 +37,49 @@ setup() {
   unstub aria2c
 }
 
+@test "download timeout with curl" {
+  export RUBY_BUILD_DOWNLOAD_TIMEOUT=10
+  stub curl "-q -fL --connect-timeout=10 -o * http://example.com/* : cp $FIXTURE_ROOT/\${6##*/} \$5"
+
+  install_fixture definitions/without-checksum
+  assert_success
+  assert_output_contains "Downloading package-1.0.0.tar.gz..."
+  unstub curl
+}
+
+@test "download timeout with wget" {
+  export RUBY_BUILD_HTTP_CLIENT="wget"
+  export RUBY_BUILD_WGET_OPTS=
+  export RUBY_BUILD_DOWNLOAD_TIMEOUT=10
+  stub wget "--connect-timeout=10 -O * http://example.com/* : cp $FIXTURE_ROOT/\${4##*/} \$3"
+
+  install_fixture definitions/without-checksum
+  assert_success
+  assert_output_contains "Downloading package-1.0.0.tar.gz..."
+  unstub wget
+}
+
+@test "download timeout with aria2c" {
+  export RUBY_BUILD_ARIA2_OPTS=
+  export RUBY_BUILD_DOWNLOAD_TIMEOUT=10
+  export -n RUBY_BUILD_HTTP_CLIENT
+  stub aria2c "--allow-overwrite=true --no-conf=true --console-log-level=warn --stderr --connect-timeout=10 -o * http://example.com/* : cp $FIXTURE_ROOT/\${8##*/} \$7"
+
+  install_fixture definitions/without-checksum
+  assert_success
+  assert_output_contains "Downloading package-1.0.0.tar.gz..."
+  unstub aria2c
+}
+
+@test "download timeout not applied when unset" {
+  export RUBY_BUILD_DOWNLOAD_TIMEOUT=
+  stub curl "-q -fL -o * http://example.com/* : cp $FIXTURE_ROOT/\${5##*/} \$4"
+
+  install_fixture definitions/without-checksum
+  assert_success
+  unstub curl
+}
+
 @test "fetching from git repository" {
   stub git "clone --depth 1 --single-branch --branch master http://example.com/packages/package.git package-dev : mkdir package-dev"
 

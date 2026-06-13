@@ -1661,6 +1661,12 @@ ARIA2_OPTS="${RUBY_BUILD_ARIA2_OPTS} ${IPV4+--disable-ipv6=true} ${IPV6+--disabl
 CURL_OPTS="${RUBY_BUILD_CURL_OPTS} ${IPV4+--ipv4} ${IPV6+--ipv6}"
 WGET_OPTS="${RUBY_BUILD_WGET_OPTS} ${IPV4+--inet4-only} ${IPV6+--inet6-only}"
 
+if [ -n "$RUBY_BUILD_DOWNLOAD_TIMEOUT" ]; then
+  ARIA2_OPTS="$ARIA2_OPTS --connect-timeout=$RUBY_BUILD_DOWNLOAD_TIMEOUT"
+  CURL_OPTS="$CURL_OPTS --connect-timeout=$RUBY_BUILD_DOWNLOAD_TIMEOUT"
+  WGET_OPTS="$WGET_OPTS --connect-timeout=$RUBY_BUILD_DOWNLOAD_TIMEOUT"
+fi
+
 SEED="$(date "+%Y%m%d%H%M%S").$$"
 LOG_PATH="${TMP}/ruby-build.${SEED}.log"
 RUBY_BIN="${PREFIX_PATH}/bin/ruby"
