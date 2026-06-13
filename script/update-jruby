@@ -8,15 +8,48 @@ if [ $# -ne 2 ]; then
   exit 1
 fi
 
+sha256_from_file() {
+  local release_directory="$1"
+  local basename="$2"
+  local hash
+
+  if [ -f "$release_directory/$basename.sha256" ]; then
+    hash=$(cut -d ' ' -f 1 < "$release_directory/$basename.sha256")
+  elif [ -f "$release_directory/SHA256SUMS" ]; then
+    hash=$(grep "$basename" "$release_directory/SHA256SUMS" | cut -d ' ' -f 1)
+  fi
+
+  if [ -n "$hash" ] && [[ "$hash" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "$hash"
+    return 0
+  fi
+  return 1
+}
+
+compute_sha256() {
+  local file="$1"
+  if command -v sha256sum >/dev/null; then
+    sha256sum "$file" | cut -d ' ' -f 1
+  elif command -v shasum >/dev/null; then
+    shasum -a 256 "$file" | cut -d ' ' -f 1
+  else
+    echo "$0 requires sha256sum or shasum to be installed on the system." >&2
+    return 1
+  fi
+}
+
 version="$1"
 release_directory="$2"
 file="share/ruby-build/jruby-${version}"
 
 basename="jruby-dist-${version}-bin.tar.gz"
 url="https://repo1.maven.org/maven2/org/jruby/jruby-dist/${version}/${basename}"
-archive="$release_directory/$basename"
-[ -e "$archive" ] || wget -O "$archive" "$url"
-sha256=$(sha256sum "$archive" | cut -d ' ' -f 1)
+
+if ! sha256=$(sha256_from_file "$release_directory" "$basename"); then
+  archive="$release_directory/$basename"
+  [ -e "$archive" ] || wget -O "$archive" "$url"
+  sha256=$(compute_sha256 "$archive")
+fi
 
 min_java_version="8"
 if [ "${version%%.*}" -ge 10 ]; then
