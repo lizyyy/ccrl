@@ -57,15 +57,21 @@ def _mo_url(resource, *args):
 
 @atexit.register
 def kill_all():
-    clusters = requests.get(_mo_url("sharded_clusters")).json()
-    repl_sets = requests.get(_mo_url("replica_sets")).json()
-    servers = requests.get(_mo_url("servers")).json()
-    for cluster in clusters["sharded_clusters"]:
-        requests.delete(_mo_url("sharded_clusters", cluster["id"]))
-    for rs in repl_sets["replica_sets"]:
-        requests.delete(_mo_url("relica_sets", rs["id"]))
-    for server in servers["servers"]:
-        requests.delete(_mo_url("servers", server["id"]))
+    """Clean up all MongoDB resources managed by mongo-orchestration.
+
+    Each resource type is cleaned independently so that a failure to
+    destroy one type does not prevent cleanup of the others.
+    """
+    for resource_type in ("sharded_clusters", "replica_sets", "servers"):
+        try:
+            resources = requests.get(_mo_url(resource_type)).json()
+            for resource in resources[resource_type]:
+                try:
+                    requests.delete(_mo_url(resource_type, resource["id"]))
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
 
 class MCTestObject(object):
@@ -97,7 +103,10 @@ class MCTestObject(object):
         return client
 
     def stop(self):
-        requests.delete(_mo_url(self._resource, self.id))
+        try:
+            requests.delete(_mo_url(self._resource, self.id))
+        except Exception:
+            pass
 
 
 class Server(MCTestObject):
@@ -127,9 +136,12 @@ class Server(MCTestObject):
         if destroy:
             super(Server, self).stop()
         else:
-            requests.post(
-                _mo_url("servers", self.id), timeout=None, json={"action": "stop"}
-            )
+            try:
+                requests.post(
+                    _mo_url("servers", self.id), timeout=None, json={"action": "stop"}
+                )
+            except Exception:
+                pass
 
 
 class ReplicaSet(MCTestObject):
