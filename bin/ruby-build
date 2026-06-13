@@ -374,7 +374,17 @@ verify_checksum() {
   [ -e "$filename" ] || return 0
 
   case "${#expected_checksum}" in
-  0) return 0 ;; # empty checksum; return success
+  0)
+    if [ -n "$RUBY_BUILD_STRICT_VERIFY" ]; then
+      { echo
+        echo "no checksum for package \"${filename##*/}\""
+        echo "checksum is required when RUBY_BUILD_STRICT_VERIFY is enabled"
+        echo
+      } >&2
+      return 1
+    fi
+    return 0
+    ;;
   32) checksum_command="compute_md5" ;;
   64) checksum_command="compute_sha2" ;;
   *)
@@ -387,7 +397,17 @@ verify_checksum() {
   esac
 
   # If chosen provided checksum algorithm isn't supported, return success
-  has_checksum_support "$checksum_command" || return 0
+  if ! has_checksum_support "$checksum_command"; then
+    if [ -n "$RUBY_BUILD_STRICT_VERIFY" ]; then
+      { echo
+        echo "no ${checksum_command#compute_} checksum support on this system"
+        echo "install a supported checksum utility or unset RUBY_BUILD_STRICT_VERIFY"
+        echo
+      } >&2
+      return 1
+    fi
+    return 0
+  fi
 
   # If the computed checksum is empty, return failure
   local computed_checksum

@@ -132,6 +132,7 @@ The build process may be configured through the following environment variables:
 | `RUBY_BUILD_MIRROR_URL`         | Custom mirror URL root.                                                                          |
 | `RUBY_BUILD_MIRROR_PACKAGE_URL` | Custom complete mirror URL (e.g. http://mirror.example.com/package-1.0.0.tar.gz).                |
 | `RUBY_BUILD_SKIP_MIRROR`        | Bypass the download mirror and fetch all package files from their original URLs.                 |
+| `RUBY_BUILD_STRICT_VERIFY`      | Fail installation if a package has no checksum or if the system lacks checksum tool support.     |
 | `RUBY_BUILD_TARBALL_OVERRIDE`   | Override the URL to fetch the ruby tarball from, optionally followed by `#checksum`.             |
 | `RUBY_BUILD_DEFINITIONS`        | Colon-separated list of paths to search for build definition files.                              |
 | `RUBY_BUILD_ROOT`               | The path prefix to search for build definitions files. *Deprecated:* use `RUBY_BUILD_DEFINITIONS`|
@@ -170,6 +171,18 @@ $ cat fix1.patch fix2.patch | rbenv install --patch 1.9.3-p429
 All Ruby definition files bundled with ruby-build include checksums for packages, meaning that all externally downloaded packages are automatically checked for integrity after fetching.
 
 See the next section for more information on how to author checksums.
+
+##### Strict Verification Mode
+
+In managed environments where integrity of every download must be guaranteed, set
+`RUBY_BUILD_STRICT_VERIFY=1` to enable strict checksum verification. When enabled,
+ruby-build will refuse to install a package if:
+
+- its definition does not include a checksum, or
+- the system lacks the tools needed to compute the checksum (e.g. `shasum`, `sha256sum`).
+
+By default (when `RUBY_BUILD_STRICT_VERIFY` is unset), ruby-build silently
+skips verification in both of these cases for maximum compatibility.
 
 #### Package Mirrors
 
