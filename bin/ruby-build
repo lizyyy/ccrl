@@ -182,6 +182,12 @@ log_notice() {
   echo "ruby-build: $*"
 }
 
+# Print a diagnostic message about OpenSSL selection decisions.
+# Emits nothing unless RUBY_BUILD_DEBUG_OPENSSL is set.
+openssl_debug() {
+  [ -z "$RUBY_BUILD_DEBUG_OPENSSL" ] || echo "ruby-build: [openssl] $*" >&2
+}
+
 os_information() {
   if type -p lsb_release >/dev/null; then
     lsb_release -sir | xargs echo
@@ -1179,53 +1185,88 @@ normalize_semver() {
 # If a compatible Homebrew-installed OpenSSL version is found during
 # checking, Ruby will be linked to it and the check will return false.
 needs_openssl() {
-  [ -z "$RUBY_BUILD_VENDOR_OPENSSL" ] || return 0
+  if [ -n "$RUBY_BUILD_VENDOR_OPENSSL" ]; then
+    openssl_debug "RUBY_BUILD_VENDOR_OPENSSL is set; will build vendored OpenSSL"
+    return 0
+  fi
 
-  [[ "$RUBY_CONFIGURE_OPTS ${RUBY_CONFIGURE_OPTS_ARRAY[*]}" != *--with-openssl-dir=* ]] || return 1
+  if [[ "$RUBY_CONFIGURE_OPTS ${RUBY_CONFIGURE_OPTS_ARRAY[*]}" == *--with-openssl-dir=* ]]; then
+    openssl_debug "user supplied --with-openssl-dir; skipping vendored OpenSSL"
+    return 1
+  fi
 
   local system_version
   if pkgconfig_prefix "openssl" >/dev/null; then
     system_version="$(pkg-config --modversion openssl 2>/dev/null || true)"
+    openssl_debug "found system OpenSSL $system_version via pkg-config"
   fi
   if [ -z "$system_version" ] && ! has_broken_mac_openssl; then
     system_version="$(system_openssl_version)"
+    if [ -n "$system_version" ]; then
+      openssl_debug "found system OpenSSL $system_version via C preprocessor"
+    else
+      openssl_debug "no system OpenSSL detected"
+    fi
+  elif [ -z "$system_version" ]; then
+    openssl_debug "skipping system OpenSSL check: macOS ships LibreSSL or OpenSSL 0.9.8"
   fi
 
   # With no arguments, any system OpenSSL satisfies the check.
   if [ $# -lt 2 ]; then
-    [ -z "$system_version" ] || return 1
+    if [ -n "$system_version" ]; then
+      openssl_debug "no version bounds specified; system OpenSSL $system_version is sufficient"
+      return 1
+    fi
+    openssl_debug "no version bounds and no system OpenSSL; will build vendored OpenSSL"
     return 0
   fi
 
-  local lower_bound upper_bound
-  lower_bound="$(normalize_semver "${2%-*}")"
-  upper_bound="${2#*-}"
-  upper_bound="$(normalize_semver "${upper_bound//.x/.99}")"
-  system_version="$(normalize_semver "$system_version")"
+  local lower_bound upper_bound raw_lower raw_upper
+  raw_lower="${2%-*}"
+  raw_upper="${2#*-}"
+  lower_bound="$(normalize_semver "$raw_lower")"
+  upper_bound="$(normalize_semver "${raw_upper//.x/.99}")"
+  openssl_debug "required OpenSSL range: $raw_lower to $raw_upper"
+
+  local norm_system
+  norm_system="$(normalize_semver "$system_version")"
 
   # Return early if system openssl satisfies the requirement.
-  (( system_version < lower_bound || system_version >= upper_bound )) || return 1
+  if [ -n "$system_version" ] && ! (( norm_system < lower_bound || norm_system >= upper_bound )); then
+    openssl_debug "system OpenSSL satisfies requirement; skipping vendored OpenSSL"
+    return 1
+  fi
+  [ -z "$system_version" ] || openssl_debug "system OpenSSL does not satisfy requirement"
 
   # Look for the latest Homebrew-installed OpenSSL that satisfies the requirement
   local brew_installs
   brew_installs="$(homebrew_openssl_versions)"
-  [ -n "$brew_installs" ] || return 0
+  if [ -z "$brew_installs" ]; then
+    openssl_debug "no Homebrew OpenSSL found; will build vendored OpenSSL"
+    return 0
+  fi
 
   # Link to the highest-matching Homebrew OpenSSL
   local versions homebrew_version formula version prefix
   # shellcheck disable=SC2207
   versions=( $(awk '{print $2}' <<<"$brew_installs" | sort_versions) )
+  openssl_debug "Homebrew OpenSSL versions: ${versions[*]}"
   local index="${#versions[@]}"
   while [ $((--index)) -ge 0 ]; do
     homebrew_version="$(normalize_semver "${versions[index]}")"
-    (( homebrew_version >= lower_bound && homebrew_version < upper_bound )) || continue
+    if ! (( homebrew_version >= lower_bound && homebrew_version < upper_bound )); then
+      openssl_debug "Homebrew OpenSSL ${versions[index]} outside required range; skipping"
+      continue
+    fi
     while read -r formula version prefix; do
       [ "$version" = "${versions[index]}" ] || continue
+      openssl_debug "selected Homebrew $formula ($version) at $prefix"
       log_notice "using $formula from homebrew"
       package_option ruby configure --with-openssl-dir="$prefix"
       return 1
     done <<<"$brew_installs"
   done
+  openssl_debug "no suitable Homebrew OpenSSL; will build vendored OpenSSL"
 }
 
 # Kept for backward compatibility with 3rd-party Ruby definitions.
