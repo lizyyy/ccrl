@@ -469,6 +469,7 @@ fetch_tarball() {
   local package_name="$1"
   local package_url="$2"
   local mirror_url
+  local mirror_urls=""
   local checksum
   local extracted_dir
 
@@ -480,10 +481,14 @@ fetch_tarball() {
     checksum="${package_url#*#}"
     package_url="${package_url%%#*}"
 
-    if [ -n "$RUBY_BUILD_MIRROR_URL" ]; then
-      mirror_url="${RUBY_BUILD_MIRROR_URL}/$checksum"
+    if [ -n "$RUBY_BUILD_MIRROR_URLS" ]; then
+      for mirror_url in $RUBY_BUILD_MIRROR_URLS; do
+        mirror_urls="${mirror_urls:+$mirror_urls }${mirror_url}/$checksum"
+      done
+    elif [ -n "$RUBY_BUILD_MIRROR_URL" ]; then
+      mirror_urls="${RUBY_BUILD_MIRROR_URL}/$checksum"
     elif [ -n "$RUBY_BUILD_MIRROR_PACKAGE_URL" ]; then
-      mirror_url="$RUBY_BUILD_MIRROR_PACKAGE_URL"
+      mirror_urls="$RUBY_BUILD_MIRROR_PACKAGE_URL"
     fi
   fi
 
@@ -502,10 +507,14 @@ fetch_tarball() {
     local tarball_filename
     tarball_filename="$(basename "$package_url")"
     log_info "Downloading ${tarball_filename}..."
-    # shellcheck disable=SC2015
-    http head "$mirror_url" &&
-    download_tarball "$mirror_url" "$package_filename" "$checksum" ||
-    download_tarball "$package_url" "$package_filename" "$checksum"
+    local mirror_ok=
+    for mirror_url in $mirror_urls; do
+      # shellcheck disable=SC2015
+      http head "$mirror_url" &&
+      download_tarball "$mirror_url" "$package_filename" "$checksum" &&
+      mirror_ok=1 && break
+    done
+    [ -n "$mirror_ok" ] || download_tarball "$package_url" "$package_filename" "$checksum"
   fi
 
   log_command tar "$tar_args" "$package_filename" >/dev/null
@@ -1653,8 +1662,17 @@ if [ -n "$RUBY_BUILD_MIRROR_URL" ]; then
   RUBY_BUILD_MIRROR_URL="${RUBY_BUILD_MIRROR_URL%/}"
 fi
 
+if [ -n "$RUBY_BUILD_MIRROR_URLS" ]; then
+  _normalized_mirror_urls=""
+  for _mirror_url in $RUBY_BUILD_MIRROR_URLS; do
+    _normalized_mirror_urls="${_normalized_mirror_urls:+$_normalized_mirror_urls }${_mirror_url%/}"
+  done
+  RUBY_BUILD_MIRROR_URLS="$_normalized_mirror_urls"
+  unset _normalized_mirror_urls _mirror_url
+fi
+
 if [ -n "$RUBY_BUILD_SKIP_MIRROR" ] || ! has_checksum_support compute_sha2; then
-  unset RUBY_BUILD_MIRROR_URL RUBY_BUILD_MIRROR_PACKAGE_URL
+  unset RUBY_BUILD_MIRROR_URL RUBY_BUILD_MIRROR_URLS RUBY_BUILD_MIRROR_PACKAGE_URL
 fi
 
 ARIA2_OPTS="${RUBY_BUILD_ARIA2_OPTS} ${IPV4+--disable-ipv6=true} ${IPV6+--disable-ipv6=false}"

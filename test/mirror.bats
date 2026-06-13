@@ -163,3 +163,120 @@ export RUBY_BUILD_MIRROR_URL=http://mirror.example.com
   unstub curl
   unstub shasum
 }
+
+
+@test "multiple mirror URLs tries first mirror" {
+  export RUBY_BUILD_MIRROR_URL=
+  export RUBY_BUILD_MIRROR_URLS="http://mirror1.example.com http://mirror2.example.com"
+  local checksum="ba988b1bb4250dee0b9dd3d4d722f9c64b2bacfc805d1b6eba7426bda72dd3c5"
+
+  stub shasum true "echo $checksum"
+  stub curl "-*I* http://mirror1.example.com/$checksum : true" \
+    "-q -fL -o * http://mirror1.example.com/$checksum : cp $FIXTURE_ROOT/package-1.0.0.tar.gz \$4"
+
+  install_fixture definitions/with-checksum
+
+  assert_success
+  assert [ -x "${INSTALL_ROOT}/bin/package" ]
+
+  unstub curl
+  unstub shasum
+}
+
+
+@test "multiple mirror URLs falls back to second mirror if first fails" {
+  export RUBY_BUILD_MIRROR_URL=
+  export RUBY_BUILD_MIRROR_URLS="http://mirror1.example.com http://mirror2.example.com"
+  local checksum="ba988b1bb4250dee0b9dd3d4d722f9c64b2bacfc805d1b6eba7426bda72dd3c5"
+
+  stub shasum true "echo $checksum"
+  stub curl "-*I* http://mirror1.example.com/$checksum : false" \
+    "-*I* http://mirror2.example.com/$checksum : true" \
+    "-q -fL -o * http://mirror2.example.com/$checksum : cp $FIXTURE_ROOT/package-1.0.0.tar.gz \$4"
+
+  install_fixture definitions/with-checksum
+
+  assert_success
+  assert [ -x "${INSTALL_ROOT}/bin/package" ]
+
+  unstub curl
+  unstub shasum
+}
+
+
+@test "multiple mirror URLs falls back to original URL if all mirrors fail" {
+  export RUBY_BUILD_MIRROR_URL=
+  export RUBY_BUILD_MIRROR_URLS="http://mirror1.example.com http://mirror2.example.com"
+  local checksum="ba988b1bb4250dee0b9dd3d4d722f9c64b2bacfc805d1b6eba7426bda72dd3c5"
+
+  stub shasum true "echo $checksum"
+  stub curl "-*I* http://mirror1.example.com/$checksum : false" \
+    "-*I* http://mirror2.example.com/$checksum : false" \
+    "-q -fL -o * http://example.com/* : cp $FIXTURE_ROOT/\${5##*/} \$4"
+
+  install_fixture definitions/with-checksum
+
+  assert_success
+  assert [ -x "${INSTALL_ROOT}/bin/package" ]
+
+  unstub curl
+  unstub shasum
+}
+
+
+@test "multiple mirror URLs falls back to second mirror if first checksum is invalid" {
+  export RUBY_BUILD_MIRROR_URL=
+  export RUBY_BUILD_MIRROR_URLS="http://mirror1.example.com http://mirror2.example.com"
+  local checksum="ba988b1bb4250dee0b9dd3d4d722f9c64b2bacfc805d1b6eba7426bda72dd3c5"
+
+  stub shasum true "echo invalid" "echo $checksum"
+  stub curl "-*I* http://mirror1.example.com/$checksum : true" \
+    "-q -fL -o * http://mirror1.example.com/$checksum : cp $FIXTURE_ROOT/package-1.0.0.tar.gz \$4" \
+    "-*I* http://mirror2.example.com/$checksum : true" \
+    "-q -fL -o * http://mirror2.example.com/$checksum : cp $FIXTURE_ROOT/package-1.0.0.tar.gz \$4"
+
+  install_fixture definitions/with-checksum
+
+  assert_success
+  assert [ -x "${INSTALL_ROOT}/bin/package" ]
+
+  unstub curl
+  unstub shasum
+}
+
+
+@test "RUBY_BUILD_MIRROR_URLS takes precedence over RUBY_BUILD_MIRROR_URL" {
+  export RUBY_BUILD_MIRROR_URL=http://old-mirror.example.com
+  export RUBY_BUILD_MIRROR_URLS="http://mirror1.example.com http://mirror2.example.com"
+  local checksum="ba988b1bb4250dee0b9dd3d4d722f9c64b2bacfc805d1b6eba7426bda72dd3c5"
+
+  stub shasum true "echo $checksum"
+  stub curl "-*I* http://mirror1.example.com/$checksum : true" \
+    "-q -fL -o * http://mirror1.example.com/$checksum : cp $FIXTURE_ROOT/package-1.0.0.tar.gz \$4"
+
+  install_fixture definitions/with-checksum
+
+  assert_success
+  assert [ -x "${INSTALL_ROOT}/bin/package" ]
+
+  unstub curl
+  unstub shasum
+}
+
+
+@test "RUBY_BUILD_SKIP_MIRROR bypasses multiple mirror URLs" {
+  export RUBY_BUILD_SKIP_MIRROR=1
+  export RUBY_BUILD_MIRROR_URLS="http://mirror1.example.com http://mirror2.example.com"
+  local checksum="ba988b1bb4250dee0b9dd3d4d722f9c64b2bacfc805d1b6eba7426bda72dd3c5"
+
+  stub shasum true "echo $checksum"
+  stub curl "-q -fL -o * http://example.com/* : cp $FIXTURE_ROOT/\${5##*/} \$4"
+
+  install_fixture definitions/with-checksum
+
+  assert_success
+  assert [ -x "${INSTALL_ROOT}/bin/package" ]
+
+  unstub curl
+  unstub shasum
+}
