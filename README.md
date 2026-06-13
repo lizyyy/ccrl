@@ -132,6 +132,7 @@ The build process may be configured through the following environment variables:
 | `RUBY_BUILD_MIRROR_URL`         | Custom mirror URL root.                                                                          |
 | `RUBY_BUILD_MIRROR_PACKAGE_URL` | Custom complete mirror URL (e.g. http://mirror.example.com/package-1.0.0.tar.gz).                |
 | `RUBY_BUILD_SKIP_MIRROR`        | Bypass the download mirror and fetch all package files from their original URLs.                 |
+| `RUBY_BUILD_VERIFY_CHECKSUM`    | When set, fail the install if a definition lacks a checksum or if no tool is available to compute it. |
 | `RUBY_BUILD_TARBALL_OVERRIDE`   | Override the URL to fetch the ruby tarball from, optionally followed by `#checksum`.             |
 | `RUBY_BUILD_DEFINITIONS`        | Colon-separated list of paths to search for build definition files.                              |
 | `RUBY_BUILD_ROOT`               | The path prefix to search for build definitions files. *Deprecated:* use `RUBY_BUILD_DEFINITIONS`|
@@ -168,6 +169,19 @@ $ cat fix1.patch fix2.patch | rbenv install --patch 1.9.3-p429
 #### Checksum Verification
 
 All Ruby definition files bundled with ruby-build include checksums for packages, meaning that all externally downloaded packages are automatically checked for integrity after fetching.
+
+By default, if a definition does not include a checksum, or if no tool is available on the system to compute the checksum, verification is silently skipped and the install proceeds. To enforce that every downloaded package must be verified, set `RUBY_BUILD_VERIFY_CHECKSUM=1`. In this strict mode, the install will fail if:
+
+- the definition does not provide a checksum for a package; or
+- no tool is available to compute the required checksum algorithm (SHA2-256 or MD5).
+
+This is useful in managed or locked-down environments where unverified downloads must not be allowed.
+
+```sh
+# fail the install if any package cannot be checksum-verified
+export RUBY_BUILD_VERIFY_CHECKSUM=1
+rbenv install 3.4.9
+```
 
 See the next section for more information on how to author checksums.
 

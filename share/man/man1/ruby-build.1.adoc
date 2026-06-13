@@ -155,6 +155,12 @@ $ rbenv install 3.3.11
 *RUBY_BUILD_SKIP_MIRROR*::
   Bypass the download mirror and fetch all package files from their original URLs
 
+*RUBY_BUILD_VERIFY_CHECKSUM*::
+  When set, fail the install if a definition lacks a checksum or if no tool is
+  available to compute the required checksum algorithm (SHA2-256 or MD5). This
+  is useful in managed environments where unverified downloads must not be
+  allowed.
+
 *RUBY_BUILD_ROOT* (default: "share/ruby-build" within ruby-build install location)::
   Custom build definition directory
 

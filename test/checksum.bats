@@ -155,3 +155,78 @@ DEF
   assert_output_contains "unexpected checksum length: 29 (checksum_of_unexpected_length)"
   assert_output_contains "expected 0 (no checksum), 32 (MD5), or 64 (SHA2-256)"
 }
+
+@test "strict mode: package URL without checksum fails" {
+  export RUBY_BUILD_VERIFY_CHECKSUM=1
+  stub curl "-q -fL -o * http://example.com/* : cp $FIXTURE_ROOT/\${5##*/} \$4"
+
+  install_fixture definitions/without-checksum
+
+  assert_failure
+  refute [ -f "${INSTALL_ROOT}/bin/package" ]
+  assert_output_contains "strict checksum verification is enabled"
+  assert_output_contains "no checksum was provided"
+
+  unstub curl
+}
+
+@test "strict mode: package URL with valid checksum succeeds" {
+  export RUBY_BUILD_VERIFY_CHECKSUM=1
+  stub shasum true "echo ba988b1bb4250dee0b9dd3d4d722f9c64b2bacfc805d1b6eba7426bda72dd3c5"
+  stub curl "-q -fL -o * http://example.com/* : cp $FIXTURE_ROOT/\${5##*/} \$4"
+
+  install_fixture definitions/with-checksum
+
+  assert_success
+  assert [ -x "${INSTALL_ROOT}/bin/package" ]
+
+  unstub curl
+  unstub shasum
+}
+
+@test "strict mode: package URL with checksum but no shasum support fails" {
+  export RUBY_BUILD_VERIFY_CHECKSUM=1
+  stub shasum false
+  stub curl "-q -fL -o * http://example.com/* : cp $FIXTURE_ROOT/\${5##*/} \$4"
+
+  install_fixture definitions/with-checksum
+
+  assert_failure
+  refute [ -f "${INSTALL_ROOT}/bin/package" ]
+  assert_output_contains "strict checksum verification is enabled"
+  assert_output_contains "no tool is available"
+
+  unstub curl
+  unstub shasum
+}
+
+@test "strict mode: package URL with md5 checksum but no md5 support fails" {
+  export RUBY_BUILD_VERIFY_CHECKSUM=1
+  stub md5 false
+  stub curl "-q -fL -o * http://example.com/* : cp $FIXTURE_ROOT/\${5##*/} \$4"
+
+  install_fixture definitions/with-md5-checksum
+
+  assert_failure
+  refute [ -f "${INSTALL_ROOT}/bin/package" ]
+  assert_output_contains "strict checksum verification is enabled"
+  assert_output_contains "no tool is available"
+
+  unstub curl
+  unstub md5
+}
+
+@test "strict mode: package URL with invalid checksum fails" {
+  export RUBY_BUILD_VERIFY_CHECKSUM=1
+  stub shasum true "echo ba988b1bb4250dee0b9dd3d4d722f9c64b2bacfc805d1b6eba7426bda72dd3c5"
+  stub curl "-q -fL -o * http://example.com/* : cp $FIXTURE_ROOT/\${5##*/} \$4"
+
+  install_fixture definitions/with-invalid-checksum
+
+  assert_failure
+  refute [ -f "${INSTALL_ROOT}/bin/package" ]
+  assert_output_contains "checksum mismatch"
+
+  unstub curl
+  unstub shasum
+}
